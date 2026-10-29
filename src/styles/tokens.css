@@ -1,0 +1,95 @@
+:root {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg-0: #090A0F;      /* app canvas */
+  --bg-1: #12141C;      /* cards, panels */
+  --bg-2: #171A24;      /* raised: hover, popovers, active rows */
+  --bg-3: #1C2030;      /* pressed, chips */
+  --bg-well: #0C0D13;   /* recessed: inputs, code, stream wells */
+
+  /* lines */
+  --line-0: #151822;
+  --line-1: #1E2230;    /* default border */
+  --line-2: #2A3044;    /* hover / strong */
+  --line-3: #3A4260;    /* drag handle, focus-adjacent */
+
+  /* text */
+  --tx-1: #F1F3F9;
+  --tx-2: #A6ACC0;
+  --tx-3: #6E7489;      /* min 12px */
+  --tx-inv: #090A0F;    /* text on amber */
+
+  /* accent (single hue) */
+  --amber-500: #F59E0B;
+  --amber-600: #D97706;
+  --amber-400: #FBBF24;
+  --amber-a06: rgba(245,158,11,.06);
+  --amber-a12: rgba(245,158,11,.12);
+  --amber-a24: rgba(245,158,11,.24);
+  --amber-a48: rgba(245,158,11,.48);
+
+  /* status (desaturated; never competes with amber) */
+  --ok: #4FB286;   --ok-a12: rgba(79,178,134,.12);
+  --err: #E5534B;  --err-a12: rgba(229,83,75,.12);
+  --idle: #7C8AA5; --idle-a12: rgba(124,138,165,.12);
+
+  /* the only allowed surface gradient: 1px top edge-light */
+  --edge-light: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,0) 38%);
+
+  /* type */
+  --font-ui: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --fs-micro: 11px;  --lh-micro: 14px;
+  --fs-meta: 12px;   --lh-meta: 16px;
+  --fs-body: clamp(14px, .9rem + .1vw, 16px);
+  --fs-lead: clamp(16px, 1rem + .2vw, 19px);
+  --fs-title: clamp(18px, 1.1rem + .3vw, 22px);
+
+  /* space (4pt) */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px;
+  --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px; --s-16: 64px;
+
+  /* radius */
+  --r-1: 4px; --r-2: 8px; --r-3: 12px; --r-4: 16px;
+
+  /* sizing */
+  --hit: 44px;
+  --rail-w: 64px;
+  --vault-w: 304px;
+  --topbar-h: 56px;
+  --tabbar-h: 56px;
+
+  /* motion */
+  --ease-out: cubic-bezier(.2,.7,.2,1);
+  --ease-io: cubic-bezier(.65,0,.35,1);
+  --t-fast: 120ms; --t-med: 200ms; --t-slow: 320ms;
+
+  /* layers */
+  --z-sticky: 20; --z-rail: 30; --z-drawer: 40; --z-sheet: 50; --z-toast: 60;
+
+  /* safe areas */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+
+  /* elevation: highlight + contact shadow + ambient (never a glow) */
+  --sh-1: inset 0 1px 0 rgba(255,255,255,.035), 0 1px 0 rgba(0,0,0,.65);
+  --sh-2: inset 0 1px 0 rgba(255,255,255,.045), 0 1px 0 rgba(0,0,0,.7), 0 10px 24px -12px rgba(0,0,0,.75);
+  --sh-3: inset 0 1px 0 rgba(255,255,255,.055), 0 1px 0 rgba(0,0,0,.8), 0 24px 48px -16px rgba(0,0,0,.85), 0 2px 8px rgba(0,0,0,.5);
+  --sh-inset: inset 0 1px 2px rgba(0,0,0,.6), inset 0 0 0 1px var(--line-0);
+
+  /* focus */
+  --ring: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--amber-500);
+  --ring-soft: 0 0 0 1px var(--amber-a48), 0 0 0 4px var(--amber-a12);
+
+  /* live pipeline progress for the Trace (0..1), set from JS */
+  --trace-p: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 0ms; --t-med: 0ms; --t-slow: 0ms; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+@media (prefers-contrast: more) {
+  :root { --line-1: #3A4260; --tx-3: #A6ACC0; }
+}

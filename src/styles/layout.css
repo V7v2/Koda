@@ -1,0 +1,326 @@
+/* ============================================================
+   KODA LAYOUT (Part E)
+   ============================================================ */
+
+.app {
+  height: 100dvh;
+  display: grid;
+  background: var(--bg-0);
+}
+
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) 0;
+  border-right: 1px solid var(--line-1);
+  background: var(--bg-0);
+  z-index: var(--z-rail);
+}
+
+.top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.router {
+  grid-area: router;
+}
+
+.feed {
+  grid-area: feed;
+  container-type: inline-size;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: var(--s-12);
+}
+
+.comp {
+  grid-area: comp;
+}
+
+.vault {
+  grid-area: vault;
+  container-type: inline-size;
+  overflow-y: auto;
+  border-left: 1px solid var(--line-1);
+  background: var(--bg-0);
+}
+
+.tabbar {
+  display: none;
+}
+
+/* ============================================================
+   1. MOBILE (390×844)
+   ============================================================ */
+@media (max-width: 599px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: calc(48px + var(--safe-t)) 44px minmax(0, 1fr) auto calc(var(--tabbar-h) + var(--safe-b));
+    grid-template-areas: "top" "router" "feed" "comp" "tab";
+  }
+
+  .rail {
+    display: none;
+  }
+
+  .top {
+    padding: var(--safe-t) var(--s-4) 0;
+  }
+
+  .router {
+    padding: 0 var(--s-4);
+    display: flex;
+    align-items: center;
+  }
+
+  .feed {
+    padding: var(--s-4) var(--s-4) var(--s-6);
+  }
+
+  .feed__inner {
+    position: relative;
+    padding-left: var(--s-6);
+  }
+
+  .comp {
+    padding: var(--s-2) var(--s-3) var(--s-3);
+  }
+
+  .tabbar {
+    grid-area: tab;
+    display: flex;
+    padding-bottom: var(--safe-b);
+    border-top: 1px solid var(--line-1);
+    background: var(--bg-0);
+  }
+
+  .tabbar__item {
+    flex: 1;
+    min-height: var(--hit);
+    display: grid;
+    place-items: center;
+    gap: 2px;
+    color: var(--tx-3);
+    font-size: var(--fs-micro);
+  }
+
+  .tabbar__item[aria-current="page"] {
+    color: var(--tx-1);
+    box-shadow: inset 0 2px 0 var(--amber-500);
+  }
+
+  /* vault + full router become bottom sheets */
+  .vault, .router--full {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 86dvh;
+    border-radius: var(--r-4) var(--r-4) 0 0;
+    border: 1px solid var(--line-2);
+    border-bottom: 0;
+    background: var(--bg-1);
+    box-shadow: var(--sh-3);
+    z-index: var(--z-sheet);
+    transform: translateY(100%);
+    transition: transform var(--t-slow) var(--ease-out);
+    padding-bottom: calc(var(--s-4) + var(--safe-b));
+  }
+
+  .vault[data-open="true"], .router--full[data-open="true"] {
+    transform: translateY(0);
+  }
+
+  .sheet__handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line-3);
+    margin: var(--s-2) auto var(--s-3);
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    background: rgba(9, 10, 15, 0.72);
+    backdrop-filter: blur(6px);
+    z-index: calc(var(--z-sheet) - 1);
+  }
+}
+
+/* ============================================================
+   2. TABLET (600px - 1023px)
+   ============================================================ */
+@media (min-width: 600px) and (max-width: 1023px) {
+  .app {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "rail top"
+      "rail router"
+      "rail feed"
+      "rail comp";
+  }
+
+  .vault {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 90vw);
+    transform: translateX(100%);
+    transition: transform var(--t-slow) var(--ease-out);
+    z-index: var(--z-drawer);
+    background: var(--bg-1);
+    box-shadow: var(--sh-3);
+  }
+
+  .vault[data-open="true"] {
+    transform: translateX(0);
+  }
+
+  .feed__inner {
+    max-width: 680px;
+    margin-inline: auto;
+    position: relative;
+    padding-left: var(--s-8);
+  }
+}
+
+/* ============================================================
+   3. VERTICAL MONITOR (1080×1920 reference, Portrait Desktop)
+   ============================================================ */
+@media (min-width: 1024px) and (orientation: portrait) {
+  :root {
+    --fs-body: 16px;
+  }
+
+  .app {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--vault-w);
+    grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "rail top    vault"
+      "rail router vault"
+      "rail feed   vault"
+      "rail comp   vault";
+  }
+
+  .app[data-vault="collapsed"] {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr) 40px;
+  }
+
+  .top {
+    padding-inline: var(--s-8);
+  }
+
+  .router {
+    padding: var(--s-4) var(--s-8);
+  }
+
+  .feed {
+    padding: var(--s-6) var(--s-8) var(--s-10);
+  }
+
+  .comp {
+    padding: var(--s-4) var(--s-8) var(--s-6);
+  }
+
+  .feed__inner {
+    max-width: 720px;
+    margin-inline: auto;
+    position: relative;
+    padding-left: var(--s-8);
+  }
+
+  .lanes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+  }
+
+  .consensus {
+    position: sticky;
+    bottom: var(--s-4);
+    z-index: var(--z-sticky);
+  }
+}
+
+/* ============================================================
+   4. LANDSCAPE DESKTOP (≥1024px landscape)
+   ============================================================ */
+@media (min-width: 1024px) and (orientation: landscape) {
+  .app {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr) 320px;
+    grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "rail top    vault"
+      "rail router vault"
+      "rail feed   vault"
+      "rail comp   vault";
+  }
+
+  .router {
+    padding: var(--s-3) var(--s-6);
+  }
+
+  .feed {
+    padding: var(--s-6);
+  }
+
+  .comp {
+    padding: var(--s-3) var(--s-6) var(--s-5);
+  }
+
+  .feed__inner {
+    max-width: 880px;
+    margin-inline: auto;
+    position: relative;
+    padding-left: var(--s-8);
+  }
+
+  .lanes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+  }
+}
+
+/* ============================================================
+   5. WIDE LANDSCAPE (≥1600px landscape: lanes side by side)
+   ============================================================ */
+@media (min-width: 1600px) and (orientation: landscape) {
+  .lanes {
+    display: grid;
+    grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr));
+    gap: var(--s-4);
+    align-items: start;
+  }
+
+  .feed__inner {
+    max-width: 1280px;
+  }
+}
+
+/* ============================================================
+   6. SHORT LANDSCAPE PHONE (max-height: 480px)
+   ============================================================ */
+@media (max-height: 480px) and (orientation: landscape) {
+  .top {
+    min-height: 40px;
+  }
+
+  .router {
+    display: none;
+  }
+
+  .comp {
+    padding-block: var(--s-2);
+  }
+}

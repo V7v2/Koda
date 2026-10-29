@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"kodadev.in/koda/internal/agent"
+	"kodadev.in/koda/internal/config"
+	"kodadev.in/koda/internal/mcp"
+	"kodadev.in/koda/internal/provider"
+	"kodadev.in/koda/internal/server"
+	"kodadev.in/koda/internal/store"
+	"kodadev.in/koda/web"
+)
+
+func main() {
+	workDir, _ := os.Getwd()
+	cfg := config.Load(workDir)
+
+	hostFlag := flag.String("host", cfg.Host, "HTTP bind host")
+	portFlag := flag.Int("port", cfg.Port, "HTTP bind port")
+	dataDirFlag := flag.String("data-dir", cfg.DataDir, "Persistent workspace data directory")
+	allowedHostsFlag := flag.String("allowed-hosts", "", "Comma-separated list of additional allowed Host header values")
+	mcpFlag := flag.Bool("mcp", false, "Run in Model Context Protocol (MCP 2024-11-05) stdio mode for Claude Desktop, Cursor, or Gemini CLI")
+	flag.Parse()
+
+	cfg.Host = *hostFlag
+	cfg.Port = *portFlag
+	cfg.DataDir = *dataDirFlag
+	if *allowedHostsFlag != "" {
+		for _, h := range strings.Split(*allowedHostsFlag, ",") {
+			if trimmed := strings.TrimSpace(h); trimmed != "" {
+				cfg.AllowedHosts = append(cfg.AllowedHosts, trimmed)
+			}
+		}
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		logger.Error("failed to initialize workspace store", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			logger.Error("failed to release workspace store lock", "error", err)
+		}
+	}()
+
+	provRegistry := provider.NewRegistry(cfg, nil)
+
+	if *mcpFlag {
+		mcpSrv := mcp.NewServer(st, provRegistry)
+		if err := mcpSrv.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
+			logger.Error("MCP server exited with error", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	agentRuntime := agent.NewRuntime(st)
+
+	distFS, err := web.DistFS()
+	if err != nil {
+		logger.Error("failed to mount embedded web assets", "error", err)
+		os.Exit(1)
+	}
+
+	srv, err := server.New(cfg, st, provRegistry, agentRuntime, distFS)
+	if err != nil {
+		logger.Error("failed to construct HTTP server", "error", err)
+		os.Exit(1)
+	}
+
+	addr := cfg.Host + ":" + strconv.Itoa(cfg.Port)
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		fmt.Printf("\n==============================================================\n")
+		fmt.Printf("  KODA UNIFIED AI WORKSPACE // kodadev.in (v0.1.0-genesis)\n")
+		fmt.Printf("  Public Website URL  : http://%s/\n", addr)
+		fmt.Printf("  Workspace App URL   : http://%s/app.html\n", addr)
+		fmt.Printf("  Persistent Store    : %s\n", cfg.DataDir)
+		fmt.Printf("  OpenAI Adapter      : %s\n", statusLabel(cfg.OpenAIAPIKey != "", "OPENAI_API_KEY"))
+		fmt.Printf("  Anthropic Adapter   : %s\n", statusLabel(cfg.AnthropicAPIKey != "", "ANTHROPIC_API_KEY"))
+		fmt.Printf("  Gemini Adapter      : %s\n", statusLabel(cfg.GeminiAPIKey != "", "GEMINI_API_KEY"))
+		fmt.Printf("  Local Sandbox       : READY (Simulated / Offline Diagnostic)\n")
+		fmt.Printf("==============================================================\n\n")
+
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("HTTP server exited with error", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("shutting down Koda workspace daemon...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+}
+
+func statusLabel(configured bool, envVar string) string {
+	if configured {
+		return fmt.Sprintf("CONFIGURED (%s present)", envVar)
+	}
+	return fmt.Sprintf("UNCONFIGURED (set %s to enable live calls)", envVar)
+}
