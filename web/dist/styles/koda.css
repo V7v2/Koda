@@ -34,6 +34,7 @@
    2. Design Tokens (Default: Dark Mode)
    -------------------------------------------------------------------------- */
 :root {
+  color-scheme: dark;
   --bg: #000000;
   --text: #e7e9ee;
   --text-muted: #8b929e;
@@ -103,6 +104,7 @@
 
 /* Light Mode Overrides */
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #ffffff;
   --text: #111113;
   --text-muted: #595f69;
@@ -129,6 +131,38 @@
   --button-secondary-text: #111113;
   --button-secondary-border: rgba(0, 0, 0, 0.12);
 }
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    color-scheme: light;
+    --bg: #ffffff;
+    --text: #111113;
+    --text-muted: #595f69;
+    --line: rgba(0, 0, 0, 0.1);
+    --panel: #ffffff;
+    --panel-border: rgba(0, 0, 0, 0.14);
+    --panel-glow: 0 4px 20px rgba(0, 0, 0, 0.05);
+    --panel-text: #111113;
+    --panel-muted: #595f69;
+
+    --user-msg-bg: #f2f3f5;
+    --user-msg-border: rgba(0, 0, 0, 0.12);
+    --assistant-msg-bg: #ffffff;
+    --assistant-msg-border: rgba(0, 0, 0, 0.14);
+
+    --composer-bg: #ffffff;
+    --composer-border: rgba(0, 0, 0, 0.16);
+
+    --select-bg: #f2f3f5;
+    --select-text: #111113;
+    --select-border: rgba(0, 0, 0, 0.14);
+
+    --button-secondary-bg: #f2f3f5;
+    --button-secondary-text: #111113;
+    --button-secondary-border: rgba(0, 0, 0, 0.12);
+  }
+}
+
 
 /* --------------------------------------------------------------------------
    3. Base Reset & Layout
@@ -559,8 +593,9 @@ button, input, select, textarea {
   font-weight: 800;
   line-height: 0.8;
   letter-spacing: -0.05em;
-  color: var(--line);
+  color: #595f69;
   user-select: none;
+  pointer-events: none;
 }
 
 .site-footer__content {
@@ -872,6 +907,14 @@ button, input, select, textarea {
   padding: 0 10px;
   height: 40px;
   margin-bottom: var(--space-2);
+}
+
+.rail:not(.is-expanded) .rail__header {
+  flex-direction: column;
+  height: auto;
+  gap: 8px;
+  padding: 12px 0 8px;
+  justify-content: center;
 }
 
 .rail__brand {
@@ -1748,14 +1791,20 @@ button, input, select, textarea {
   color: #111113;
 }
 
+select, input, textarea, button {
+  color-scheme: inherit;
+}
+
 select option,
 optgroup {
-  background-color: #0a0a0a;
-  color: #e7e9ee;
+  background-color: #161618;
+  color: #ffffff;
 }
 
 [data-theme="light"] select option,
-[data-theme="light"] optgroup {
+[data-theme="light"] optgroup,
+:root[data-theme="system"] select option,
+:root[data-theme="system"] optgroup {
   background-color: #ffffff;
   color: #111113;
 }

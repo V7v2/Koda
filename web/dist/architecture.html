@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Architecture â€” Koda (kodadev.in)</title>
+  <title>Architecture &mdash; Koda (kodadev.in)</title>
   <meta name="description" content="Technical architecture of Koda: compiled Go daemon process model, loopback security boundary, local state custody, and SSE streaming pipeline." />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
@@ -51,7 +51,7 @@
   <!-- Page Header -->
   <section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-4);">
     <div class="section-head">
-      <span class="type-data text-muted">PROCESS MODEL &amp; SECURITY TOPOLOGY Â· REV 001.2</span>
+      <span class="type-data text-muted">PROCESS MODEL &amp; SECURITY TOPOLOGY &middot; REV 001.2</span>
       <h1 class="type-display" style="font-size: clamp(2.4rem, 5vw, 4rem); margin-top: 10px;">The local workstation daemon boundary.</h1>
       <p class="type-body text-muted" style="max-width: 720px; margin-top: 14px;">Koda runs as a compiled native Go binary listening exclusively on local loopback (127.0.0.1). It embeds the entire web application and establishes a strict cryptographic session boundary between the browser view and your file system.</p>
     </div>
@@ -69,7 +69,7 @@
         
         <!-- Box 1 -->
         <div style="border: 1px solid var(--panel-border); border-radius: var(--radius-btn); padding: 16px; background: rgba(255,255,255,0.02);">
-          <span class="type-data text-muted">LAYER 01 Â· CLIENT</span>
+          <span class="type-data text-muted">LAYER 01 &middot; CLIENT</span>
           <h3 class="type-h3" style="font-size: 18px; margin-top: 8px;">Browser Workspace View</h3>
           <p class="type-small text-muted" style="margin-top: 6px;">Zero Electron bloat. Embedded static HTML/JS/CSS served directly from Go embed.FS. Communicates via authenticated SSE streams and REST calls.</p>
           <div class="type-data" style="margin-top: 12px; font-size: 11px; color: var(--text-muted);">auth: X-Koda-Session-Token</div>
@@ -77,7 +77,7 @@
 
         <!-- Box 2 -->
         <div style="border: 1px solid var(--panel-border); border-radius: var(--radius-btn); padding: 16px; background: rgba(255,255,255,0.02);">
-          <span class="type-data text-muted">LAYER 02 Â· DAEMON</span>
+          <span class="type-data text-muted">LAYER 02 &middot; DAEMON</span>
           <h3 class="type-h3" style="font-size: 18px; margin-top: 8px;">Koda Standalone Daemon</h3>
           <p class="type-small text-muted" style="margin-top: 6px;">Compiled Go server (14 MB). Hosts the ProviderAdapter registry, memory engine, AST math evaluator, tool approval queue, and MCP client.</p>
           <div class="type-data" style="margin-top: 12px; font-size: 11px; color: var(--text-muted);">runtime: internal/server, internal/agent</div>
@@ -85,7 +85,7 @@
 
         <!-- Box 3 -->
         <div style="border: 1px solid var(--panel-border); border-radius: var(--radius-btn); padding: 16px; background: rgba(255,255,255,0.02);">
-          <span class="type-data text-muted">LAYER 03 Â· STORAGE</span>
+          <span class="type-data text-muted">LAYER 03 &middot; STORAGE</span>
           <h3 class="type-h3" style="font-size: 18px; margin-top: 8px;">Local Encrypted Vault</h3>
           <p class="type-small text-muted" style="margin-top: 6px;">State persists on your local workstation (.koda/data/workspace_state.json). API secrets are encrypted with AES-256-GCM envelope keys.</p>
           <div class="type-data" style="margin-top: 12px; font-size: 11px; color: var(--text-muted);">custody: 100% on-premises</div>
@@ -177,7 +177,7 @@
         </form>
       </div>
       <div class="site-footer__bottom">
-        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
+        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda &middot; kodadev.in</span>
         <span class="type-data text-muted">Local workspace runtime</span>
       </div>
     </div>

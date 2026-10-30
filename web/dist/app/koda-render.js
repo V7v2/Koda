@@ -188,6 +188,9 @@ function renderRail(s) {
 
 // ─── Model options helper ───────────────────────────────────────────────────
 function getModelOptionsHTML(s) {
+  const mode = (s.router && s.router.mode) || "auto";
+  const isAuto = mode === "auto";
+  const isDebate = mode === "debate";
   let activeProv = s.selectedProviderId || "auto";
   let activeMod = s.selectedModelId || "auto";
 
@@ -198,7 +201,7 @@ function getModelOptionsHTML(s) {
       const isProvConnected = p.authConfigured || p.connectionState === "connected" || p.connectionState === "connected_validated";
       for (const m of (p.models || [])) {
         const val = `${p.id}:${m.id}`;
-        const selected = (p.id === activeProv && m.id === activeMod);
+        const selected = !isAuto && !isDebate && (p.id === activeProv && m.id === activeMod);
         if (p.id === "koda-sandbox") {
           let shortLabel = "Diagnostic Sandbox";
           if (m.id.includes("critic")) shortLabel = "Sandbox (Critic)";
@@ -206,7 +209,7 @@ function getModelOptionsHTML(s) {
           diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(m.displayName || m.id)}">${shortLabel}</option>`;
         } else {
           let shortName = m.displayName || m.name || m.id;
-          if (shortName.length > 20) shortName = shortName.slice(0, 18) + "…";
+          if (shortName.length > 22) shortName = shortName.slice(0, 20) + "…";
           const suffix = isProvConnected ? "" : " (Key req)";
           cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}${suffix}</option>`;
         }
@@ -214,8 +217,11 @@ function getModelOptionsHTML(s) {
     }
   }
 
-  const isAutoSelected = (!activeProv || activeProv === "auto" || activeMod === "auto");
-  let modelOptionsHTML = `<option value="auto:auto" ${isAutoSelected ? "selected" : ""}>Auto: Koda chooses</option>`;
+  const debateOpt = isDebate ? `<option value="debate:multi" selected>Debate: Multi-Model Consensus</option>` : "";
+  let modelOptionsHTML = `
+    <option value="auto:auto" ${isAuto ? "selected" : ""}>Auto: Koda chooses</option>
+    ${debateOpt}
+  `;
 
   if (diagOptionsHTML) {
     modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
@@ -223,6 +229,7 @@ function getModelOptionsHTML(s) {
   if (cloudOptionsHTML) {
     modelOptionsHTML += `<optgroup label="Cloud AI Models">${cloudOptionsHTML}</optgroup>`;
   }
+
   if (!diagOptionsHTML && !cloudOptionsHTML) {
     modelOptionsHTML += `
       <optgroup label="Local Diagnostics">
@@ -237,7 +244,6 @@ function getModelOptionsHTML(s) {
   }
   return modelOptionsHTML;
 }
-
 function renderRouterPanel(s) {
   return "";
 }
@@ -1201,7 +1207,8 @@ function renderAccountCenterOverlay(s) {
   const gAuth = s.googleAuth || {};
   const isGoogleAuthed = gAuth.authenticated && gAuth.user;
   const user = gAuth.user || {};
-  const activeTab = s.accountModalTab || "profile";
+  const activeTab = s.accountModalTab || "appearance";
+  const currentTheme = (typeof localStorage !== "undefined" && localStorage.getItem("koda-theme-v3")) || (document.documentElement.getAttribute("data-theme") || "dark");
 
   const prefs = s.routingPreferences || {
     defaultCodingPolicy: "ask_each_time",
@@ -1211,7 +1218,7 @@ function renderAccountCenterOverlay(s) {
   const codingPolicy = prefs.defaultCodingPolicy || "ask_each_time";
   const multiModel = !!prefs.multiModelCollaboration;
 
-  // Canonical providers list for compact table
+  // Canonical providers list
   const defaultProvidersList = [
     { id: "gemini", name: "Google Gemini", category: "Frontier", defaultStatus: "Needs API key" },
     { id: "claude", name: "Anthropic Claude", category: "Frontier", defaultStatus: "Needs API key" },
@@ -1220,122 +1227,148 @@ function renderAccountCenterOverlay(s) {
     { id: "perplexity", name: "Perplexity AI", category: "Search", defaultStatus: "Needs API key" },
     { id: "meta", name: "Meta Llama (Groq)", category: "Fast Inference", defaultStatus: "Needs API key" },
     { id: "mistral", name: "Mistral AI", category: "European Frontier", defaultStatus: "Needs API key" },
-    { id: "grok", name: "xAI Grok", category: "Frontier", defaultStatus: "Not supported yet" },
-    { id: "koda-sandbox", name: "Diagnostic Sandbox", category: "Local Offline", defaultStatus: "Connected" }
+    { id: "koda-sandbox", name: "Diagnostic Sandbox", category: "Offline Deterministic", defaultStatus: "Connected" }
   ];
 
   let tabContentHTML = "";
 
-  if (activeTab === "profile") {
+  if (activeTab === "appearance") {
+    // ── Tab 1: Appearance (Dark / Light / System) ──────────────────────────
     tabContentHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;">
-        <!-- Identity Status Card -->
         <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-            <div style="display:flex;align-items:center;gap:10px;">
-              <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-              <strong style="font-size:14px;color:var(--text);">Google OpenID Connect</strong>
-            </div>
-            ${isGoogleAuthed 
-              ? `<span class="chip type-data" style="font-size:10px;"><span class="status-indicator status-indicator--approved" style="display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;"></span>Connected</span>` 
-              : `<span class="chip type-data" style="font-size:10px;"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#8b929e;margin-right:4px;"></span>Ready to Connect</span>`}
-          </div>
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Interface Theme</div>
+          <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 16px;line-height:1.45;">
+            Select your preferred color scheme. Changes apply instantly and persist across sessions.
+          </p>
 
-          ${isGoogleAuthed ? `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--panel);padding:12px;border:1px solid var(--panel-border);border-radius:8px;">
-              <div style="display:flex;align-items:center;gap:12px;">
-                ${user.picture ? `<img src="${esc(user.picture)}" alt="Google Avatar" style="width:36px;height:36px;border-radius:50%;border:1px solid var(--panel-border);">` : `<div style="width:36px;height:36px;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:700;">G</div>`}
-                <div>
-                  <div style="font-weight:600;font-size:13px;color:var(--text);">${esc(user.name || 'Google User')}</div>
-                  <div class="type-data" style="font-size:11.5px;color:var(--text-muted);">${esc(user.email)}</div>
+          <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:12px;">
+            <!-- Dark Theme Option -->
+            <button type="button" class="btn btn-secondary ${currentTheme === 'dark' ? 'is-active' : ''}" data-action="select-theme" data-theme="dark" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;text-align:left;gap:8px;border-radius:10px;${currentTheme === 'dark' ? 'border-color:var(--text);' : ''}">
+              <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                  <strong style="font-size:13px;color:var(--text);">Dark</strong>
                 </div>
+                ${currentTheme === 'dark' ? `<span class="chip type-data" style="font-size:9.5px;padding:1px 6px;">Active</span>` : ''}
               </div>
-              <button type="button" class="btn btn-secondary" data-action="google-sign-out" style="font-size:12px;padding:4px 12px;">Sign Out</button>
-            </div>
-          ` : `
-            <div style="display:flex;flex-direction:column;gap:12px;">
-              <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin:0;">
-                Attach your verified Google operator identity via standard OpenID Connect with PKCE (S256).
-              </p>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary" data-action="google-sign-in" style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;font-size:13px;">
-                  <svg width="14" height="14" viewBox="0 0 24 24"><path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-                  <span>Continue with Google</span>
-                </button>
-                <button type="button" class="btn btn-secondary" data-action="copy-google-login-url" style="font-size:12px;padding:8px 14px;">
-                  Copy Sign-In Link
-                </button>
+              <span style="font-size:11px;color:var(--text-muted);line-height:1.35;">Pure black monochrome precision (#000000).</span>
+            </button>
+
+            <!-- Light Theme Option -->
+            <button type="button" class="btn btn-secondary ${currentTheme === 'light' ? 'is-active' : ''}" data-action="select-theme" data-theme="light" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;text-align:left;gap:8px;border-radius:10px;${currentTheme === 'light' ? 'border-color:var(--text);' : ''}">
+              <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                  <strong style="font-size:13px;color:var(--text);">Light</strong>
+                </div>
+                ${currentTheme === 'light' ? `<span class="chip type-data" style="font-size:9.5px;padding:1px 6px;">Active</span>` : ''}
               </div>
-              <div style="padding:10px 12px;background:var(--user-msg-bg);border:1px solid var(--panel-border);border-radius:8px;font-size:12px;color:var(--text-muted);line-height:1.45;">
-                <strong style="color:var(--text);">Browser Notice:</strong> Google blocks automated browser environments. To sign in, click "Copy Sign-In Link" and open it in your normal browser.
+              <span style="font-size:11px;color:var(--text-muted);line-height:1.35;">Crisp high-contrast paper surface (#ffffff).</span>
+            </button>
+
+            <!-- System Theme Option -->
+            <button type="button" class="btn btn-secondary ${currentTheme === 'system' ? 'is-active' : ''}" data-action="select-theme" data-theme="system" style="display:flex;flex-direction:column;align-items:flex-start;padding:12px;text-align:left;gap:8px;border-radius:10px;${currentTheme === 'system' ? 'border-color:var(--text);' : ''}">
+              <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                  <strong style="font-size:13px;color:var(--text);">System</strong>
+                </div>
+                ${currentTheme === 'system' ? `<span class="chip type-data" style="font-size:9.5px;padding:1px 6px;">Active</span>` : ''}
               </div>
-            </div>
-          `}
+              <span style="font-size:11px;color:var(--text-muted);line-height:1.35;">Matches your OS window appearance.</span>
+            </button>
+          </div>
         </div>
 
-        <!-- Local Workspace Profile -->
         <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
-          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:8px;">Local Workspace Profile</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Typography &amp; Visual Density</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:12.5px;">
             <div>
-              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Operator Identity</span>
-              <input class="koda-input" type="text" readonly value="${esc(s.googleAuth?.user?.email || s.profile?.email || 'operator@laptop.local')}">
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Display Font</span>
+              <div style="font-weight:600;color:var(--text);">Bricolage Grotesque (Self-hosted)</div>
             </div>
             <div>
-              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Loopback Daemon</span>
-              <input class="koda-input" type="text" readonly value="127.0.0.1:8420 (Active)">
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Monospace Engine</span>
+              <div style="font-weight:600;color:var(--text);">IBM Plex Mono (Self-hosted)</div>
             </div>
           </div>
         </div>
       </div>
     `;
   } else if (activeTab === "routing") {
+    // ── Tab 2: AI & Routing ───────────────────────────────────────────────
     tabContentHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
-          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Coding Selection Policy</div>
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Default Dispatch Mode</div>
           <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 12px;line-height:1.45;">
-            Choose how Koda handles code generation turns when multiple frontier providers are configured.
+            Choose how Koda processes prompts by default:
           </p>
           <div style="display:flex;flex-direction:column;gap:10px;">
-            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
-              <input type="radio" class="koda-radio" name="coding-policy" value="ask_each_time" ${codingPolicy === 'ask_each_time' ? 'checked' : ''} data-action="set-coding-policy">
-              <span><strong>Ask each time (Default Gate)</strong> — Displays provider confirmation prompt before executing</span>
+            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
+              <input type="radio" class="koda-radio" name="default-mode" value="auto" ${(s.router?.mode || 'auto') === 'auto' ? 'checked' : ''} data-action="set-mode" data-mode="auto" style="margin-top:3px;">
+              <div>
+                <strong>Auto: Koda chooses (Recommended)</strong>
+                <div style="font-size:11.5px;color:var(--text-muted);">Intelligently dispatches code, reasoning, search, and general queries to the best available provider with automatic offline fallback.</div>
+              </div>
             </label>
-            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text-muted);">
-              <input type="radio" class="koda-radio" name="coding-policy" value="assigned_provider" ${codingPolicy === 'assigned_provider' ? 'checked' : ''} data-action="set-coding-policy">
-              <span><strong>Route to assigned coding provider</strong> — Automatically dispatches to configured coding model</span>
+            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
+              <input type="radio" class="koda-radio" name="default-mode" value="single" ${(s.router?.mode) === 'single' ? 'checked' : ''} data-action="set-mode" data-mode="single" style="margin-top:3px;">
+              <div>
+                <strong>Single Model</strong>
+                <div style="font-size:11.5px;color:var(--text-muted);">Pins execution to your chosen individual model until changed.</div>
+              </div>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
+              <input type="radio" class="koda-radio" name="default-mode" value="debate" ${(s.router?.mode) === 'debate' ? 'checked' : ''} data-action="set-mode" data-mode="debate" style="margin-top:3px;">
+              <div>
+                <strong>Multi-Model Debate</strong>
+                <div style="font-size:11.5px;color:var(--text-muted);">Executes 2+ models in parallel and synthesizes consensus.</div>
+              </div>
             </label>
           </div>
         </div>
 
         <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
-          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Multi-Model Collaboration</div>
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Coding Selection Policy</div>
           <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 12px;line-height:1.45;">
-            Concurrent multi-agent dispatch queries two or more models in parallel for debate and peer consensus.
+            Control whether code generation turns require operator confirmation before dispatch.
           </p>
-          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
-            <input type="checkbox" class="koda-checkbox" id="multi-model-toggle" name="multi-model-toggle" ${multiModel ? 'checked' : ''} data-action="toggle-multi-model-policy">
-            <span><strong>Enable Multi-Model Collaboration</strong> (Requires explicit opt-in; single model default)</span>
-          </label>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
+              <input type="radio" class="koda-radio" name="coding-policy" value="ask_each_time" ${codingPolicy === 'ask_each_time' ? 'checked' : ''} data-action="set-coding-policy">
+              <span><strong>Ask each time (Default Gate)</strong> — Displays confirmation before executing</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text-muted);">
+              <input type="radio" class="koda-radio" name="coding-policy" value="assigned_provider" ${codingPolicy === 'assigned_provider' ? 'checked' : ''} data-action="set-coding-policy">
+              <span><strong>Route directly to assigned provider</strong> — Automatically dispatches</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Deterministic Offline Fallback</div>
+          <p style="font-size:12px;color:var(--text-muted);line-height:1.45;margin:0;">
+            When no external cloud provider credentials are configured or network is unavailable, Koda seamlessly routes to the built-in <strong>Diagnostic Sandbox</strong> (safe local AST evaluator) to ensure continuous operation.
+          </p>
         </div>
       </div>
     `;
-  } else {
-    // Providers Tab
+  } else if (activeTab === "providers") {
+    // ── Tab 3: Providers & Vault ──────────────────────────────────────────
     const isAdding = !!s.showAddAccountForm;
     tabContentHTML = `
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div style="font-size:13px;color:var(--text-muted);">
-            Connect your developer keys (BYOK) for direct cloud streaming.
+            Manage developer API keys. Encrypted locally with AES-256-GCM.
           </div>
           <button type="button" class="btn btn-primary" style="font-size:12px;padding:6px 14px;" data-action="show-add-account-form">
             ${isAdding ? 'Close Form' : '+ Add Provider Key'}
           </button>
         </div>
 
-        <!-- Add Provider Key Form (toggled) -->
         ${isAdding ? `
           <div style="padding:16px;background:var(--user-msg-bg);border:1px solid var(--panel-border);border-radius:10px;display:flex;flex-direction:column;gap:12px;">
             <div style="font-weight:700;font-size:13.5px;color:var(--text);">Add Provider API Key</div>
@@ -1368,7 +1401,6 @@ function renderAccountCenterOverlay(s) {
           </div>
         ` : ''}
 
-        <!-- Compact Providers Table -->
         <table class="providers-table" role="table" aria-label="AI Providers">
           <thead>
             <tr>
@@ -1427,26 +1459,127 @@ function renderAccountCenterOverlay(s) {
         </table>
       </div>
     `;
+  } else if (activeTab === "account") {
+    // ── Tab 4: Account & Identity ─────────────────────────────────────────
+    tabContentHTML = `
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+              <strong style="font-size:14px;color:var(--text);">Google OpenID Connect</strong>
+            </div>
+            ${isGoogleAuthed 
+              ? `<span class="chip type-data" style="font-size:10px;"><span class="status-indicator status-indicator--approved" style="display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;"></span>Connected</span>` 
+              : `<span class="chip type-data" style="font-size:10px;"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#8b929e;margin-right:4px;"></span>Ready to Connect</span>`}
+          </div>
+
+          ${isGoogleAuthed ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--panel);padding:12px;border:1px solid var(--panel-border);border-radius:8px;">
+              <div style="display:flex;align-items:center;gap:12px;">
+                ${user.picture ? `<img src="${esc(user.picture)}" alt="Google Avatar" style="width:36px;height:36px;border-radius:50%;border:1px solid var(--panel-border);">` : `<div style="width:36px;height:36px;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:700;">G</div>`}
+                <div>
+                  <div style="font-weight:600;font-size:13px;color:var(--text);">${esc(user.name || 'Google User')}</div>
+                  <div class="type-data" style="font-size:11.5px;color:var(--text-muted);">${esc(user.email)}</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary" data-action="google-sign-out" style="font-size:12px;padding:4px 12px;">Sign Out</button>
+            </div>
+          ` : `
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin:0;">
+                Attach verified operator identity via Google OpenID Connect with PKCE (S256).
+              </p>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" data-action="google-sign-in" style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;font-size:13px;">
+                  <svg width="14" height="14" viewBox="0 0 24 24"><path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+                  <span>Continue with Google</span>
+                </button>
+                <button type="button" class="btn btn-secondary" data-action="copy-google-login-url" style="font-size:12px;padding:8px 14px;">
+                  Copy Sign-In Link
+                </button>
+              </div>
+              <div style="padding:10px 12px;background:var(--user-msg-bg);border:1px solid var(--panel-border);border-radius:8px;font-size:12px;color:var(--text-muted);line-height:1.45;">
+                <strong style="color:var(--text);">External Browser Authentication:</strong> If Google flags this browser with "This browser or app may not be secure", click <strong>Copy Sign-In Link</strong> and open it in your normal browser window. It passes full PKCE validation.
+              </div>
+            </div>
+          `}
+        </div>
+
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:8px;">Local Workspace Profile</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Operator Identity</span>
+              <input class="koda-input" type="text" readonly value="${esc(s.googleAuth?.user?.email || s.profile?.email || 'operator@laptop.local')}">
+            </div>
+            <div>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Loopback Daemon</span>
+              <input class="koda-input" type="text" readonly value="${window.location.host} (Active)">
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    // ── Tab 5: Advanced & System Diagnostics ──────────────────────────────
+    tabContentHTML = `
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:8px;">Local Runtime Diagnostics</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:12.5px;">
+            <div>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:2px;">Daemon Host</span>
+              <span class="type-data" style="color:var(--text);">${window.location.host}</span>
+            </div>
+            <div>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:2px;">Local Storage Root</span>
+              <span class="type-data" style="color:var(--text);">.koda/data/</span>
+            </div>
+            <div>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:2px;">Memory Context Budget</span>
+              <span class="type-data" style="color:var(--text);">8,000 Tokens (AST Injected)</span>
+            </div>
+            <div>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:2px;">Vault Security</span>
+              <span class="type-data" style="color:var(--text);">AES-256-GCM Envelope Active</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Data Boundary &amp; Privacy</div>
+          <p style="font-size:12.5px;color:var(--text-muted);line-height:1.45;margin:0 0 12px;">
+            Koda operates strictly on your local workstation. No telemetry, prompt logs, or private API keys are ever sent to external cloud tracking servers.
+          </p>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 14px;" data-action="new-conversation">Reset Current Session</button>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="acct-center-title">
     <div class="gateway-overlay-card" style="max-width:660px;max-height:88vh;overflow-y:auto;padding:24px;background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,0.85);display:flex;flex-direction:column;gap:16px;">
       
-      <!-- Modal Header (No duplicate title) -->
+      <!-- Modal Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <h2 id="acct-center-title" style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:700;color:var(--text);">Account Center</h2>
+          <h2 id="acct-center-title" style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:700;color:var(--text);">Settings &amp; Workspace</h2>
           <span class="chip type-data" style="font-size:10px;">${isGoogleAuthed ? 'Google: ' + esc(user.email) : 'Local Profile'}</span>
         </div>
-        <button type="button" class="btn-icon" data-action="close-account-center" aria-label="Close Account Center" style="width:28px;height:28px;padding:0;">✕</button>
+        <button type="button" class="btn-icon" data-action="close-account-center" aria-label="Close Settings" style="width:28px;height:28px;padding:0;">✕</button>
       </div>
 
-      <!-- Modal Navigation Tabs -->
+      <!-- Modal Navigation Tabs (5 Tabs) -->
       <div class="account-nav-tabs" role="tablist">
-        <button type="button" class="account-nav-tab ${activeTab === 'profile' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'profile'}" data-action="set-account-modal-tab" data-tab="profile">Profile</button>
-        <button type="button" class="account-nav-tab ${activeTab === 'routing' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'routing'}" data-action="set-account-modal-tab" data-tab="routing">Routing</button>
+        <button type="button" class="account-nav-tab ${activeTab === 'appearance' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'appearance'}" data-action="set-account-modal-tab" data-tab="appearance">Appearance</button>
+        <button type="button" class="account-nav-tab ${activeTab === 'routing' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'routing'}" data-action="set-account-modal-tab" data-tab="routing">AI &amp; Routing</button>
         <button type="button" class="account-nav-tab ${activeTab === 'providers' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'providers'}" data-action="set-account-modal-tab" data-tab="providers">Providers</button>
+        <button type="button" class="account-nav-tab ${activeTab === 'account' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'account'}" data-action="set-account-modal-tab" data-tab="account">Account</button>
+        <button type="button" class="account-nav-tab ${activeTab === 'advanced' ? 'is-active' : ''}" role="tab" aria-selected="${activeTab === 'advanced'}" data-action="set-account-modal-tab" data-tab="advanced">Advanced</button>
       </div>
 
       <!-- Active Tab Content -->
@@ -1457,30 +1590,6 @@ function renderAccountCenterOverlay(s) {
     </div>
   </div>`;
 }
-
-// ─── Tabbar (mobile) ──────────────────────────────────────────────────────────
-function renderTabbar(s) {
-  const tabs = ["feed","router","vault"];
-  const labels = { feed: "Ledger", router: "Router", vault: "Inspector" };
-  const icons = {
-    feed:   `<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M3 5h14M3 10h10M3 15h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-    router: `<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><circle cx="4" cy="10" r="2.5" stroke="currentColor" stroke-width="1.8"/><circle cx="16" cy="5" r="2.5" stroke="currentColor" stroke-width="1.8"/><circle cx="16" cy="15" r="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M6.5 10l7-5M6.5 10l7 5" stroke="currentColor" stroke-width="1.8"/></svg>`,
-    vault:  `<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="3" y="7" width="14" height="11" rx="1.5" stroke="currentColor" stroke-width="1.8"/><path d="M7 7V6a3 3 0 016 0v1" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="13" r="2" fill="currentColor"/></svg>`,
-  };
-  return `
-  <nav class="tabbar" role="tablist" aria-label="Main navigation" style="background:rgba(255, 255, 255, 0.04);border-top:1.5px solid var(--line);padding-inline:var(--s-2);padding-bottom:var(--safe-b);">
-    ${tabs.map(t => {
-      const active = s.activeTab === t;
-      return `
-      <button class="tabbar__item ${active ? 'folder-tab is-active' : 'folder-tab'}" role="tab" aria-selected="${active}" data-tab="${t}" aria-label="${labels[t]}" style="flex:1;border-bottom:none;margin-bottom:-1px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 0;${active ? 'background:var(--panel);border:1.5px solid var(--line);border-bottom:2px solid var(--panel);box-shadow:0 -2px 0 #ffffff;' : 'background:transparent;border:none;'}">
-        <span style="color:${active ? '#ffffff' : 'var(--text-muted)'};">${icons[t]}</span>
-        <span class="mono" style="font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${active ? 'var(--line)' : 'var(--text-muted)'};">${labels[t]}</span>
-      </button>`;
-    }).join("")}
-  </nav>`;
-}
-
-// ─── Toast ────────────────────────────────────────────────────────────────────
 function renderToast(s) {
   if (!s.toast) return "";
   return `<div class="toast toast--${esc(s.toast.kind)}" role="alert">${esc(s.toast.msg)}</div>`;
@@ -2035,11 +2144,26 @@ export function attachEventListeners(root, initialState) {
       const val = e.target.value;
       const parts = val.split(":");
       if (parts.length === 2) {
-        setState({
-          selectedProviderId: parts[0],
-          selectedModelId: parts[1],
-        });
-        showToast(`Model set: ${parts[1]} (${parts[0]})`, "ok", 2000);
+        if (parts[0] === "auto" && parts[1] === "auto") {
+          setState({
+            selectedProviderId: "auto",
+            selectedModelId: "auto",
+            router: { ...getState().router, mode: "auto" }
+          });
+          showToast("Routing: Auto (Koda chooses)", "ok", 1800);
+        } else if (parts[0] === "debate") {
+          setState({
+            router: { ...getState().router, mode: "debate" }
+          });
+          showToast("Routing: Multi-Model Debate", "ok", 1800);
+        } else {
+          setState({
+            selectedProviderId: parts[0],
+            selectedModelId: parts[1],
+            router: { ...getState().router, mode: "single" }
+          });
+          showToast(`Model: ${parts[1]} (${parts[0]})`, "ok", 1800);
+        }
         render();
       }
     }
@@ -2140,8 +2264,33 @@ function handleClick(e) {
     case "set-mode": {
       const btn = e.target.closest("[data-action='set-mode']");
       const m = btn?.dataset.mode || "auto";
-      setState({ router: { ...getState().router, mode: m } });
-      showToast(`Mode: ${m.toUpperCase()}`, "ok", 1500);
+      const s = getState();
+      if (m === "auto") {
+        setState({
+          selectedProviderId: "auto",
+          selectedModelId: "auto",
+          router: { ...s.router, mode: "auto" }
+        });
+        showToast("Mode: Auto (Koda chooses)", "ok", 1500);
+      } else if (m === "single") {
+        let prov = s.selectedProviderId;
+        let mod = s.selectedModelId;
+        if (!prov || prov === "auto") {
+          prov = "koda-sandbox";
+          mod = "koda-diagnostic-v1";
+        }
+        setState({
+          selectedProviderId: prov,
+          selectedModelId: mod,
+          router: { ...s.router, mode: "single" }
+        });
+        showToast(`Mode: Single Model (${mod})`, "ok", 1500);
+      } else if (m === "debate") {
+        setState({
+          router: { ...s.router, mode: "debate" }
+        });
+        showToast("Mode: Multi-Model Debate", "ok", 1500);
+      }
       render();
       break;
     }
@@ -2535,6 +2684,23 @@ function handleClick(e) {
         setState({ inspectorTab: tab });
         render();
       }
+      break;
+    }
+    case "select-theme": {
+      const btn = e.target.closest("[data-theme]");
+      const theme = btn?.dataset.theme || "dark";
+      if (theme === "system") {
+        const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+      } else {
+        document.documentElement.setAttribute("data-theme", theme);
+      }
+      try {
+        localStorage.setItem("koda-theme-v3", theme);
+        localStorage.setItem("koda-theme", theme);
+      } catch(err) {}
+      showToast(`Theme set to ${theme.toUpperCase()}`, "ok", 1500);
+      render();
       break;
     }
     case "set-account-modal-tab": {

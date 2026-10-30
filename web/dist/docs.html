@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Documentation â€” Koda (kodadev.in)</title>
+  <title>Documentation &mdash; Koda (kodadev.in)</title>
   <meta name="description" content="Technical documentation and API reference for the Koda local workspace daemon: endpoints, CLI parameters, and MCP configuration." />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
@@ -51,7 +51,7 @@
   <!-- Page Header -->
   <section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-4);">
     <div class="section-head">
-      <span class="type-data text-muted">API SPECIFICATION &amp; CLI REFERENCE Â· v0.1.0</span>
+      <span class="type-data text-muted">API SPECIFICATION &amp; CLI REFERENCE &middot; v0.1.0</span>
       <h1 class="type-display" style="font-size: clamp(2.4rem, 5vw, 4rem); margin-top: 10px;">Developer documentation.</h1>
       <p class="type-body text-muted" style="max-width: 720px; margin-top: 14px;">The Koda daemon exposes a clean, self-documenting JSON-RPC and REST interface over local loopback. Integrate scripts, trigger workflows, or build custom local extensions.</p>
     </div>
@@ -156,7 +156,7 @@
     <div class="panel" style="max-width: 800px; margin: 0 auto; padding: var(--space-6);">
       <div class="status-indicator" style="margin-bottom: 8px;">
         <span class="status-dot status-dot--approved"></span>
-        <span class="type-data">SECURITY_AUDIT_LOG Â· FINDING_A1</span>
+        <span class="type-data">SECURITY_AUDIT_LOG &middot; FINDING_A1</span>
       </div>
       <h2 class="type-h2" style="font-size: 20px;">Security finding A-1 resolution</h2>
       <p class="type-body text-muted" style="margin-top: 6px;">
@@ -185,21 +185,21 @@
 
       <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;">
         <div style="border-left: 3px solid #ffffff; padding-left: 12px;">
-          <div style="font-weight: 700; color: #fff; font-size: 14px;">Tier 0 â€” Autonomous Read-Only</div>
+          <div style="font-weight: 700; color: #fff; font-size: 14px;">Tier 0 &mdash; Autonomous Read-Only</div>
           <div class="type-body text-muted" style="font-size: 13px; margin-top: 2px;">
             Read queries, prompt previews, token estimations, and system status. Safe for autonomous agent execution. Enforced via loopback session token to block external web scripts.
           </div>
         </div>
 
         <div style="border-left: 3px solid #8b929e; padding-left: 12px;">
-          <div style="font-weight: 700; color: #fff; font-size: 14px;">Tier 1 â€” Workspace Mutation</div>
+          <div style="font-weight: 700; color: #fff; font-size: 14px;">Tier 1 &mdash; Workspace Mutation</div>
           <div class="type-body text-muted" style="font-size: 13px; margin-top: 2px;">
             Creating context notes, toggling pinned memory, modifying task plans, and exporting state snapshots. Requires operator session token and writes to the append-only audit trail.
           </div>
         </div>
 
         <div style="border-left: 3px solid #e7e9ee; padding-left: 12px;">
-          <div style="font-weight: 700; color: #fff; font-size: 14px;">Tier 2 â€” Restricted External Execution</div>
+          <div style="font-weight: 700; color: #fff; font-size: 14px;">Tier 2 &mdash; Restricted External Execution</div>
           <div class="type-body text-muted" style="font-size: 13px; margin-top: 2px;">
             Consequential actions outside the sandbox: shell command execution, file system modifications, and outbound network calls. Execution halts and creates a pending approval card requiring explicit human operator sign-off before proceeding.
           </div>
@@ -241,7 +241,7 @@
         </div>
 
         <div>
-          <div style="font-weight: 700; color: #fff; font-size: 14px;">4. Edge Evaluation (Raspberry Pi &amp; Coolify) Â· [Planned / Untested]</div>
+          <div style="font-weight: 700; color: #fff; font-size: 14px;">4. Edge Evaluation (Raspberry Pi &amp; Coolify) &middot; [Planned / Untested]</div>
           <p class="type-body text-muted" style="font-size: 13px; margin-top: 4px;">
             <strong>Honest Evaluation:</strong> Koda compiles cleanly for <span class="type-data">GOOS=linux GOARCH=arm64</span> with an idle memory footprint under 24 MB. Edge deployment on Raspberry Pi 4/5 or Coolify self-hosted PaaS is architecturally supported via the standard binary, but has not yet completed full physical hardware qualification for tomorrow's exhibition. For the October 31 exhibition, use the verified local workstation binary.
           </p>
@@ -273,7 +273,7 @@
         </form>
       </div>
       <div class="site-footer__bottom">
-        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
+        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda &middot; kodadev.in</span>
         <span class="type-data text-muted">Local workspace runtime</span>
       </div>
     </div>

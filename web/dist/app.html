@@ -14,8 +14,15 @@
   <script>
     (function() {
       try {
-        const theme = localStorage.getItem('koda-theme-v3') || 'dark';
-        document.documentElement.setAttribute('data-theme', theme);
+        const stored = localStorage.getItem('koda-theme-v3');
+        if (stored === 'light' || stored === 'dark') {
+          document.documentElement.setAttribute('data-theme', stored);
+        } else if (stored === 'system') {
+          const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        } else {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
       } catch(e) {}
     })();
   </script>
@@ -32,7 +39,7 @@
   <div id="koda-app" aria-live="polite" aria-label="Koda workspace">
     <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#000000;color:#e7e9ee;text-align:center;">
       <div style="width:28px;height:28px;border:2px solid #ffffff;border-top-color:transparent;border-radius:50%;animation:koda-spin 0.8s linear infinite;"></div>
-      <p style="margin-top:16px;font-weight:600;font-size:13px;letter-spacing:0.04em;color:#8b929e;">KODA Â· INITIALIZING WORKSPACE...</p>
+      <p style="margin-top:16px;font-weight:600;font-size:13px;letter-spacing:0.04em;color:#8b929e;">KODA &middot; INITIALIZING WORKSPACE...</p>
       <style>@keyframes koda-spin { to { transform: rotate(360deg); } }</style>
     </div>
   </div>
