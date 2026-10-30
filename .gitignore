@@ -48,3 +48,5 @@ service-account*.json
 
 # Exclude Serby workspace and its nested data
 Serby/
+
+scratch/
