@@ -626,7 +626,7 @@ func (s *Server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_TITLE", err.Error())
 		return
 	}
-	desc, err := security.ValidateText(body.Description, 4096)
+	desc, err := security.ValidateOptionalText(body.Description, 4096)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_DESCRIPTION", err.Error())
 		return
@@ -672,7 +672,7 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		body.Title = &cleanTitle
 	}
 	if body.Description != nil {
-		cleanDesc, err := security.ValidateText(*body.Description, 4096)
+		cleanDesc, err := security.ValidateOptionalText(*body.Description, 4096)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "INVALID_DESCRIPTION", err.Error())
 			return

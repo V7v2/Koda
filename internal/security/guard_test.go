@@ -41,6 +41,25 @@ func TestValidateTitleAndTextLimits(t *testing.T) {
 		t.Fatalf("expected ErrPayloadTooLarge, got %v", err)
 	}
 
+	// ValidateOptionalText allows empty strings but rejects oversized or non-UTF8 text
+	if opt, err := ValidateOptionalText("   ", 4096); err != nil || opt != "" {
+		t.Fatalf("expected empty string and nil error, got opt=%q err=%v", opt, err)
+	}
+	if opt, err := ValidateOptionalText("", 4096); err != nil || opt != "" {
+		t.Fatalf("expected empty string and nil error for empty string, got opt=%q err=%v", opt, err)
+	}
+	if opt, err := ValidateOptionalText("Valid optional description", 4096); err != nil || opt != "Valid optional description" {
+		t.Fatalf("expected valid text preserved, got opt=%q err=%v", opt, err)
+	}
+	longOpt := strings.Repeat("x", 4097)
+	if _, err := ValidateOptionalText(longOpt, 4096); err != ErrPayloadTooLarge {
+		t.Fatalf("expected ErrPayloadTooLarge for oversized optional text, got %v", err)
+	}
+	invalidUTF8 := "\xff\xfe\xfd"
+	if _, err := ValidateOptionalText(invalidUTF8, 4096); err != ErrInvalidUTF8 {
+		t.Fatalf("expected ErrInvalidUTF8 for invalid UTF8 optional text, got %v", err)
+	}
+
 	tok, err := GenerateSessionToken()
 	if err != nil || len(tok) != 64 {
 		t.Fatalf("expected 64-char hex token, got %q (err=%v)", tok, err)

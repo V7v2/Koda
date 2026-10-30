@@ -510,6 +510,22 @@ func TestTasksSearchAndExportEndpoints(t *testing.T) {
 		t.Fatalf("unexpected task fields: %+v", createdTask)
 	}
 
+	// 2b. POST create task with empty description (verifying optional field)
+	emptyDescReq := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj_genesis01/tasks",
+		strings.NewReader(`{"title":"Task With Empty Description","priority":"medium"}`))
+	emptyDescReq.Header.Set("Content-Type", "application/json")
+	emptyDescReq.Header.Set("X-Koda-Session-Token", token)
+	emptyDescRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(emptyDescRec, emptyDescReq)
+	if emptyDescRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 from POST /tasks with empty description, got %d: %s", emptyDescRec.Code, emptyDescRec.Body.String())
+	}
+	var emptyTask domain.TaskItem
+	if err := json.Unmarshal(emptyDescRec.Body.Bytes(), &emptyTask); err != nil {
+		t.Fatalf("unmarshal empty task: %v", err)
+	}
+	_ = st.DeleteTask("proj_genesis01", emptyTask.ID)
+
 	// 3. PATCH update task
 	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/projects/proj_genesis01/tasks/"+createdTask.ID,
 		strings.NewReader(`{"status":"completed"}`))
@@ -593,6 +609,103 @@ func TestTasksSearchAndExportEndpoints(t *testing.T) {
 	remainingTasks, _ := st.ListTasks("proj_genesis01")
 	if len(remainingTasks) != 2 {
 		t.Fatalf("expected 2 tasks remaining after delete, got %d", len(remainingTasks))
+	}
+}
+
+// TestContextPreviewSecurityAndAuthentication explicitly audits GET /api/v1/projects/{id}/context-preview
+// verifying denied and allowed behaviors, cookie auth, expired sessions, and nonexistent IDs.
+func TestContextPreviewSecurityAndAuthentication(t *testing.T) {
+	srv, st := setupAuthTestServer(t, config.Config{
+		Host: "127.0.0.1",
+		Port: 8420,
+	})
+	token := srv.SessionToken()
+	projID := "proj_genesis01"
+
+	// 1. Unauthenticated (no token, no cookie) -> 401 Unauthorized
+	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+projID+"/context-preview", nil)
+	rec1 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for missing session token, got %d", rec1.Code)
+	}
+	if !strings.Contains(rec1.Body.String(), "UNAUTHORIZED_SESSION") {
+		t.Fatalf("expected UNAUTHORIZED_SESSION error code, got: %s", rec1.Body.String())
+	}
+	if strings.Contains(rec1.Body.String(), "assembledPrompt") {
+		t.Fatalf("unauthorized response leaked assembledPrompt")
+	}
+
+	// 2. Invalid session token -> 401 Unauthorized
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+projID+"/context-preview", nil)
+	req2.Header.Set("X-Koda-Session-Token", "invalid-forged-token-xyz")
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for forged session token, got %d", rec2.Code)
+	}
+
+	// 3. Valid X-Koda-Session-Token header -> 200 OK
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+projID+"/context-preview", nil)
+	req3.Header.Set("X-Koda-Session-Token", token)
+	rec3 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid X-Koda-Session-Token, got %d: %s", rec3.Code, rec3.Body.String())
+	}
+	var previewData struct {
+		ProjectID       string `json:"projectId"`
+		AssembledPrompt string `json:"assembledPrompt"`
+		TotalContext    int    `json:"totalContextItems"`
+	}
+	if err := json.Unmarshal(rec3.Body.Bytes(), &previewData); err != nil {
+		t.Fatalf("unmarshal context preview: %v", err)
+	}
+	if previewData.ProjectID != projID || len(previewData.AssembledPrompt) == 0 {
+		t.Fatalf("invalid preview payload: %+v", previewData)
+	}
+
+	// 4. Valid Authorization: Bearer token -> 200 OK
+	req4 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+projID+"/context-preview", nil)
+	req4.Header.Set("Authorization", "Bearer "+token)
+	rec4 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec4, req4)
+	if rec4.Code != http.StatusOK {
+		t.Fatalf("expected 200 with Bearer authorization, got %d", rec4.Code)
+	}
+
+	// 5. Valid koda_session cookie -> 200 OK
+	req5 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+projID+"/context-preview", nil)
+	req5.AddCookie(&http.Cookie{Name: "koda_session", Value: token})
+	rec5 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec5, req5)
+	if rec5.Code != http.StatusOK {
+		t.Fatalf("expected 200 with koda_session cookie, got %d", rec5.Code)
+	}
+
+	// 6. Expired session in store -> 401 Unauthorized
+	expiredSess := domain.UserSession{
+		ID:        "sess_expired_test_001",
+		GoogleSub: "google_sub_12345",
+		CreatedAt: time.Now().UTC().Add(-2 * time.Hour),
+		ExpiresAt: time.Now().UTC().Add(-1 * time.Hour),
+	}
+	_ = st.SaveSession(expiredSess)
+	req6 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+projID+"/context-preview", nil)
+	req6.Header.Set("X-Koda-Session-Token", expiredSess.ID)
+	rec6 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec6, req6)
+	if rec6.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with expired session record, got %d", rec6.Code)
+	}
+
+	// 7. Non-existent project ID with valid token -> 404 Not Found
+	req7 := httptest.NewRequest(http.MethodGet, "/api/v1/projects/proj_nonexistent_9999/context-preview", nil)
+	req7.Header.Set("X-Koda-Session-Token", token)
+	rec7 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec7, req7)
+	if rec7.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for nonexistent project, got %d", rec7.Code)
 	}
 }
 

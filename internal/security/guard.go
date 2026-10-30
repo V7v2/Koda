@@ -68,6 +68,21 @@ func ValidateText(raw string, maxBytes int) (string, error) {
 	return cleaned, nil
 }
 
+// ValidateOptionalText validates text within configured byte limits, permitting empty strings.
+func ValidateOptionalText(raw string, maxBytes int) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return "", nil
+	}
+	if !utf8.ValidString(cleaned) {
+		return "", ErrInvalidUTF8
+	}
+	if len(cleaned) > maxBytes {
+		return "", ErrPayloadTooLarge
+	}
+	return cleaned, nil
+}
+
 // RedactSecrets scrubs recognizable API keys, tokens, and PEM private keys from text
 // before persistence or audit logging, returning the scrubbed text and number of redactions.
 func RedactSecrets(raw string) (string, int) {
