@@ -11,7 +11,13 @@
     { "source": "/architecture", "destination": "/architecture.html" },
     { "source": "/pricing", "destination": "/pricing.html" },
     { "source": "/quickstart", "destination": "/quickstart.html" },
-    { "source": "/auth", "destination": "/auth.html" }
+    { "source": "/auth", "destination": "/auth.html" },
+    { "source": "/privacy", "destination": "/privacy.html" },
+    { "source": "/terms", "destination": "/terms.html" },
+    { "source": "/cookies", "destination": "/cookies.html" },
+    { "source": "/disclaimer", "destination": "/disclaimer.html" },
+    { "source": "/licenses", "destination": "/licenses.html" },
+    { "source": "/accessibility", "destination": "/accessibility.html" }
   ],
   "headers": [
     {
