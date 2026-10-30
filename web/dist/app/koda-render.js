@@ -841,11 +841,11 @@ function renderInspector(s) {
         <div class="token-bar__track">
           <div class="token-bar__fill" style="width:${fillPct}%;"></div>
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-add-context">+ Add Note</button>
-          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-context-preview">Inspect Prompt</button>
-          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="export-project-json">Export JSON</button>
-          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-verify-snapshot">Verify SHA-256</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:5px 8px;" data-action="open-add-context">+ Add Note</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:5px 8px;" data-action="open-context-preview">Inspect Prompt</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:5px 8px;" data-action="export-project-json">Export JSON</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:5px 8px;" data-action="open-verify-snapshot">Verify SHA-256</button>
         </div>
       </div>
 
@@ -1587,6 +1587,20 @@ function renderAccountCenterOverlay(s) {
         ${tabContentHTML}
       </div>
 
+      <!-- Modal Footer with Legal Links -->
+      <div style="border-top:1px solid var(--panel-border);padding-top:14px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div class="legal-links-row" style="margin:0;font-size:12px;display:flex;gap:12px;flex-wrap:wrap;">
+          <a href="/privacy.html" target="_blank" class="text-muted" style="text-decoration:none;">Privacy</a>
+          <a href="/terms.html" target="_blank" class="text-muted" style="text-decoration:none;">Terms</a>
+          <a href="/cookies.html" target="_blank" class="text-muted" style="text-decoration:none;">Cookies</a>
+          <a href="/disclaimer.html" target="_blank" class="text-muted" style="text-decoration:none;">Disclaimer</a>
+          <a href="/licenses.html" target="_blank" class="text-muted" style="text-decoration:none;">Licenses</a>
+          <a href="/accessibility.html" target="_blank" class="text-muted" style="text-decoration:none;">Accessibility</a>
+          <a href="mailto:[REPLACE: contact email]" class="text-muted" style="text-decoration:none;">Contact</a>
+        </div>
+        <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 14px;" data-action="close-account-center">Done</button>
+      </div>
+
     </div>
   </div>`;
 }
@@ -1825,9 +1839,13 @@ Authorized URI (Cloud Web): https://dist-two-wine-73.vercel.app/auth/google/call
         </div>
       </div>
 
+      <div style="padding:10px 12px;background:var(--user-msg-bg);border:1px solid var(--panel-border);border-radius:8px;font-size:12px;color:var(--text-muted);line-height:1.45;margin-bottom:var(--s-3);">
+        <strong style="color:var(--text);">Google Security Check:</strong> If Google displays "This browser or app may not be secure", click <strong>Copy Sign-In Link</strong> below and paste it into your standard Chrome or Edge browser window.
+      </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:var(--s-2);border-top:1.5px solid var(--line);padding-top:var(--s-3);">
-        <button type="button" class="btn btn-secondary" data-action="launch-local-workspace" style="font-size:12px;display:inline-flex;align-items:center;gap:4px;font-weight:700;">
-          <span>Open Local Workspace (127.0.0.1:8420)</span>
+        <button type="button" class="btn btn-secondary" data-action="copy-google-login-url" style="font-size:12px;display:inline-flex;align-items:center;gap:4px;font-weight:700;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          <span>Copy Sign-In Link</span>
         </button>
         <div style="display:flex;gap:var(--s-2);">
           <button type="button" class="btn btn-secondary" data-action="close-google-auth-info" style="font-weight:700;">Close</button>

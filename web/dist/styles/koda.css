@@ -1419,13 +1419,34 @@ button, input, select, textarea {
   border: 1px solid var(--line);
   color: var(--text);
   border-radius: var(--radius-btn);
-  padding: 4px 8px;
+  padding: 4px 10px;
   font-size: 12px;
   font-weight: 500;
-  max-width: 180px;
+  min-width: 170px;
+  max-width: 280px;
   outline: none;
   cursor: pointer;
   flex-shrink: 0;
+  color-scheme: dark;
+}
+
+[data-theme="light"] .model-select {
+  background: #f2f3f5;
+  border-color: rgba(0, 0, 0, 0.15);
+  color: #111113;
+  color-scheme: light;
+}
+
+.model-select option,
+.model-select optgroup {
+  background-color: #161618;
+  color: #ffffff;
+}
+
+[data-theme="light"] .model-select option,
+[data-theme="light"] .model-select optgroup {
+  background-color: #ffffff;
+  color: #111113;
 }
 
 /* Right Inspector (Vault) — On-Demand Slide-Over Drawer */
@@ -1548,6 +1569,15 @@ button, input, select, textarea {
   flex-direction: column;
   gap: 6px;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.memory-item:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+[data-theme="light"] .memory-item:hover {
+  border-color: rgba(0, 0, 0, 0.3);
 }
 
 .memory-item summary {
@@ -1570,6 +1600,7 @@ button, input, select, textarea {
 .memory-item__title {
   font-size: 13.5px;
   font-weight: 600;
+  color: var(--text);
   flex: 1;
 }
 
@@ -1577,8 +1608,8 @@ button, input, select, textarea {
   font-size: 12.5px;
   color: var(--text-muted);
   line-height: 1.45;
-  padding-top: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 
 /* Empty State dry line */
@@ -1981,4 +2012,190 @@ optgroup {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* ==========================================================================
+   19. Long-Form Legal & Documentation Layout (~68ch measure)
+   ========================================================================== */
+.legal-container {
+  max-width: var(--max-w-content);
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-3) var(--space-12);
+}
+
+.legal-grid {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: var(--space-8);
+  align-items: flex-start;
+  margin-top: var(--space-6);
+}
+
+@media (max-width: 900px) {
+  .legal-grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+}
+
+.legal-toc {
+  position: sticky;
+  top: calc(var(--nav-h) + 24px);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+}
+
+@media (max-width: 900px) {
+  .legal-toc {
+    position: static;
+  }
+}
+
+.legal-toc__title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.legal-toc__link {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  padding: 4px 8px;
+  border-radius: 6px;
+  line-height: 1.4;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.legal-toc__link:hover,
+.legal-toc__link:focus-visible {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .legal-toc__link:hover,
+[data-theme="light"] .legal-toc__link:focus-visible {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.legal-content {
+  max-width: 68ch;
+  line-height: 1.7;
+  font-size: 15.5px;
+  color: var(--text);
+}
+
+.legal-content h1 {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4vw, 3rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin-bottom: 12px;
+}
+
+.legal-content h2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 36px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.legal-content h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin-top: 24px;
+  margin-bottom: 8px;
+}
+
+.legal-content p,
+.legal-content ul,
+.legal-content ol {
+  margin-bottom: 16px;
+  color: var(--text-muted);
+}
+
+.legal-content p strong,
+.legal-content ul strong,
+.legal-content ol strong {
+  color: var(--text);
+}
+
+.legal-content ul,
+.legal-content ol {
+  padding-left: 24px;
+}
+
+.legal-content li {
+  margin-bottom: 6px;
+}
+
+.legal-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 20px 0;
+  font-size: 13.5px;
+}
+
+.legal-content th,
+.legal-content td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.legal-content th {
+  color: var(--text);
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+[data-theme="light"] .legal-content th {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.draft-notice {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-btn);
+  padding: 14px 18px;
+  margin-bottom: 28px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.legal-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.legal-links-row a {
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.legal-links-row a:hover {
+  color: var(--text);
 }
