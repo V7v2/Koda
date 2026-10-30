@@ -65,6 +65,12 @@ body {
   background-position: 0 0, 6px 6px;
 }
 
+body.paper-grain {
+  position: relative !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
 [data-theme="dark"] .paper-grain {
   opacity: 0.06;
 }
