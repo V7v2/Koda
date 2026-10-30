@@ -105,7 +105,7 @@ export default async function handler(req, res) {
       statusNote: hasRealSecret
         ? "API Key Configured in Vault"
         : (provId === "koda-sandbox"
-            ? "Built-in Sovereign Diagnostic Sandbox"
+            ? "Built-in Diagnostic Sandbox"
             : "Configured (API Key required for live cloud inference)"),
       assignedCategory: body.assignedCategory || "general",
       priority: body.priority || 5,

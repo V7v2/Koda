@@ -245,12 +245,12 @@ func (s *Store) seedInitialWorkspace() {
 		ID:               "msg_welcome01",
 		ConversationID:   convID,
 		Role:             domain.RoleAssistant,
-		Content:          "Welcome to **Koda Workspace (`kodadev.in`) — Genesis Milestone 001**.\n\nThis workspace is running on the local Go daemon with persistent atomic state:\n- **Active Project**: `Koda Core Architecture` (2 pinned context items automatically injected into turn assembly)\n- **Live Provider Adapters**: OpenAI (`OPENAI_API_KEY`), Anthropic (`ANTHROPIC_API_KEY`), and Google Gemini (`GEMINI_API_KEY`) are wired via Server-Sent Events and report honest credential status.\n- **Local Diagnostic Sandbox**: Select `Koda Local Sandbox` in the model selector to test real-time SSE streaming, context inspection, and permission-gated tool approvals offline without external API keys.",
-		ProviderID:       "gemini",
-		ModelID:          "gemini-2.0-flash",
+		Content:          "### Welcome to Koda\n\nA desktop workspace that attaches persistent memory and human tool approvals to any external AI provider.\n\n- **Workspace Memory**: Pinned context items are injected into model turns automatically.\n- **Tool Approval Gate**: File writes and terminal executions require operator sign-off.\n- **Multi-Provider Engine**: Connect your own API keys or explore with the Diagnostic Sandbox.",
+		ProviderID:       "koda",
+		ModelID:          "koda-system",
 		Simulated:        false,
 		ContextItemCount: 2,
-		TokenEstimate:    112,
+		TokenEstimate:    58,
 		CreatedAt:        now,
 	}
 

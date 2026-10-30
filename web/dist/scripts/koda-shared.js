@@ -3,10 +3,10 @@
  * Visual Spec: Monochrome Precision, Bricolage Grotesque, Video Layer
  */
 
-// 1. Video Configuration (Do not embed mp4s in the Go binary)
+// 1. Video Configuration (Optional marketing background layer)
 export const VIDEO_CONFIG = {
-  desktop: "/assets/bg-1080p.mp4",
-  mobile: "/assets/bg-720p.mp4"
+  desktop: "",
+  mobile: ""
 };
 
 // 2. Theme Initializer & Handler (koda-theme-v3, default: dark)

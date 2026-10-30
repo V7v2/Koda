@@ -82,7 +82,7 @@ function initDemoState() {
           {
             id: "ctx_demo_vault",
             projectId: "proj_genesis01",
-            title: "Zero-Knowledge Vault & BYOA Credential Isolation",
+            title: "Local AES-256-GCM Encrypted Vault & BYOA Isolation",
             kind: "file_ref",
             content: "Consumer subscriptions (Google One, ChatGPT Plus, Claude Pro) do not provide API access. Koda stores developer keys in a local AES-256-GCM encrypted vault with zero client-side leakage.",
             pinned: true,
@@ -120,7 +120,7 @@ function initDemoState() {
           {
             id: "tsk_demo_4",
             projectId: "proj_genesis01",
-            title: "Export Sovereign Workspace Archive (JSON / Markdown)",
+            title: "Export Workspace Archive (JSON / Markdown)",
             description: "Export self-contained workspace state without third-party vendor lock-in",
             priority: "low",
             status: "pending",
@@ -141,7 +141,9 @@ function initDemoState() {
             id: "msg_demo_1",
             conversationId: "conv_genesis01",
             role: "assistant",
-            content: "Welcome to **Koda Unified AI Workspace (`kodadev.in`)** — Genesis Release 001.1.\n\nYou are exploring Koda in a self-contained, high-performance **Web Demo Environment**:\n\n- **Project Memory Active**: 3 pinned context items are active in the Inspector tab (~118 tokens automatically injected into turn context).\n- **Multi-Model Consensus**: Toggle **ENGINE: DEBATE** in the router above to see Gemini 2.5 Pro and Claude 3.5 Sonnet critique and synthesize deliverables in real-time.\n- **Human-in-the-Loop Tool Gates**: Open **Inspector → Tools** and click *⚡ Trigger Tool Gate* to test operator-permissioned agent execution.\n- **Honest Gateway**: Selecting Gemini or Claude without connected API keys displays the truthful `ACCOUNT_REQUIRED` boundary.\n- **Data Sovereignty**: Export this complete workspace snapshot in JSON or Markdown anytime.\n\n*Type any question below to test real-time streaming, or click a quick prompt below to begin!*",
+            providerId: "koda",
+            modelId: "koda-system",
+            content: "### Welcome to Koda\n\nA desktop workspace that attaches persistent memory and human tool approvals to any external AI provider.\n\n- **Workspace Memory**: Pinned context items are injected into model turns automatically.\n- **Tool Approval Gate**: File writes and terminal executions require operator sign-off.\n- **Multi-Provider Engine**: Connect your own API keys or explore with the Diagnostic Sandbox.",
             createdAt: new Date().toISOString(),
           }
         ],
@@ -829,9 +831,9 @@ export const kodaAPI = {
 
       let bannerNotice = "";
       if (provId === "gemini") {
-        bannerNotice = "> 💡 **Notice**: Google Sign-In authenticates your workspace operator identity. To enable live cloud streaming with Gemini 2.0 Flash, configure an official Google AI Studio developer API key in Account Center. For this turn, Koda is executing through the Sovereign Diagnostic Sandbox.\n\n";
+        bannerNotice = "> 💡 **Notice**: Google Sign-In authenticates your workspace operator identity. To enable live cloud streaming with Gemini 2.0 Flash, configure an official Google AI Studio developer API key in Account Center. For this turn, Koda is executing through the Diagnostic Sandbox.\n\n";
       } else if (provId === "claude" || provId === "chatgpt" || provId === "deepseek") {
-        bannerNotice = `> 💡 **Notice**: Operating in Sovereign Diagnostic Sandbox for **${provId.toUpperCase()}**. To connect live cloud inference, configure your developer API key in the Account Center or run the local Go daemon.\n\n`;
+        bannerNotice = `> 💡 **Notice**: Operating in Diagnostic Sandbox for **${provId.toUpperCase()}**. To connect live cloud inference, configure your developer API key in the Account Center or run the local Go daemon.\n\n`;
       }
 
       const cleanPrompt = (payload.content || "").trim().toLowerCase();
@@ -840,14 +842,14 @@ export const kodaAPI = {
       if (cleanPrompt === "hello" || cleanPrompt === "hi" || cleanPrompt === "hey" || cleanPrompt.startsWith("hello") || cleanPrompt.startsWith("hi ") || cleanPrompt.startsWith("hey ")) {
         reply = "Hey! Welcome to **Koda Unified AI Workspace**.\n\nI am the built-in **Diagnostic Sandbox Engine**. I operate completely offline with zero external cloud dependencies.\n\nHere are three high-impact flows you can demonstrate right now:\n\n1. **Multi-Model Consensus**: Toggle **ENGINE: DEBATE** in the router above to see Gemini and Claude collaborate and critique.\n2. **Permission-Gated Tools**: Open the **Inspector → Tools tab** and click *⚡ Trigger Tool Gate* to test human-in-the-loop agent safety.\n3. **Context Injection**: Check the **Inspector → Context tab** to see how active memory notes are injected into turns.\n\nWhat would you like to explore first?";
       } else if (cleanPrompt.includes("architecture") || cleanPrompt.includes("what is koda") || cleanPrompt.includes("who are you") || cleanPrompt.includes("how does koda work") || cleanPrompt.includes("system design")) {
-        reply = `### Koda Genesis Sovereign Architecture
+        reply = `### Koda Genesis Local Architecture
 
 Koda is engineered as an autonomous multi-model operating environment built upon four foundational pillars:
 
 1. **Multi-Model Consensus Engine**: Dispatches complex tasks simultaneously to distinct frontier architectures (e.g. Gemini 2.5 Pro + Claude 3.5 Sonnet) for peer critique and synthesized consensus.
 2. **Bounded Agent Runtime**: Consequential tools (\`workspace_write\`, system execution) cannot run autonomously; they emit structured \`ToolApprovalRequest\` records requiring operator authorization.
 3. **Contextual Token Memory**: Active project context items (memory notes, architecture pins, schema definitions) are injected into the system prompt of every turn.
-4. **Zero-Knowledge Vault**: API credentials reside in AES-256-GCM encrypted local storage with strict zero-client exposure.
+4. **Local Encrypted Vault**: API credentials reside in AES-256-GCM encrypted local storage with strict zero-client exposure.
 
 \`\`\`go
 // Core runtime execution boundary
@@ -887,7 +889,7 @@ Koda operates on a **Bring-Your-Own-Account (BYOA)** architecture:
       } else if (cleanPrompt.includes("code") || cleanPrompt.includes("task") || cleanPrompt.includes("typescript") || cleanPrompt.includes("go") || cleanPrompt.includes("python")) {
         reply = `### Technical Implementation Analysis
 
-Here is a production implementation snippet illustrating Koda's sovereign token budgeting:
+Here is a production implementation snippet illustrating Koda's local token budgeting:
 
 \`\`\`typescript
 export interface ProjectContextItem {
@@ -911,11 +913,12 @@ export function calculateTokenBudget(items: ProjectContextItem[]): number {
 
 *⚡ Executed by Koda Diagnostic Sandbox · Deterministic Verification Mode*`;
       } else {
+        const cleanPrompt = (payload.content || "").trim().replace(/[.?!,;:]+$/, "");
         reply = `### Diagnostic Sandbox Response
 
-I have analyzed your prompt: **"${payload.content}"**
+I have analyzed your prompt: **"${cleanPrompt}"**
 
-Within the active project context (**${(_demoState.projects && _demoState.projects[0]?.name) || "Koda OS"}**):
+Within the active project context (**${(_demoState.projects && _demoState.projects[0]?.name) || "Koda Workspace"}**):
 - **Context Injection**: 3 active pinned items evaluated (~118 tokens).
 - **Safety Boundary**: Consequential tool gates active; no unauthorized side-effects.
 - **Model Target**: Local Diagnostic Sandbox (Latency: ~140ms, Zero Cloud Cost).

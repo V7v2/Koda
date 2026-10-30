@@ -178,7 +178,8 @@ func (a *SandboxAdapter) StreamCompletion(ctx context.Context, req CompletionReq
 			sb.WriteString("- **Token Overhead**: Context items are prepended to model turns to preserve workspace focus.")
 
 		default:
-			sb.WriteString(fmt.Sprintf("I received: %q. I am currently in offline diagnostic mode. Supported Demonstration Prompts include \"Explain the solar system\", \"Who are you?\", and \"What is Koda?\". To enable live open-ended conversational responses, connect a provider API key in the Account Center.", truncatePreview(lastUserMsg, 60)))
+			cleanEcho := strings.TrimRight(strings.TrimSpace(lastUserMsg), ".?!,;:")
+			sb.WriteString(fmt.Sprintf("I received: %q. I am currently in offline diagnostic mode. Supported Demonstration Prompts include \"Explain the solar system\", \"Who are you?\", and \"What is Koda?\". To enable live open-ended conversational responses, connect a provider API key in the Account Center.", truncatePreview(cleanEcho, 60)))
 		}
 	}
 

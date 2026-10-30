@@ -63,6 +63,25 @@
 
   --max-w-content: 1200px;
   --nav-h: 68px;
+
+  /* Legacy variable fallbacks (mapped to design system) */
+  --tx-1: var(--text);
+  --tx-2: var(--text);
+  --tx-3: var(--text-muted);
+  --bg-panel: var(--panel);
+  --border-subtle: var(--line);
+  --amber-500: #f59e0b;
+  --err: #ff5555;
+  --err-a12: #ff5555;
+  --idle-a12: var(--text-muted);
+  --fs-body: 14px;
+  --fs-meta: 12px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
 }
 
 /* Light Mode Overrides */
@@ -827,9 +846,38 @@ button, input, select, textarea {
   gap: var(--space-1);
 }
 
+.rail__btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.rail__btn:hover {
+  color: var(--text);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
 .rail__btn.is-active {
   background-color: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+}
+
+.rail__btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: #ffffff;
+  border-radius: 1px;
 }
 
 /* Topbar */
@@ -1065,16 +1113,17 @@ button, input, select, textarea {
 }
 
 .vault__tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   border-bottom: 1px solid var(--line);
-  padding: 0 var(--space-2);
-  gap: 4px;
-  overflow-x: auto;
+  padding: 0;
+  gap: 0;
+  overflow-x: hidden;
 }
 
 .vault__tab {
-  padding: 10px 12px;
-  font-size: 13px;
+  padding: 10px 4px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-muted);
   background: transparent;
@@ -1083,7 +1132,8 @@ button, input, select, textarea {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 4px;
   white-space: nowrap;
 }
 
@@ -1332,6 +1382,118 @@ button, input, select, textarea {
 :focus-visible {
   outline: 2px solid #ffffff !important;
   outline-offset: 2px !important;
+}
+
+/* Thin custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.35);
+}
+[data-theme="light"] * {
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+}
+[data-theme="light"] *::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2);
+}
+[data-theme="light"] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+/* Message copy button hover */
+.btn-copy-msg {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.message-card:hover .btn-copy-msg,
+.message-card:focus-within .btn-copy-msg {
+  opacity: 1;
+}
+
+/* Account Center Modal & Form Components */
+.account-nav-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--panel-border);
+  padding-bottom: 8px;
+}
+.account-nav-tab {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.account-nav-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.account-nav-tab.is-active {
+  color: #000000;
+  background: #ffffff;
+}
+[data-theme="light"] .account-nav-tab.is-active {
+  color: #ffffff;
+  background: #000000;
+}
+.providers-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.providers-table th {
+  text-align: left;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--panel-border);
+}
+.providers-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  vertical-align: middle;
+}
+.koda-input, .koda-select {
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  color: #ffffff;
+  font-family: inherit;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease;
+}
+.koda-input:focus, .koda-select:focus {
+  outline: none;
+  border-color: #ffffff;
+}
+.koda-radio, .koda-checkbox {
+  accent-color: #ffffff;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: reduce) {

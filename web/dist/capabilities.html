@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Capabilities â€” Koda (kodadev.in)</title>
-  <meta name="description" content="Technical runtime specifications of Koda: human approval gates, pinned project memory, multi-agent consensus, and local sovereign encryption." />
+  <meta name="description" content="Technical runtime specifications of Koda: human approval gates, pinned project memory, multi-agent consensus, and local encryption." />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
   <script>
@@ -52,7 +52,7 @@
   <section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-4);">
     <div class="section-head">
       <span class="type-data text-muted">RUNTIME SPECIFICATION Â· REV 001.2</span>
-      <h1 class="type-display" style="font-size: clamp(2.4rem, 5vw, 4rem); margin-top: 10px;">The sovereign workspace with human sign-off.</h1>
+      <h1 class="type-display" style="font-size: clamp(2.4rem, 5vw, 4rem); margin-top: 10px;">The private workspace with human sign-off.</h1>
       <p class="type-body text-muted" style="max-width: 720px; margin-top: 14px;">Every capability in Koda is governed by physical audit gates and local process boundaries. The runtime guarantees that autonomous agents cannot write to disk, mutate files, or trigger network calls without explicit operator approval.</p>
     </div>
   </section>
@@ -119,7 +119,7 @@
           <span class="status-dot status-dot--approved"></span>
           <span class="type-data">AES_256_GCM</span>
         </div>
-        <h2 class="type-h2" style="margin-top: 16px; font-size: 22px;">Sovereign key custody</h2>
+        <h2 class="type-h2" style="margin-top: 16px; font-size: 22px;">Local key custody</h2>
         <p class="type-body text-muted" style="margin-top: 8px;">Provider API keys reside strictly inside the compiled Go daemon on your local workstation. Keys are encrypted at rest and never exposed to the frontend browser bundle or third parties.</p>
         <div style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--panel-border);">
           <span class="type-data text-muted">cipher: aes_256_gcm_local</span>
@@ -232,7 +232,7 @@
       </div>
       <div class="site-footer__bottom">
         <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
-        <span class="type-data text-muted">Local sovereign runtime</span>
+        <span class="type-data text-muted">Local workspace runtime</span>
       </div>
     </div>
   </footer>

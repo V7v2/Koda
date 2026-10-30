@@ -2226,10 +2226,10 @@ func (s *Server) getEvidenceLedger() []domain.EvidenceRecord {
 		},
 		{
 			ID:                   "ev_vault_aes256",
-			Title:                "Zero-Knowledge AES-256-GCM Vault",
+			Title:                "Local AES-256-GCM Encrypted Vault",
 			Category:             "Security",
 			Status:               domain.EvidenceStatusRuntimeVerified,
-			Summary:              "Authenticated local encryption of provider credentials. Keys decrypted only in transient memory during active API streaming.",
+			Summary:              "Authenticated local encryption of provider credentials via AES-256-GCM. Keys decrypted only in transient memory during active API streaming.",
 			VerificationArtifact: "internal/security/vault_test.go",
 			VerifiedAt:           "2026-10-30T18:10:00Z",
 		},

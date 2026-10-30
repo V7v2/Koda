@@ -30,7 +30,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       valid: true,
       error: null,
-      statusNote: "Built-in Sovereign Diagnostic Sandbox active (Zero cloud dependencies)"
+      statusNote: "Built-in Diagnostic Sandbox active (Zero cloud dependencies)"
     });
   }
 
