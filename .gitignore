@@ -1,7 +1,7 @@
 # Koda runtime data and build artifacts
 .koda/
 .koda-cache/
-dist/
+/dist/
 *.exe
 *.exe~
 *~
@@ -34,7 +34,7 @@ Thumbs.db
 .vercel
 
 # Frontend build output
-web/dist/
+# web/dist/ (tracked for Go embed.FS)
 
 # Additional local environment files
 .env.*

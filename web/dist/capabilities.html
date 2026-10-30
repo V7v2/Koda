@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Capabilities & Runtime Spec — KODA Logbook</title>
+  <meta name="description" content="Technical runtime specifications of Koda: human approval gates, pinned project memory, multi-agent consensus, and local sovereign encryption." />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Familjen+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=Fraunces:ital,opsz,wght@0,9..144,600..900;1,9..144,400;1,9..144,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/logbook.css" />
+</head>
+<body class="paper-grain">
+
+  <!-- Sticky Logbook Navigation -->
+  <header class="log-nav" id="site-nav">
+    <div class="log-nav__inner">
+      <a href="/" class="log-brand" aria-label="Koda Home">
+        <span class="log-brand__name">koda</span>
+        <span class="log-brand__dot">•</span>
+        <span class="log-brand__origin">kodadev.in · India</span>
+      </a>
+
+      <nav aria-label="Primary navigation">
+        <ul class="log-nav__menu">
+          <li><a href="/capabilities" class="log-nav__link is-active" aria-current="page">[01 Capabilities]</a></li>
+          <li><a href="/byoa" class="log-nav__link">[02 BYOA Reality]</a></li>
+          <li><a href="/architecture" class="log-nav__link">[03 Architecture]</a></li>
+          <li><a href="/pricing" class="log-nav__link">[04 Pricing]</a></li>
+          <li><a href="/quickstart" class="log-nav__link">[05 Quickstart]</a></li>
+        </ul>
+      </nav>
+
+      <div class="log-nav__actions">
+        <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle paper and ink color theme">
+          <span id="theme-icon" aria-hidden="true">🌒</span>
+          <span id="theme-text">Ink Mode</span>
+        </button>
+        <a href="/quickstart" class="link-text">Download (.exe)</a>
+        <a href="/app.html" class="btn-kiln">
+          <span>Open Workspace</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+    </div>
+    <div class="reading-progress-bar" id="scroll-progress" aria-hidden="true"></div>
+  </header>
+
+  <main class="container" style="padding-top: 48px; padding-bottom: 96px;">
+    
+    <!-- Editorial Page Header -->
+    <div class="page-header">
+      <div class="page-header__label">RUNTIME SPECIFICATION &amp; CAPABILITIES · REVISION 001.1</div>
+      <h1 class="page-header__title">The Autonomous Workspace with <span class="serif-italic">Human Sign-Off</span>.</h1>
+      <p class="page-header__desc">
+        Every capability in Koda is governed by physical audit gates and local process boundaries. Below is the technical specification of how the runtime handles memory, execution approvals, multi-model consensus, and data custody.
+      </p>
+      <div class="page-header__annotation">
+        rule zero: no autonomous action writes to disk or network without an explicit physical ink stamp.
+      </div>
+    </div>
+
+    <!-- Long Editorial Two-Column Layout -->
+    <div class="editorial-grid">
+      
+      <!-- Sticky Narrow Index Column (Mono) -->
+      <aside class="editorial-sticky-sidebar">
+        <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--ink-soft); margin-bottom: 12px; letter-spacing: 0.05em;">
+          LOGBOOK INDEX · 6 MODULES
+        </div>
+        <ul class="editorial-index-nav">
+          <li><a href="#gates" class="editorial-index-link">01.0 Hard Approval Gates</a></li>
+          <li><a href="#memory" class="editorial-index-link">02.0 Pinned Context Assembly</a></li>
+          <li><a href="#consensus" class="editorial-index-link">03.0 Multi-Agent Consensus</a></li>
+          <li><a href="#mcp" class="editorial-index-link">04.0 MCP 2024-11-05 Protocol</a></li>
+          <li><a href="#encryption" class="editorial-index-link">05.0 AES-256 Custody</a></li>
+          <li><a href="#guards" class="editorial-index-link">06.0 Loop &amp; Safety Guards</a></li>
+        </ul>
+
+        <div style="margin-top: 24px; padding-top: 16px; border-top: 1px dashed var(--ink-soft);">
+          <div class="mono" style="font-size: 11px; color: var(--ink-soft); margin-bottom: 6px;">DAEMON BINDING</div>
+          <div class="mono" style="font-size: 12px; font-weight: 700; color: var(--moss);">127.0.0.1:8420 [LOCAL]</div>
+          <div class="handwritten" style="font-size: 20px; color: var(--ink-soft); margin-top: 12px;">
+            every tool execution leaves an immutable ledger trail.
+          </div>
+        </div>
+      </aside>
+
+      <!-- Wide Editorial Articles with Live Mini-Demos -->
+      <article class="editorial-article">
+        
+        <!-- SECTION 01: HARD APPROVAL GATES -->
+        <section class="editorial-section" id="gates">
+          <div class="editorial-section__num">[MODULE 01.0]</div>
+          <h2 class="editorial-section__title">Physical Approval Gates for Autonomous Tools.</h2>
+          <p class="editorial-section__body">
+            Most AI agent frameworks grant autonomous models unfettered shell access, hoping a hidden prompt system instruction will prevent file corruption or credential leakage. In Koda, tools are physically decoupled from execution.
+          </p>
+          <p class="editorial-section__body">
+            When an agent determines a task requires destructive disk write, external HTTP requests, or command-line execution, the Go runtime intercepts the call via <code>internal/server/server.go:handleRequestTool</code>. The operation halts in a pending queue until you examine the diff and stamp it with your seal.
+          </p>
+
+          <!-- LIVE MINI-DEMO 1: APPROVAL STAMP SLIP -->
+          <div class="editorial-demo-box">
+            <div class="editorial-demo-header">
+              <span class="mono" style="font-size: 12px; font-weight: 700;">INTERACTIVE DEMO: TOOL APPROVAL GATE SLIP</span>
+              <span class="stamp-tag stamp-tag--pending" id="demo-gate-status">PENDING VERIFICATION</span>
+            </div>
+
+            <div style="background-color: var(--paper); border: var(--border-ink); padding: 20px; position: relative;">
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
+                <div>
+                  <div class="mono" style="font-size: 13px; font-weight: 700;">TOOL INVOCATION: <span style="color:var(--kiln);">file_write</span></div>
+                  <div class="mono" style="font-size: 12px; color: var(--ink-soft);">TARGET: /internal/config/production.json</div>
+                </div>
+                <!-- Dynamic Rubber Stamp -->
+                <div class="rubber-stamp rubber-stamp--pending" id="demo-rubber-stamp" style="font-size: 15px; padding: 4px 14px;">
+                  PENDING
+                </div>
+              </div>
+
+              <div class="code-block-logbook" style="margin-bottom: 16px;">
+                <div class="code-block__header">
+                  <span class="code-block__lang">JSON DIFF PAYLOAD</span>
+                </div>
+                <pre class="code-block__content" style="font-size: 12px;">{
+  "api_endpoint": "https://auth.internal.corp/v1",
+  "enforce_mtls": true,
+  "max_cached_tokens": 16384
+}</pre>
+              </div>
+
+              <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                <button type="button" class="btn-kiln" id="demo-approve-btn" style="font-size: 13px; padding: 8px 18px;">
+                  <span>Stamp Approval</span>
+                </button>
+                <button type="button" class="btn-destructive" id="demo-reject-btn" style="font-size: 13px; padding: 8px 18px;">
+                  <span>Stamp Rejection</span>
+                </button>
+                <button type="button" class="link-text" id="demo-reset-btn" style="font-size: 12px; margin-left: auto;">
+                  Reset slip
+                </button>
+              </div>
+            </div>
+            <div class="mono" style="font-size: 11px; color: var(--ink-soft); margin-top: 10px;">
+              * Interactive demonstration. Stamping updates the audit record and unlocks the agent turn.
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 02: PINNED PROJECT MEMORY -->
+        <section class="editorial-section" id="memory">
+          <div class="editorial-section__num">[MODULE 02.0]</div>
+          <h2 class="editorial-section__title">Pinned Project Memory &amp; Context Packing.</h2>
+          <p class="editorial-section__body">
+            LLM context degradation is real. Throwing an entire 50-turn chat history into a model request blows your token budget and degrades instruction adherence. Koda solves this through <strong>Project Memory</strong>.
+          </p>
+          <p class="editorial-section__body">
+            You curate durable architectural facts, coding standards, and project constraints into discrete pinned notes. On every turn, Koda's context compiler packs only the pinned notes and active tasks, keeping token usage under predictable, transparent limits.
+          </p>
+
+          <!-- LIVE MINI-DEMO 2: CONTEXT PACKING TOKEN METER -->
+          <div class="editorial-demo-box">
+            <div class="editorial-demo-header">
+              <span class="mono" style="font-size: 12px; font-weight: 700;">INTERACTIVE DEMO: TOKEN PACKING METER</span>
+              <span class="mono" style="font-size: 12px; color: var(--ink-soft);">BUDGET CEILING: 8,192 TOKENS</span>
+            </div>
+
+            <div style="background-color: var(--paper); border: var(--border-ink); padding: 20px;">
+              <div style="margin-bottom: 16px;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+                  <span class="mono" style="font-size: 13px; font-weight: 700;">Simulated Pinned Notes in Memory:</span>
+                  <span class="mono" style="font-size: 13px; font-weight: 700; color: var(--kiln);" id="demo-note-count">3 notes</span>
+                </div>
+                <input type="range" class="range-slider-logbook" id="demo-token-slider" min="1" max="10" value="3" aria-label="Adjust pinned notes count" />
+              </div>
+
+              <!-- Context Breakdown Table -->
+              <table class="ledger-table" style="font-size: 12px; margin-bottom: 16px;">
+                <thead>
+                  <tr>
+                    <th>Component</th>
+                    <th>Detail</th>
+                    <th>Tokens</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>System Prompt</td>
+                    <td>Koda Sovereign Persona &amp; Security Protocol</td>
+                    <td class="mono">280 tok</td>
+                  </tr>
+                  <tr>
+                    <td>Pinned Notes</td>
+                    <td>Durable Architecture Decisions &amp; Schemas</td>
+                    <td class="mono" id="demo-pinned-tok">480 tok</td>
+                  </tr>
+                  <tr>
+                    <td>Active Tasks</td>
+                    <td>Filtered pending deliverables</td>
+                    <td class="mono">140 tok</td>
+                  </tr>
+                  <tr style="font-weight: 700; background-color: var(--paper-2);">
+                    <td>Total Compiled Context</td>
+                    <td>Payload sent on next turn</td>
+                    <td class="mono" style="color: var(--kiln);" id="demo-total-tok">900 tok</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <!-- Visual Progress Gauge -->
+              <div>
+                <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:4px;" class="mono">
+                  <span>Context Saturation:</span>
+                  <span id="demo-gauge-pct">11.0% of 8,192 max</span>
+                </div>
+                <div style="height: 12px; background: var(--paper-2); border: var(--border-ink); position: relative;">
+                  <div id="demo-gauge-fill" style="height: 100%; width: 11%; background-color: var(--moss); transition: width 0.2s ease;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 03: MULTI-AGENT CONSENSUS -->
+        <section class="editorial-section" id="consensus">
+          <div class="editorial-section__num">[MODULE 03.0]</div>
+          <h2 class="editorial-section__title">Adversarial Consensus via Multi-Model Debate.</h2>
+          <p class="editorial-section__body">
+            Single-model generation is prone to overconfidence and hallucinations. Koda implements a native debate engine (see <code>internal/agent/consensus.go</code>) that pairs two distinct frontier models in an adversarial verification loop.
+          </p>
+          <p class="editorial-section__body">
+            For critical tasks, Agent 1 (e.g. Anthropic Claude 3.5 Sonnet) drafts the solution, while Agent 2 (e.g. Google Gemini 1.5 Pro) audits the proposal for edge cases, missing error handlers, and security regressions. Only when both models reach mathematical convergence does Koda present the plan.
+          </p>
+
+          <!-- MINI DEMO 3: CONSENSUS LEDGER PREVIEW -->
+          <div class="editorial-demo-box">
+            <div class="editorial-demo-header">
+              <span class="mono" style="font-size: 12px; font-weight: 700;">CONCURRENCE LOG: ANTHROPIC × GEMINI</span>
+              <span class="stamp-tag stamp-tag--approved">CONVERGENCE SCORE: 0.94</span>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 12px;">
+              <div style="background-color: var(--paper); border: var(--border-ink); padding: 14px;">
+                <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--ink-soft); margin-bottom: 6px;">
+                  AGENT A [CLAUDE 3.5 SONNET]
+                </div>
+                <p style="font-size: 13px; line-height: 1.45; margin: 0; color: var(--ink);">
+                  "Proposed migration to atomic rename on save. Guarantees zero partial file writes if power is cut during database state flush."
+                </p>
+              </div>
+              <div style="background-color: var(--paper); border: var(--border-ink); padding: 14px;">
+                <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--ink-soft); margin-bottom: 6px;">
+                  AGENT B [GEMINI 1.5 PRO]
+                </div>
+                <p style="font-size: 13px; line-height: 1.45; margin: 0; color: var(--ink);">
+                  "Audited atomic rename. Verified Windows NTFS behavior requires replacefile flag to avoid access denied errors on existing locks."
+                </p>
+              </div>
+            </div>
+
+            <div style="background-color: var(--paper-3); border: var(--border-ink); padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;">
+              <span class="mono" style="font-size: 12px; font-weight: 700;">SYNTHESIZED CONVERGENCE VERDICT:</span>
+              <span class="mono" style="font-size: 12px; color: var(--moss); font-weight: 700;">Merged Windows NTFS patch applied · Safe to execute</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 04: MODEL CONTEXT PROTOCOL -->
+        <section class="editorial-section" id="mcp">
+          <div class="editorial-section__num">[MODULE 04.0]</div>
+          <h2 class="editorial-section__title">Model Context Protocol (MCP 2024-11-05).</h2>
+          <p class="editorial-section__body">
+            Koda is not a walled garden. The local daemon embeds a fully compliant <strong>Model Context Protocol (MCP)</strong> server implemented in <code>internal/mcp/server.go</code>.
+          </p>
+          <p class="editorial-section__body">
+            External IDEs and tools such as Cursor, Claude Desktop, or custom Python scripts can query Koda's persistent memory and request tool execution via standard JSON-RPC 2.0 over HTTP on <code>POST /api/v1/mcp</code>.
+          </p>
+
+          <div class="code-block-logbook">
+            <div class="code-block__header">
+              <span class="code-block__lang">claude_desktop_config.json</span>
+              <button type="button" class="code-copy-btn" aria-label="Copy MCP config snippet">
+                <svg class="checkmark-svg" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Copy config</span>
+              </button>
+            </div>
+            <pre class="code-block__content">{
+  "mcpServers": {
+    "koda-workspace": {
+      "url": "http://127.0.0.1:8420/api/v1/mcp",
+      "transport": "http",
+      "headers": {
+        "X-Koda-Client": "ClaudeDesktop/1.0"
+      }
+    }
+  }
+}</pre>
+          </div>
+        </section>
+
+        <!-- SECTION 05: AES-256 ENCRYPTION -->
+        <section class="editorial-section" id="encryption">
+          <div class="editorial-section__num">[MODULE 05.0]</div>
+          <h2 class="editorial-section__title">Sovereign Encryption &amp; Local Custody.</h2>
+          <p class="editorial-section__body">
+            Your notes, project schemas, and API provider tokens never traverse a remote server. Koda persists all state to your user directory at <code>~/.koda/data/workspace_state.json</code>.
+          </p>
+          <p class="editorial-section__body">
+            The data layer utilizes authenticated AES-256-GCM encryption with 100,000-iteration PBKDF2 key derivation. Even if another process reads your laptop's filesystem, the workspace ledger remains unreadable without your master passphrase.
+          </p>
+
+          <div style="background-color: var(--paper-2); border: var(--border-ink); padding: 18px; margin-top: 16px;">
+            <div class="mono" style="font-size: 12px; font-weight: 700; color: var(--ink); margin-bottom: 8px;">
+              VERIFIABLE DISK ARTIFACTS:
+            </div>
+            <ul class="mono" style="font-size: 12px; color: var(--ink-soft); padding-left: 20px; margin: 0; line-height: 1.8;">
+              <li>State File: <code>~/.koda/data/workspace_state.json</code> (AES-256-GCM)</li>
+              <li>IPC Lockfile: <code>~/.koda/koda.lock</code> (Single-instance enforcement)</li>
+              <li>Network Socket: Binds strictly to <code>127.0.0.1</code> (No 0.0.0.0 exposure)</li>
+              <li>Cloud Telemetry: 0 network pings, 0 external analytics scripts</li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- SECTION 06: LOOP GUARD -->
+        <section class="editorial-section" id="guards">
+          <div class="editorial-section__num">[MODULE 06.0]</div>
+          <h2 class="editorial-section__title">Loop Guard &amp; Recursive Cycle Detection.</h2>
+          <p class="editorial-section__body">
+            To prevent runaway token consumption and infinite agent recursion, Koda implements an active Loop Guard (see <code>internal/agent/loop_guard.go</code>).
+          </p>
+          <p class="editorial-section__body">
+            If an agent attempts repeated identical tool calls or exceeds the pre-configured iteration budget (default: 10 steps), the execution circuit breaker trips immediately. The transaction pauses, outputs a full diagnostic stack, and hands control back to you.
+          </p>
+        </section>
+
+      </article>
+
+    </div>
+
+  </main>
+
+  <!-- Shared Global Logbook Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top-grid">
+        
+        <!-- Contact Form Card -->
+        <div class="contact-card">
+          <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:8px;">DIRECT CORRESPONDENCE</div>
+          <h3 style="font-family:var(--font-display);font-size:24px;margin:0 0 8px;">Send a note to the creator.</h3>
+          <p style="font-size:14px;color:var(--ink-soft);margin:0 0 16px;">
+            Questions about architecture, Windows runtime deployment, or building custom model adapters? Drop a message:
+          </p>
+
+          <form class="contact-form" id="contact-form">
+            <div class="form-group-logbook">
+              <label for="contact-name" class="form-label-logbook">Your Name</label>
+              <input type="text" id="contact-name" class="form-input-logbook" placeholder="Aaran" required />
+            </div>
+
+            <div class="form-group-logbook">
+              <label for="contact-email" class="form-label-logbook">Email Address</label>
+              <input type="email" id="contact-email" class="form-input-logbook" placeholder="aaran@example.com" required />
+            </div>
+
+            <div class="form-group-logbook">
+              <label for="contact-message" class="form-label-logbook">Message</label>
+              <textarea id="contact-message" class="form-textarea-logbook" placeholder="Your inquiry or feedback..." required></textarea>
+            </div>
+
+            <button type="submit" class="btn-kiln" style="align-self:flex-start;padding:10px 20px;font-size:14px;margin-top:6px;">
+              <span>Send note</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+            <div id="contact-feedback" class="mono" style="font-size:12px;color:var(--moss);display:none;margin-top:8px;"></div>
+          </form>
+        </div>
+
+        <!-- Links and Technical Metadata -->
+        <div class="footer-links-column">
+          <div>
+            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:12px;">SITE DIRECTORY</div>
+            <ul class="footer-nav-list">
+              <li><a href="/capabilities" class="footer-nav-link">01 Capabilities &amp; Runtime</a></li>
+              <li><a href="/byoa" class="footer-nav-link">02 BYOA Provider Matrix</a></li>
+              <li><a href="/architecture" class="footer-nav-link">03 Architecture Diagram</a></li>
+              <li><a href="/pricing" class="footer-nav-link">04 Pricing &amp; Token Math</a></li>
+              <li><a href="/quickstart" class="footer-nav-link">05 Windows Quickstart (.exe)</a></li>
+              <li><a href="/auth" class="footer-nav-link">06 Workspace Auth &amp; Sign-In</a></li>
+              <li><a href="/app.html" class="footer-nav-link">07 Web Demo (/app)</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <div class="handwritten" style="font-size:22px;color:var(--ink-soft);margin-bottom:8px;">
+              hand-built with care in Bengaluru, India.
+            </div>
+
+            <div class="footer-status-badge">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              <span>100% Local Boundary Enforced · AES-256 Storage</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Cropped Giant Wordmark -->
+    <div class="cropped-wordmark-container" aria-hidden="true">
+      <div class="cropped-wordmark">koda</div>
+    </div>
+
+    <!-- Bottom utility copyright strip -->
+    <div class="footer-bottom-bar">
+      <div>&copy; 2026 KODA WORKSPACE · KODADEV.IN · SOVEREIGN LOCAL RUNTIME</div>
+      <div>BENGALURU, INDIA · ZERO TELEMETRY RUNTIME</div>
+    </div>
+  </footer>
+
+  <script src="/scripts/logbook.js"></script>
+  <script>
+    // Capabilities Page Mini-Demo Logic
+    document.addEventListener('DOMContentLoaded', () => {
+      // 1. Interactive Approval Gate Slip
+      const stampEl = document.getElementById('demo-rubber-stamp');
+      const statusEl = document.getElementById('demo-gate-status');
+      const approveBtn = document.getElementById('demo-approve-btn');
+      const rejectBtn = document.getElementById('demo-reject-btn');
+      const resetBtn = document.getElementById('demo-reset-btn');
+
+      if (approveBtn && rejectBtn && stampEl) {
+        approveBtn.addEventListener('click', () => {
+          stampEl.className = 'rubber-stamp rubber-stamp--approved';
+          stampEl.textContent = 'APPROVED';
+          stampEl.style.transform = 'rotate(-6deg) scale(1.05)';
+          statusEl.className = 'stamp-tag stamp-tag--approved';
+          statusEl.textContent = 'VERIFIED & EXECUTED';
+        });
+
+        rejectBtn.addEventListener('click', () => {
+          stampEl.className = 'rubber-stamp rubber-stamp--rejected';
+          stampEl.textContent = 'REJECTED';
+          stampEl.style.transform = 'rotate(4deg) scale(1.05)';
+          statusEl.className = 'stamp-tag stamp-tag--rejected';
+          statusEl.textContent = 'HALTED BY HUMAN';
+        });
+
+        resetBtn.addEventListener('click', () => {
+          stampEl.className = 'rubber-stamp rubber-stamp--pending';
+          stampEl.textContent = 'PENDING';
+          stampEl.style.transform = 'none';
+          statusEl.className = 'stamp-tag stamp-tag--pending';
+          statusEl.textContent = 'PENDING VERIFICATION';
+        });
+      }
+
+      // 2. Token Context Packing Slider
+      const slider = document.getElementById('demo-token-slider');
+      const countEl = document.getElementById('demo-note-count');
+      const pinnedTokEl = document.getElementById('demo-pinned-tok');
+      const totalTokEl = document.getElementById('demo-total-tok');
+      const gaugePctEl = document.getElementById('demo-gauge-pct');
+      const gaugeFillEl = document.getElementById('demo-gauge-fill');
+
+      if (slider && countEl) {
+        slider.addEventListener('input', (e) => {
+          const val = parseInt(e.target.value, 10);
+          countEl.textContent = val + (val === 1 ? ' note' : ' notes');
+          const pinnedTok = val * 160;
+          const totalTok = 280 + pinnedTok + 140;
+          const pct = ((totalTok / 8192) * 100).toFixed(1);
+
+          pinnedTokEl.textContent = pinnedTok.toLocaleString() + ' tok';
+          totalTokEl.textContent = totalTok.toLocaleString() + ' tok';
+          gaugePctEl.textContent = pct + '% of 8,192 max';
+          gaugeFillEl.style.width = pct + '%';
+          if (pct > 50) {
+            gaugeFillEl.style.backgroundColor = 'var(--ochre)';
+          } else {
+            gaugeFillEl.style.backgroundColor = 'var(--moss)';
+          }
+        });
+      }
+    });
+  </script>
+</body>
+</html>

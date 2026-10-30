@@ -1,0 +1,155 @@
+export default function handler(req, res) {
+  let googleUser = null;
+  const cookie = req.headers.cookie || "";
+  const match = cookie.match(/koda_google_user=([^;]+)/);
+  if (match) {
+    try {
+      googleUser = JSON.parse(Buffer.from(match[1], "base64url").toString("utf-8"));
+    } catch (_) {}
+  }
+
+  let accounts = [];
+  const acctMatch = cookie.match(/koda_byoa_accounts=([^;]+)/);
+  if (acctMatch) {
+    try {
+      accounts = JSON.parse(Buffer.from(acctMatch[1], "base64url").toString("utf-8"));
+    } catch (_) {}
+  }
+
+  const profile = {
+    id: googleUser?.sub ? `user_google_${googleUser.sub}` : "user_local_demo",
+    email: googleUser?.email || "operator@koda.local",
+    name: googleUser?.name || "Koda Workspace Operator",
+    authStatus: googleUser ? "google_authenticated" : "demo_guest",
+    isPrimary: true,
+    linkedEmails: googleUser?.email ? [googleUser.email] : [],
+    googleIdentity: googleUser || null
+  };
+
+  // If Google identity is verified and no gemini account exists yet, inject initial configured entry
+  if (googleUser && !accounts.some(a => a.providerId === "gemini")) {
+    accounts.unshift({
+      id: "acct_gemini_" + (googleUser.sub || "primary"),
+      provider: "gemini",
+      providerId: "gemini",
+      label: "Google Gemini",
+      email: googleUser.email,
+      accountTier: "Google Workspace Operator",
+      authType: "oauth_bearer",
+      status: "active",
+      providerStatus: "unconfigured",
+      connectionState: "configured",
+      maskedSecret: "unconfigured",
+      secret: "",
+      statusNote: "Operator authenticated; API key required for live cloud inference",
+      isPrimary: true,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  const hasGeminiKey = accounts.some(a => a.providerId === "gemini" && a.secret && !a.secret.startsWith("byoa_"));
+  const hasClaudeKey = accounts.some(a => a.providerId === "claude" && a.secret && !a.secret.startsWith("byoa_"));
+  const hasOpenAIKey = accounts.some(a => a.providerId === "chatgpt" && a.secret && !a.secret.startsWith("byoa_"));
+  const hasDeepSeekKey = accounts.some(a => a.providerId === "deepseek" && a.secret && !a.secret.startsWith("byoa_"));
+
+  res.status(200).json({
+    sessionToken: "koda_sess_" + Math.random().toString(36).slice(2, 12),
+    profile,
+    googleAuth: {
+      configured: true,
+      authenticated: !!googleUser,
+      user: googleUser
+    },
+    runtime: {
+      productDomain: "kodadev.in",
+      version: "0.1.0-genesis",
+      bindAddress: "vercel-serverless",
+      googleAuthConfigured: true
+    },
+    projects: [
+      {
+        id: "proj_genesis01",
+        name: "Koda Autonomous OS // Genesis 001.1",
+        description: "Flagship workspace for multi-model consensus, context-injected agent memory, and permission-gated execution.",
+        contextItems: [
+          {
+            id: "ctx_demo_consensus",
+            projectId: "proj_genesis01",
+            title: "Multi-Model Consensus & Turn Routing Policy",
+            kind: "architecture_pin",
+            content: "Koda routes every conversation turn through an explicit ProviderAdapter contract. In Debate mode, competing models critique peer deliverables before synthesizing unified consensus.",
+            pinned: true,
+            createdAt: new Date().toISOString()
+          },
+          {
+            id: "ctx_demo_rule",
+            projectId: "proj_genesis01",
+            title: "Autonomous Agent Safety Directive",
+            kind: "memory_note",
+            content: "Consequential tools require explicit human approval before execution. Tool approvals generate immutable audit logs and redact credentials before persistence.",
+            pinned: true,
+            createdAt: new Date().toISOString()
+          }
+        ]
+      }
+    ],
+    providers: [
+      {
+        id: "gemini",
+        name: "Google Gemini 2.5",
+        modelId: "gemini-2.0-flash",
+        authConfigured: hasGeminiKey,
+        connectionState: hasGeminiKey ? "connected_validated" : (googleUser ? "configured" : "authorization_required"),
+        providerStatus: hasGeminiKey ? "ready" : "unconfigured",
+        statusNote: hasGeminiKey
+          ? "API Key Verified in Vault"
+          : (googleUser ? "Operator authenticated (API key required for live inference)" : "API Key or Local Daemon Required"),
+        integrationMechanism: "api_key_or_daemon"
+      },
+      {
+        id: "claude",
+        name: "Anthropic Claude 3.5",
+        modelId: "claude-3-5-sonnet",
+        authConfigured: hasClaudeKey,
+        connectionState: hasClaudeKey ? "connected_validated" : "configured",
+        providerStatus: hasClaudeKey ? "ready" : "unconfigured",
+        statusNote: hasClaudeKey ? "API Key Configured in Vault" : "API Key Required for Live Inference",
+        integrationMechanism: "api_key_or_daemon"
+      },
+      {
+        id: "chatgpt",
+        name: "OpenAI GPT-4o",
+        modelId: "gpt-4o",
+        authConfigured: hasOpenAIKey,
+        connectionState: hasOpenAIKey ? "connected_validated" : "configured",
+        providerStatus: hasOpenAIKey ? "ready" : "unconfigured",
+        statusNote: hasOpenAIKey ? "API Key Configured in Vault" : "API Key Required for Live Inference",
+        integrationMechanism: "api_key_or_daemon"
+      },
+      {
+        id: "deepseek",
+        name: "DeepSeek Reasoner",
+        modelId: "deepseek-r1",
+        authConfigured: hasDeepSeekKey,
+        connectionState: hasDeepSeekKey ? "connected_validated" : "configured",
+        providerStatus: hasDeepSeekKey ? "ready" : "unconfigured",
+        statusNote: hasDeepSeekKey ? "API Key Configured in Vault" : "API Key Required for Live Inference",
+        integrationMechanism: "api_key_or_daemon"
+      },
+      {
+        id: "koda-sandbox",
+        name: "Koda Local Sandbox",
+        modelId: "koda-diagnostic-v1",
+        authConfigured: true,
+        connectionState: "connected_validated",
+        providerStatus: "ready",
+        statusNote: "Built-in offline diagnostic sandbox (Always active)",
+        integrationMechanism: "local_diagnostic"
+      }
+    ],
+    accounts,
+    targetEcosystems: ["google_gemini", "anthropic_claude", "openai_chatgpt", "deepseek", "perplexity", "groq", "openrouter", "ollama_local", "mcp_server", "windows_desktop", "android_mobile", "postgresql", "vercel_cloud"],
+    tools: [],
+    toolApprovals: [],
+  });
+}

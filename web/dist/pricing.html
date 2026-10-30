@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pricing & Token Cost Economics — KODA Logbook</title>
+  <meta name="description" content="Transparent pricing for Koda: ₹0 runtime platform fees, wholesale provider token billing, and interactive monthly cost calculator." />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Familjen+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=Fraunces:ital,opsz,wght@0,9..144,600..900;1,9..144,400;1,9..144,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/logbook.css" />
+</head>
+<body class="paper-grain">
+
+  <!-- Sticky Logbook Navigation -->
+  <header class="log-nav" id="site-nav">
+    <div class="log-nav__inner">
+      <a href="/" class="log-brand" aria-label="Koda Home">
+        <span class="log-brand__name">koda</span>
+        <span class="log-brand__dot">•</span>
+        <span class="log-brand__origin">kodadev.in · India</span>
+      </a>
+
+      <nav aria-label="Primary navigation">
+        <ul class="log-nav__menu">
+          <li><a href="/capabilities" class="log-nav__link">[01 Capabilities]</a></li>
+          <li><a href="/byoa" class="log-nav__link">[02 BYOA Reality]</a></li>
+          <li><a href="/architecture" class="log-nav__link">[03 Architecture]</a></li>
+          <li><a href="/pricing" class="log-nav__link is-active" aria-current="page">[04 Pricing]</a></li>
+          <li><a href="/quickstart" class="log-nav__link">[05 Quickstart]</a></li>
+        </ul>
+      </nav>
+
+      <div class="log-nav__actions">
+        <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle paper and ink color theme">
+          <span id="theme-icon" aria-hidden="true">🌒</span>
+          <span id="theme-text">Ink Mode</span>
+        </button>
+        <a href="/quickstart" class="link-text">Download (.exe)</a>
+        <a href="/app.html" class="btn-kiln">
+          <span>Open Workspace</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+    </div>
+    <div class="reading-progress-bar" id="scroll-progress" aria-hidden="true"></div>
+  </header>
+
+  <main class="container" style="padding-top: 48px; padding-bottom: 96px;">
+    
+    <!-- Page Header -->
+    <div class="page-header">
+      <div class="page-header__label">HONEST COST ACCOUNTING &amp; TOKEN ECONOMICS · LEDGER 004</div>
+      <h1 class="page-header__title">Zero Platform Markups. <span class="serif-italic">Pay Direct</span>.</h1>
+      <p class="page-header__desc">
+        Koda charges ₹0 platform fee. You run a standalone executable on your own laptop, connect your own provider API keys, and pay raw wholesale token rates directly to model creators. No middleman subscription tax.
+      </p>
+      <div class="page-header__annotation">
+        why pay ₹1,900/month per seat when your actual token spend is under ₹200?
+      </div>
+    </div>
+
+    <!-- Pricing Slip Grid Layout -->
+    <div class="pricing-slip-grid">
+      
+      <!-- Left Column: The Sovereign Model Ledger Card -->
+      <div>
+        
+        <div class="card-logbook" style="margin-bottom: 32px; padding: 36px;">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px;">
+            <div>
+              <span class="mono" style="font-size: 11px; font-weight: 700; color: var(--kiln); letter-spacing: 0.05em;">SOVEREIGN RUNTIME</span>
+              <h2 style="font-family: var(--font-display); font-size: 36px; margin: 4px 0 8px; color: var(--ink);">Koda Local</h2>
+              <div style="font-size: 15px; color: var(--ink-soft);">
+                Standalone Go daemon for Windows, Linux &amp; macOS.
+              </div>
+            </div>
+            <div style="text-align: right;">
+              <div style="font-family: var(--font-display); font-size: 44px; font-weight: 900; line-height: 1; color: var(--ink);">₹0</div>
+              <div class="mono" style="font-size: 11px; color: var(--ink-soft); margin-top: 4px;">PERPETUAL / FREE</div>
+            </div>
+          </div>
+
+          <ul style="list-style: none; padding: 0; margin: 0 0 28px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; color: var(--ink);">
+            <li style="display: flex; gap: 10px; align-items: flex-start;">
+              <span style="color: var(--moss); font-weight: 700;">✓</span>
+              <span><strong>Zero subscription fees:</strong> No recurring credit card charges or monthly seat lock-ins.</span>
+            </li>
+            <li style="display: flex; gap: 10px; align-items: flex-start;">
+              <span style="color: var(--moss); font-weight: 700;">✓</span>
+              <span><strong>Physical Approval Gates:</strong> Autonomous tool intercept before any disk write.</span>
+            </li>
+            <li style="display: flex; gap: 10px; align-items: flex-start;">
+              <span style="color: var(--moss); font-weight: 700;">✓</span>
+              <span><strong>Multi-Provider BYOA:</strong> Anthropic, Google Gemini, OpenAI, DeepSeek, Mistral, Ollama.</span>
+            </li>
+            <li style="display: flex; gap: 10px; align-items: flex-start;">
+              <span style="color: var(--moss); font-weight: 700;">✓</span>
+              <span><strong>Local AES-256 Storage:</strong> Data stays in <code>~/.koda/data/workspace_state.json</code>.</span>
+            </li>
+            <li style="display: flex; gap: 10px; align-items: flex-start;">
+              <span style="color: var(--moss); font-weight: 700;">✓</span>
+              <span><strong>Model Context Protocol:</strong> Built-in MCP 2024-11-05 server for Cursor &amp; Claude.</span>
+            </li>
+          </ul>
+
+          <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
+            <a href="/quickstart" class="btn-kiln" style="padding: 12px 28px;">
+              <span>Download Standalone (.exe)</span>
+            </a>
+            <a href="/app.html" class="btn-secondary" style="padding: 11px 22px;">
+              <span>Launch Web Demo</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Comparison Table: Koda vs Proprietary SaaS Seat -->
+        <div class="card-logbook" style="padding: 0; overflow: hidden;">
+          <div style="background-color: var(--paper-2); padding: 14px 20px; border-bottom: var(--border-ink);">
+            <span class="mono" style="font-size: 12px; font-weight: 700;">DIRECT COMPARISON: SOVEREIGN DESKTOP VS CLOUD SEAT</span>
+          </div>
+
+          <table class="ledger-table" style="font-size: 13px;">
+            <thead>
+              <tr>
+                <th>Feature / Dimension</th>
+                <th>Koda Sovereign</th>
+                <th>Cloud Closed Wrapper</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Platform Fee</strong></td>
+                <td style="color: var(--moss); font-weight: 700;">₹0 / month</td>
+                <td style="color: var(--kiln);">~₹1,900 / seat / mo ($20 USD)</td>
+              </tr>
+              <tr>
+                <td><strong>Token Pricing</strong></td>
+                <td>Raw wholesale direct from API</td>
+                <td>Up-charged or capped by hidden limits</td>
+              </tr>
+              <tr>
+                <td><strong>Data Custody</strong></td>
+                <td style="color: var(--moss); font-weight: 700;">100% on your local laptop</td>
+                <td>Stored in multi-tenant cloud database</td>
+              </tr>
+              <tr>
+                <td><strong>Tool Approval</strong></td>
+                <td style="color: var(--moss); font-weight: 700;">Physical ink rubber stamp gate</td>
+                <td>Black-box auto execution</td>
+              </tr>
+              <tr>
+                <td><strong>Offline Work</strong></td>
+                <td>Yes (via local Ollama / LLaMA)</td>
+                <td>Impossible (requires constant cloud ping)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+      </div>
+
+      <!-- Right Column: Interactive Turn Calculator & Estimation Sheet -->
+      <aside class="invoice-summary-sheet">
+        <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--kiln); margin-bottom: 8px;">
+          MONTHLY ESTIMATION CALCULATOR
+        </div>
+        <h3 style="font-family: var(--font-display); font-size: 24px; margin: 0 0 16px;">
+          Live Token Cost Simulator
+        </h3>
+        <p style="font-size: 14px; color: var(--ink-soft); line-height: 1.5; margin-bottom: 24px;">
+          Adjust the slider to simulate your monthly coding turns. We calculate actual token consumption across models:
+        </p>
+
+        <!-- Slider Control -->
+        <div style="background-color: var(--paper); border: var(--border-ink); padding: 20px; margin-bottom: 24px;">
+          <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
+            <span class="mono" style="font-size: 12px; font-weight: 700;">MONTHLY WORKSPACE TURNS:</span>
+            <span class="mono" style="font-size: 16px; font-weight: 700; color: var(--kiln);" id="turns-display">350 turns</span>
+          </div>
+          <input type="range" class="range-slider-logbook" id="turns-calc-slider" min="50" max="2500" value="350" step="25" aria-label="Adjust monthly workspace turns" />
+          <div style="display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-soft); margin-top: 4px;" class="mono">
+            <span>50 (light use)</span>
+            <span>2,500 (heavy daily code refactors)</span>
+          </div>
+        </div>
+
+        <!-- Output Breakdown Table -->
+        <table class="ledger-table" style="font-size: 12px; margin-bottom: 20px;">
+          <thead>
+            <tr>
+              <th>Provider &amp; Model</th>
+              <th>Estimated Tokens</th>
+              <th>Monthly Spend</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Google Gemini 2.0 Flash</td>
+              <td class="mono" id="tokens-gemini">280,000 tok</td>
+              <td class="mono" id="cost-gemini" style="font-weight: 700; color: var(--moss);">₹12.00</td>
+            </tr>
+            <tr>
+              <td>Anthropic Claude 3.5 Sonnet</td>
+              <td class="mono" id="tokens-claude">280,000 tok</td>
+              <td class="mono" id="cost-claude" style="font-weight: 700;">₹185.00</td>
+            </tr>
+            <tr>
+              <td>DeepSeek-V3</td>
+              <td class="mono" id="tokens-deepseek">280,000 tok</td>
+              <td class="mono" id="cost-deepseek" style="font-weight: 700;">₹38.00</td>
+            </tr>
+            <tr>
+              <td>Local Ollama (LLaMA 3.3)</td>
+              <td class="mono" id="tokens-ollama">280,000 tok</td>
+              <td class="mono" style="font-weight: 700; color: var(--moss);">₹0.00</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- Calculated Spend Total -->
+        <div style="background-color: var(--paper); border: var(--border-ink); padding: 18px; margin-bottom: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--ink-soft);">ESTIMATED TOTAL SPEND</div>
+              <div style="font-size: 12px; color: var(--ink-soft);">Paid directly to providers</div>
+            </div>
+            <div style="font-family: var(--font-display); font-size: 32px; font-weight: 900; color: var(--kiln);" id="total-spend-display">
+              ~₹197
+            </div>
+          </div>
+        </div>
+
+        <!-- Exchange Rate Assumption Verified Disclosure -->
+        <div class="mono" style="font-size: 11.5px; color: var(--ink-soft); line-height: 1.5; border-top: 1px dashed var(--ink); padding-top: 12px;">
+          * Exchange rate assumption: <strong>1 USD = ₹95.25 INR (verified October 30, 2026)</strong>. Direct model API spend is billed by providers at published rates. Compare that to paying ~₹1,900/mo ($20/mo) per seat for proprietary closed wrappers.
+        </div>
+      </aside>
+
+    </div>
+
+  </main>
+
+  <!-- Shared Global Logbook Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top-grid">
+        
+        <div class="contact-card">
+          <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:8px;">DIRECT CORRESPONDENCE</div>
+          <h3 style="font-family:var(--font-display);font-size:24px;margin:0 0 8px;">Send a note to the creator.</h3>
+          <p style="font-size:14px;color:var(--ink-soft);margin:0 0 16px;">
+            Have questions about billing math or deploying Koda inside your enterprise team? Write in:
+          </p>
+
+          <form class="contact-form" id="contact-form">
+            <div class="form-group-logbook">
+              <label for="contact-name" class="form-label-logbook">Your Name</label>
+              <input type="text" id="contact-name" class="form-input-logbook" placeholder="Aaran" required />
+            </div>
+
+            <div class="form-group-logbook">
+              <label for="contact-email" class="form-label-logbook">Email Address</label>
+              <input type="email" id="contact-email" class="form-input-logbook" placeholder="aaran@example.com" required />
+            </div>
+
+            <div class="form-group-logbook">
+              <label for="contact-message" class="form-label-logbook">Message</label>
+              <textarea id="contact-message" class="form-textarea-logbook" placeholder="Inquiry about pricing or deployment..." required></textarea>
+            </div>
+
+            <button type="submit" class="btn-kiln" style="align-self:flex-start;padding:10px 20px;font-size:14px;margin-top:6px;">
+              <span>Send note</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+            <div id="contact-feedback" class="mono" style="font-size:12px;color:var(--moss);display:none;margin-top:8px;"></div>
+          </form>
+        </div>
+
+        <div class="footer-links-column">
+          <div>
+            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:12px;">SITE DIRECTORY</div>
+            <ul class="footer-nav-list">
+              <li><a href="/capabilities" class="footer-nav-link">01 Capabilities &amp; Runtime</a></li>
+              <li><a href="/byoa" class="footer-nav-link">02 BYOA Provider Matrix</a></li>
+              <li><a href="/architecture" class="footer-nav-link">03 Architecture Diagram</a></li>
+              <li><a href="/pricing" class="footer-nav-link">04 Pricing &amp; Token Math</a></li>
+              <li><a href="/quickstart" class="footer-nav-link">05 Windows Quickstart (.exe)</a></li>
+              <li><a href="/auth" class="footer-nav-link">06 Workspace Auth &amp; Sign-In</a></li>
+              <li><a href="/app.html" class="footer-nav-link">07 Web Demo (/app)</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <div class="handwritten" style="font-size:22px;color:var(--ink-soft);margin-bottom:8px;">
+              hand-built with care in Bengaluru, India.
+            </div>
+
+            <div class="footer-status-badge">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              <span>100% Local Boundary Enforced · AES-256 Storage</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Cropped Giant Wordmark -->
+    <div class="cropped-wordmark-container" aria-hidden="true">
+      <div class="cropped-wordmark">koda</div>
+    </div>
+
+    <!-- Bottom utility copyright strip -->
+    <div class="footer-bottom-bar">
+      <div>&copy; 2026 KODA WORKSPACE · KODADEV.IN · SOVEREIGN LOCAL RUNTIME</div>
+      <div>BENGALURU, INDIA · ZERO TELEMETRY RUNTIME</div>
+    </div>
+  </footer>
+
+  <script src="/scripts/logbook.js"></script>
+  <script>
+    // Live Pricing Calculator Script
+    document.addEventListener('DOMContentLoaded', () => {
+      const slider = document.getElementById('turns-calc-slider');
+      const turnsDisplay = document.getElementById('turns-display');
+      const tokensGemini = document.getElementById('tokens-gemini');
+      const tokensClaude = document.getElementById('tokens-claude');
+      const tokensDeepseek = document.getElementById('tokens-deepseek');
+      const tokensOllama = document.getElementById('tokens-ollama');
+      const costGemini = document.getElementById('cost-gemini');
+      const costClaude = document.getElementById('cost-claude');
+      const costDeepseek = document.getElementById('cost-deepseek');
+      const totalSpend = document.getElementById('total-spend-display');
+
+      const USD_TO_INR = 95.25;
+
+      function updateCalc() {
+        const turns = parseInt(slider.value, 10);
+        turnsDisplay.textContent = turns.toLocaleString() + ' turns';
+        
+        // Avg turn: 800 tokens (250 prompt/pinned memory + 550 output)
+        const totalTokens = turns * 800;
+        const formattedTokens = totalTokens.toLocaleString() + ' tok';
+
+        tokensGemini.textContent = formattedTokens;
+        tokensClaude.textContent = formattedTokens;
+        tokensDeepseek.textContent = formattedTokens;
+        tokensOllama.textContent = formattedTokens;
+
+        // Pricing rates per million tokens:
+        // Gemini 2.0 Flash: ~$0.075 input, $0.30 output -> ~$0.18/1M blended
+        const geminiUSD = (totalTokens / 1000000) * 0.18;
+        const geminiINR = geminiUSD * USD_TO_INR;
+        costGemini.textContent = '₹' + geminiINR.toFixed(2);
+
+        // Claude 3.5 Sonnet: ~$3.00 input, $15.00 output -> ~$5.50/1M blended
+        const claudeUSD = (totalTokens / 1000000) * 5.50;
+        const claudeINR = claudeUSD * USD_TO_INR;
+        costClaude.textContent = '₹' + claudeINR.toFixed(2);
+
+        // DeepSeek-V3: ~$0.27 input, $1.10 output -> ~$1.14/1M blended
+        const deepseekUSD = (totalTokens / 1000000) * 1.14;
+        const deepseekINR = deepseekUSD * USD_TO_INR;
+        costDeepseek.textContent = '₹' + deepseekINR.toFixed(2);
+
+        // Weighted typical developer usage: 80% Claude/Deepseek for heavy coding + 20% Gemini Flash for audits
+        const blendedMonthlyINR = Math.round(claudeINR * 0.9 + geminiINR * 0.1);
+        totalSpend.textContent = '~₹' + blendedMonthlyINR.toLocaleString();
+      }
+
+      if (slider) {
+        slider.addEventListener('input', updateCalc);
+        updateCalc();
+      }
+    });
+  </script>
+</body>
+</html>

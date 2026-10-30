@@ -357,6 +357,16 @@ func (s *Server) registerRoutes() {
 				return
 			}
 
+			// Clean URL resolution: /capabilities -> /capabilities.html
+			if f, err := s.webFS.Open(relPath + ".html"); err == nil {
+				_ = f.Close()
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				r2 := r.Clone(r.Context())
+				r2.URL.Path = "/" + relPath + ".html"
+				fileServer.ServeHTTP(w, r2)
+				return
+			}
+
 			fileServer.ServeHTTP(w, r)
 		})
 
