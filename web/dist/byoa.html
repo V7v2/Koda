@@ -1,372 +1,207 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BYOA Reality & Provider Matrix — KODA Logbook</title>
-  <meta name="description" content="An honest comparison of Bring-Your-Own-API providers in Koda: real capabilities, known limitations, key custody, and honest engineering trade-offs." />
+  <title>Providers â€” Koda (kodadev.in)</title>
+  <meta name="description" content="Bring-Your-Own-API provider capabilities matrix in Koda: OpenAI, Anthropic, Gemini, DeepSeek, Grok, Mistral, Meta Llama, and offline Diagnostic Sandbox." />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Familjen+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=Fraunces:ital,opsz,wght@0,9..144,600..900;1,9..144,400;1,9..144,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles/tokens.css" />
-  <link rel="stylesheet" href="/styles/logbook.css" />
+  <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
+  <script>
+    (function() {
+      try {
+        const theme = localStorage.getItem('koda-theme-v3') || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch(e) {}
+    })();
+  </script>
 </head>
 <body>
-  <div class="paper-grain" aria-hidden="true"></div>
 
-  <!-- Sticky Logbook Navigation -->
-  <header class="log-nav" id="site-nav">
-    <div class="log-nav__inner">
-      <a href="/" class="log-brand" aria-label="Koda Home">
-        <span class="log-brand__name">koda</span>
-        <span class="log-brand__dot">•</span>
-        <span class="log-brand__origin">kodadev.in · India</span>
-      </a>
+  <!-- Background Video Layer & Fallback -->
+  <div class="bg-fallback" aria-hidden="true"></div>
+  <div class="video-layer" aria-hidden="true"></div>
+  <div class="video-shade" aria-hidden="true"></div>
 
-      <nav aria-label="Primary navigation">
-        <ul class="log-nav__menu">
-          <li><a href="/capabilities" class="log-nav__link">[01 Capabilities]</a></li>
-          <li><a href="/byoa" class="log-nav__link is-active" aria-current="page">[02 BYOA Reality]</a></li>
-          <li><a href="/architecture" class="log-nav__link">[03 Architecture]</a></li>
-          <li><a href="/pricing" class="log-nav__link">[04 Pricing]</a></li>
-          <li><a href="/quickstart" class="log-nav__link">[05 Quickstart]</a></li>
-        </ul>
+  <!-- Shared Navigation -->
+  <header class="site-nav" id="site-nav">
+    <div class="site-nav__inner">
+      <a href="/" class="site-nav__brand">koda</a>
+      
+      <nav class="site-nav__menu" id="site-menu" aria-label="Main navigation">
+        <a href="/capabilities.html" class="site-nav__link">Capabilities</a>
+        <a href="/byoa.html" class="site-nav__link is-active" aria-current="page">Providers</a>
+        <a href="/architecture.html" class="site-nav__link">Architecture</a>
+        <a href="/pricing.html" class="site-nav__link">Pricing</a>
+        <a href="/download.html" class="site-nav__link">Download</a>
       </nav>
 
-      <div class="log-nav__actions">
-        <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle paper and ink color theme">
-          <span id="theme-icon" aria-hidden="true">🌒</span>
-          <span id="theme-text">Ink Mode</span>
+      <div class="site-nav__actions">
+        <button type="button" class="btn-icon" id="theme-toggle" aria-label="Toggle theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-        <a href="/quickstart" class="link-text">Download (.exe)</a>
-        <a href="/app.html" class="btn-kiln">
-          <span>Open Workspace</span>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-        </a>
+        <a href="/app.html" class="btn btn-primary nav-cta">Open workspace</a>
+        <button type="button" class="btn-icon nav-mobile-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
       </div>
     </div>
-    <div class="reading-progress-bar" id="scroll-progress" aria-hidden="true"></div>
   </header>
 
-  <main class="container" style="padding-top: 48px; padding-bottom: 96px;">
-    
-    <!-- Editorial Page Header -->
-    <div class="page-header">
-      <div class="page-header__label">HONEST PROVIDER COMPARISON &amp; LIMITATIONS MATRIX</div>
-      <h1 class="page-header__title">The Truth About <span class="serif-italic">BYOA</span> Integration.</h1>
-      <p class="page-header__desc">
-        "Bring Your Own API" is not magic. It means you get wholesale model pricing and zero platform markups, but you also inherit real provider rate limits, regional outages, and quirks. Here is the unvarnished engineering record of what works, what breaks, and where your keys live.
-      </p>
-      <div class="page-header__annotation">
-        no marketing spin. we benchmarked each adapter directly against our test suite.
+  <!-- Page Header -->
+  <section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-4);">
+    <div class="section-head">
+      <span class="type-data text-muted">SOVEREIGN ADAPTER CONTRACT Â· 8 SUPPORTED ENGINES</span>
+      <h1 class="type-display" style="font-size: clamp(2.4rem, 5vw, 4rem); margin-top: 10px;">Direct provider inference without markups.</h1>
+      <p class="type-body text-muted" style="max-width: 720px; margin-top: 14px;">Connect your official developer keys directly to OpenAI, Anthropic, Google Gemini, DeepSeek, Grok, Mistral, and Meta Llama. Requests stream straight from your workstation to the provider's API. Zero telemetry, zero token surcharges, zero lock-in.</p>
+    </div>
+  </section>
+
+  <!-- Capabilities Matrix Table -->
+  <section class="section">
+    <div class="panel" style="overflow-x: auto; padding: 0;">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>Primary Models</th>
+            <th>Streaming</th>
+            <th>Tool Calling</th>
+            <th>Vision</th>
+            <th>Max Context</th>
+            <th>Custody Model</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="font-weight: 600;">Anthropic</td>
+            <td><span class="type-data">claude-3-7-sonnet, claude-3-5-haiku</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="type-data">200k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">OpenAI</td>
+            <td><span class="type-data">gpt-4o, o3-mini, gpt-4.1-mini</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="type-data">128k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">Google Gemini</td>
+            <td><span class="type-data">gemini-2.0-flash, gemini-1.5-pro</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="type-data">1,000k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">DeepSeek</td>
+            <td><span class="type-data">deepseek-reasoner (R1), deepseek-chat</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--pending"></span> Chat only</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--rejected"></span> Text</span></td>
+            <td><span class="type-data">64k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">xAI (Grok)</td>
+            <td><span class="type-data">grok-3, grok-2</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="type-data">128k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">Mistral AI</td>
+            <td><span class="type-data">mistral-large, codestral</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--rejected"></span> Text</span></td>
+            <td><span class="type-data">128k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">Meta Llama</td>
+            <td><span class="type-data">llama-3.3-70b, llama-3.1-8b</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Native SSE</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Yes</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--rejected"></span> Text</span></td>
+            <td><span class="type-data">128k tokens</span></td>
+            <td><span class="chip type-data">Direct BYOA</span></td>
+          </tr>
+          <tr>
+            <td style="font-weight: 600;">Diagnostic Sandbox</td>
+            <td><span class="type-data">koda-diagnostic-v1</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Simulated</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--approved"></span> Simulated</span></td>
+            <td><span class="status-indicator"><span class="status-dot status-dot--rejected"></span> None</span></td>
+            <td><span class="type-data">8k tokens</span></td>
+            <td><span class="chip type-data">Offline (No Key)</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="margin-top: 14px; padding: 12px 16px; border-top: 1px solid var(--panel-border); font-size: 12.5px; color: var(--text-muted);">
+        <strong style="color: var(--text);">Testing Verification Status:</strong> The Diagnostic Sandbox is tested and operates offline with zero credentials. Anthropic, OpenAI, and Google Gemini adapters are verified against automated mock contract test suites. DeepSeek, Grok, Mistral, and Meta Llama use compatible endpoints and require user-supplied API keys for live inference.
       </div>
     </div>
+  </section>
 
-    <!-- Layout: Wide Comparison Ledger + Right Margin Notes Column -->
-    <div class="byoa-editorial-grid">
-      
-      <!-- Main Column: Comprehensive Honest Comparison Table -->
-      <div>
-        <div class="card-logbook" style="padding: 0; overflow: hidden; margin-bottom: 40px;">
-          <div style="background-color: var(--paper-2); padding: 16px 24px; border-bottom: var(--border-ink); display: flex; justify-content: space-between; align-items: center;">
-            <span class="mono" style="font-size: 13px; font-weight: 700;">OFFICIAL PROVIDER BENCHMARK &amp; AUDIT MATRIX</span>
-            <span class="mono" style="font-size: 11px; color: var(--ink-soft);">CODEBASE REFS: internal/provider/*</span>
-          </div>
-
-          <div class="ledger-table-wrap" style="border: none; margin: 0;">
-            <table class="ledger-table" style="font-size: 13.5px;">
-              <thead>
-                <tr>
-                  <th style="min-width: 140px;">Provider &amp; Models</th>
-                  <th style="min-width: 130px;">Key Custody</th>
-                  <th style="min-width: 180px;">Verified Strengths</th>
-                  <th style="min-width: 220px;">Honest Limitations &amp; Gotchas</th>
-                  <th style="min-width: 100px;">Audit Verdict</th>
-                </tr>
-              </thead>
-              <tbody>
-                
-                <!-- Anthropic -->
-                <tr>
-                  <td>
-                    <strong>Anthropic</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">Claude 3.5 Sonnet<br />Claude 3.5 Haiku</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">Local AES-256</span><br />
-                    <span style="font-size: 11px; color: var(--ink-soft);">Encrypted on disk</span>
-                  </td>
-                  <td>
-                    Top tier refactoring; exceptional tool payload accuracy; structured reasoning without drift.
-                  </td>
-                  <td>
-                    Strict rate limits on Tier 1 API accounts (40,000 TPM limit will throttle large context flushes). Must add credit balance to unlock higher tiers.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--approved">PRIMARY CHOICE</span>
-                  </td>
-                </tr>
-
-                <!-- Google Gemini -->
-                <tr>
-                  <td>
-                    <strong>Google Gemini</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">Gemini 1.5 Pro<br />Gemini 2.0 Flash</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">Local AES-256</span><br />
-                    <span style="font-size: 11px; color: var(--ink-soft);">Google AI Studio / ADC</span>
-                  </td>
-                  <td>
-                    Massive 2M token context window; near-zero latency on Flash; very low cost (₹0.075 / 1k tok).
-                  </td>
-                  <td>
-                    Safety filter triggers occasional false positives on sensitive shell commands or cybersecurity vulnerability testing.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--approved">FASTEST/CHEAPEST</span>
-                  </td>
-                </tr>
-
-                <!-- OpenAI -->
-                <tr>
-                  <td>
-                    <strong>OpenAI</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">GPT-4o<br />o1 / o3-mini</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">Local AES-256</span><br />
-                    <span style="font-size: 11px; color: var(--ink-soft);">Direct user API key</span>
-                  </td>
-                  <td>
-                    Consistent JSON formatting; broad ecosystem tool definitions; strong mathematical convergence in debates.
-                  </td>
-                  <td>
-                    Higher cost per million tokens compared to DeepSeek/Flash. Reasoning models (o1) do not stream tokens until completion.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--approved">VERIFIED</span>
-                  </td>
-                </tr>
-
-                <!-- DeepSeek -->
-                <tr>
-                  <td>
-                    <strong>DeepSeek</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">DeepSeek-V3<br />DeepSeek-R1</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">Local AES-256</span><br />
-                    <span style="font-size: 11px; color: var(--ink-soft);">API key or Ollama</span>
-                  </td>
-                  <td>
-                    Unmatched price-to-performance for deep reasoning; open weights can be run offline via local Ollama.
-                  </td>
-                  <td>
-                    Cloud API endpoint experiences periodic 503 rate drops during international peak traffic. Running R1 locally requires 24GB+ VRAM.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--pending">CHECK CONCURRENCY</span>
-                  </td>
-                </tr>
-
-                <!-- Meta LLaMA via Local Ollama / Groq -->
-                <tr>
-                  <td>
-                    <strong>Meta LLaMA</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">LLaMA 3.3 70B<br />Ollama / Groq</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">100% Offline</span><br />
-                    <span style="font-size: 11px; color: var(--moss);">Zero external calls</span>
-                  </td>
-                  <td>
-                    True air-gapped sovereign execution on your laptop; zero third-party billing; total privacy.
-                  </td>
-                  <td>
-                    Local CPU/GPU inference requires 16GB–32GB system memory. Complex multi-step tool calling can hallucinate syntax on 8B models.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--approved">SOVEREIGN AIR-GAP</span>
-                  </td>
-                </tr>
-
-                <!-- Mistral -->
-                <tr>
-                  <td>
-                    <strong>Mistral AI</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">Mistral Large 2<br />Codestral</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">Local AES-256</span><br />
-                    <span style="font-size: 11px; color: var(--ink-soft);">La Plateforme key</span>
-                  </td>
-                  <td>
-                    European cloud sovereignty; specialized Codestral model for high-density code autocompletion.
-                  </td>
-                  <td>
-                    Smaller community adapter tooling; occasional latency spikes during European morning business hours.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--approved">VERIFIED</span>
-                  </td>
-                </tr>
-
-                <!-- Perplexity -->
-                <tr>
-                  <td>
-                    <strong>Perplexity</strong><br />
-                    <span class="mono" style="font-size: 12px; color: var(--ink-soft);">Sonar / Sonar Pro</span>
-                  </td>
-                  <td>
-                    <span class="mono" style="font-size: 12px;">Local AES-256</span><br />
-                    <span style="font-size: 11px; color: var(--ink-soft);">Perplexity API key</span>
-                  </td>
-                  <td>
-                    Live real-time web citations directly embedded into responses; great for library version research.
-                  </td>
-                  <td>
-                    Not designed for iterative codebase editing or file patching. Best utilized as an informational lookup source.
-                  </td>
-                  <td>
-                    <span class="stamp-tag stamp-tag--approved">LOOKUP ONLY</span>
-                  </td>
-                </tr>
-
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Practical Advice Section -->
-        <div class="panel-well" style="padding: 32px;">
-          <h2 style="font-family: var(--font-display); font-size: 24px; margin: 0 0 12px;">Our Pragmatic Setup Recommendation</h2>
-          <p style="font-size: 16px; line-height: 1.6; color: var(--ink-soft); margin-bottom: 16px;">
-            For solo developers and software teams in India and worldwide:
-          </p>
-          <ol style="font-size: 15px; line-height: 1.7; color: var(--ink-soft); padding-left: 20px; margin: 0 0 16px;">
-            <li><strong>Primary Reasoning &amp; Code Writing:</strong> Connect Anthropic (Claude 3.5 Sonnet) or Google (Gemini 2.0 Flash) for fast, reliable day-to-day coding.</li>
-            <li><strong>Audit &amp; Consensus Verifier:</strong> Use Google Gemini 1.5 Pro as the secondary reviewer. Its huge context window easily swallows whole repositories for sanity checks.</li>
-            <li><strong>Confidential Sensitive IP:</strong> Point Koda's endpoint to a local Ollama instance running <code>llama3.3:70b-instruct-q4_K_M</code>. All tokens stay in laptop RAM.</li>
-          </ol>
-          <div class="mono" style="font-size: 12px; color: var(--ink); font-weight: 700;">
-            KODA DAEMON HANDSHAKE: Configure any provider instantly via Account Center in the workspace UI.
-          </div>
-        </div>
-
+  <!-- Key Architecture Principles -->
+  <section class="section">
+    <div class="grid-3">
+      <div class="panel feature-card">
+        <h2 class="type-h2" style="font-size: 20px;">Zero markup pricing</h2>
+        <p class="type-body text-muted" style="margin-top: 8px;">You pay only the raw API rates established by each provider. A query costing \$0.002 on Anthropic costs you exactly \$0.002. Koda takes zero cut.</p>
       </div>
 
-      <!-- Right Column: Handwritten Margin Notes (Sticky) -->
-      <aside class="byoa-margin-notes">
-        
-        <div class="margin-annotation-card">
-          <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--kiln); margin-bottom: 6px;">NOTE ON RATE LIMITS</div>
-          <div class="handwritten" style="font-size: 20px; color: var(--ink); line-height: 1.4;">
-            If your provider throttles you with HTTP 429, Koda doesn't hide it. We display the exact retry-after seconds so you can switch models immediately.
-          </div>
-        </div>
+      <div class="panel feature-card">
+        <h2 class="type-h2" style="font-size: 20px;">Local key encryption</h2>
+        <p class="type-body text-muted" style="margin-top: 8px;">Keys are stored in your workstation's local state store using AES-256-GCM. Outbound calls initiate directly from the Go runtime to official API endpoints.</p>
+      </div>
 
-        <div class="margin-annotation-card">
-          <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--moss); margin-bottom: 6px;">KEY SECURITY FACT</div>
-          <div class="handwritten" style="font-size: 20px; color: var(--ink); line-height: 1.4;">
-            We do not proxy your requests through any intermediary server. When you run Koda, your machine speaks directly to api.anthropic.com or api.openai.com.
-          </div>
-        </div>
-
-        <div class="margin-annotation-card">
-          <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--ochre); margin-bottom: 6px;">LOCAL OFFLINE FALLBACK</div>
-          <div class="handwritten" style="font-size: 20px; color: var(--ink); line-height: 1.4;">
-            When working on a flight or with spotty internet in remote locations, switch to Ollama. The whole workspace functions without a Wi-Fi connection.
-          </div>
-        </div>
-
-      </aside>
-
+      <div class="panel feature-card">
+        <h2 class="type-h2" style="font-size: 20px;">Structured error handling</h2>
+        <p class="type-body text-muted" style="margin-top: 8px;">Missing or invalid credentials return actionable system errors rather than hallucinated completions, preventing accidental cost spikes or degraded responses.</p>
+      </div>
     </div>
+  </section>
 
-  </main>
-
-  <!-- Shared Global Logbook Footer -->
+  <!-- Shared Footer -->
   <footer class="site-footer">
-    <div class="container">
-      <div class="footer-top-grid">
-        
-        <div class="contact-card">
-          <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:8px;">DIRECT CORRESPONDENCE</div>
-          <h3 style="font-family:var(--font-display);font-size:24px;margin:0 0 8px;">Send a note to the creator.</h3>
-          <p style="font-size:14px;color:var(--ink-soft);margin:0 0 16px;">
-            Want to see an adapter for another provider, or have questions on provider pricing? Reach out directly:
-          </p>
-
-          <form class="contact-form" id="contact-form">
-            <div class="form-group-logbook">
-              <label for="contact-name" class="form-label-logbook">Your Name</label>
-              <input type="text" id="contact-name" class="form-input-logbook" placeholder="Aaran" required />
-            </div>
-
-            <div class="form-group-logbook">
-              <label for="contact-email" class="form-label-logbook">Email Address</label>
-              <input type="email" id="contact-email" class="form-input-logbook" placeholder="aaran@example.com" required />
-            </div>
-
-            <div class="form-group-logbook">
-              <label for="contact-message" class="form-label-logbook">Message</label>
-              <textarea id="contact-message" class="form-textarea-logbook" placeholder="Inquiry regarding provider integrations..." required></textarea>
-            </div>
-
-            <button type="submit" class="btn-kiln" style="align-self:flex-start;padding:10px 20px;font-size:14px;margin-top:6px;">
-              <span>Send note</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            </button>
-            <div id="contact-feedback" class="mono" style="font-size:12px;color:var(--moss);display:none;margin-top:8px;"></div>
-          </form>
-        </div>
-
-        <div class="footer-links-column">
-          <div>
-            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:12px;">SITE DIRECTORY</div>
-            <ul class="footer-nav-list">
-              <li><a href="/capabilities" class="footer-nav-link">01 Capabilities &amp; Runtime</a></li>
-              <li><a href="/byoa" class="footer-nav-link">02 BYOA Provider Matrix</a></li>
-              <li><a href="/architecture" class="footer-nav-link">03 Architecture Diagram</a></li>
-              <li><a href="/pricing" class="footer-nav-link">04 Pricing &amp; Token Math</a></li>
-              <li><a href="/quickstart" class="footer-nav-link">05 Windows Quickstart (.exe)</a></li>
-              <li><a href="/auth" class="footer-nav-link">06 Workspace Auth &amp; Sign-In</a></li>
-              <li><a href="/app.html" class="footer-nav-link">07 Web Demo (/app)</a></li>
-            </ul>
-          </div>
-
-          <div>
-            <div class="handwritten" style="font-size:22px;color:var(--ink-soft);margin-bottom:8px;">
-              hand-built with care in Bengaluru, India.
-            </div>
-
-            <div class="footer-status-badge">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-              </svg>
-              <span>100% Local Boundary Enforced · AES-256 Storage</span>
-            </div>
-          </div>
-        </div>
-
+    <div class="site-footer__inner">
+      <div class="site-footer__brand-wrap">
+        <div class="site-footer__huge-wordmark" aria-hidden="true">koda</div>
       </div>
-    </div>
-
-    <!-- Cropped Giant Wordmark -->
-    <div class="cropped-wordmark-container" aria-hidden="true">
-      <div class="cropped-wordmark">koda</div>
-    </div>
-
-    <!-- Bottom utility copyright strip -->
-    <div class="footer-bottom-bar">
-      <div>&copy; 2026 KODA WORKSPACE · KODADEV.IN · SOVEREIGN LOCAL RUNTIME</div>
-      <div>BENGALURU, INDIA · ZERO TELEMETRY RUNTIME</div>
+      <div class="site-footer__content">
+        <div class="site-footer__links">
+          <a href="/capabilities.html">Capabilities</a>
+          <a href="/byoa.html">Providers</a>
+          <a href="/architecture.html">Architecture</a>
+          <a href="/pricing.html">Pricing</a>
+          <a href="/download.html">Download</a>
+          <a href="/docs.html">Docs</a>
+          <a href="/legal.html">Legal</a>
+        </div>
+        <form class="site-footer__form" id="contact-form">
+          <label for="contact-email" class="visually-hidden">Email address</label>
+          <input type="email" id="contact-email" class="input" placeholder="Get updates on Koda" required />
+          <button type="submit" class="btn btn-primary">Subscribe</button>
+        </form>
+      </div>
+      <div class="site-footer__bottom">
+        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
+        <span class="type-data text-muted">Local sovereign runtime</span>
+      </div>
     </div>
   </footer>
 
-  <script src="/scripts/logbook.js"></script>
+  <script type="module" src="/scripts/koda-shared.js?v=20261030"></script>
 </body>
 </html>

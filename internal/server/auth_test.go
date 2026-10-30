@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -1001,6 +1002,87 @@ func TestServer_GoogleCallback_CrossInstanceStatelessPKCE(t *testing.T) {
 	prof := st2.GetProfile()
 	if prof.AuthStatus != "google_authenticated" || prof.GoogleIdentity == nil || prof.GoogleIdentity.Email != "cross@example.com" {
 		t.Fatalf("expected authenticated profile in instance 2 store, got %+v", prof)
+	}
+}
+
+func TestEvidenceLedgerAndSnapshotVerification(t *testing.T) {
+	srv, _ := setupAuthTestServer(t, config.Config{})
+
+	// 1. Evidence ledger GET
+	reqEv := httptest.NewRequest(http.MethodGet, "/api/v1/evidence", nil)
+	recEv := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recEv, reqEv)
+	if recEv.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from /api/v1/evidence, got %d", recEv.Code)
+	}
+	var evResp struct {
+		Evidence []domain.EvidenceRecord `json:"evidence"`
+		Count    int                     `json:"count"`
+	}
+	if err := json.Unmarshal(recEv.Body.Bytes(), &evResp); err != nil {
+		t.Fatalf("unmarshal evidence: %v", err)
+	}
+	if evResp.Count < 5 {
+		t.Fatalf("expected at least 5 evidence records, got %d", evResp.Count)
+	}
+
+	// 2. Bootstrap includes evidenceLedger
+	reqBoot := httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil)
+	recBoot := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recBoot, reqBoot)
+	if recBoot.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from /api/v1/bootstrap, got %d", recBoot.Code)
+	}
+	var bootResp struct {
+		EvidenceLedger []domain.EvidenceRecord `json:"evidenceLedger"`
+	}
+	if err := json.Unmarshal(recBoot.Body.Bytes(), &bootResp); err != nil {
+		t.Fatalf("unmarshal bootstrap: %v", err)
+	}
+	if len(bootResp.EvidenceLedger) == 0 {
+		t.Fatalf("expected non-empty evidenceLedger in bootstrap")
+	}
+
+	// 3. Snapshot export includes SHA-256 header
+	reqSnap := httptest.NewRequest(http.MethodGet, "/api/v1/workspace/snapshot", nil)
+	reqSnap.Header.Set("X-Koda-Session-Token", srv.sessionToken)
+	recSnap := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recSnap, reqSnap)
+	if recSnap.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from snapshot export, got %d", recSnap.Code)
+	}
+	shaHeader := recSnap.Header().Get("X-Koda-Snapshot-SHA256")
+	if len(shaHeader) != 64 {
+		t.Fatalf("expected 64-char sha256 header, got %q", shaHeader)
+	}
+
+	// 4. Snapshot verify requires session auth
+	reqVerifyUnauth := httptest.NewRequest(http.MethodPost, "/api/v1/workspace/verify-snapshot", bytes.NewReader(recSnap.Body.Bytes()))
+	recVerifyUnauth := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recVerifyUnauth, reqVerifyUnauth)
+	if recVerifyUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 Unauthorized without session token, got %d", recVerifyUnauth.Code)
+	}
+
+	// 5. Snapshot verify with session token returns calculated digest
+	reqVerify := httptest.NewRequest(http.MethodPost, "/api/v1/workspace/verify-snapshot", bytes.NewReader(recSnap.Body.Bytes()))
+	reqVerify.Header.Set("X-Koda-Session-Token", srv.sessionToken)
+	recVerify := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recVerify, reqVerify)
+	if recVerify.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for snapshot verification, got %d (body: %s)", recVerify.Code, recVerify.Body.String())
+	}
+	var verifyResp struct {
+		Valid        bool   `json:"valid"`
+		SHA256       string `json:"sha256"`
+		Bytes        int    `json:"bytes"`
+		ProjectCount int    `json:"projectCount"`
+	}
+	if err := json.Unmarshal(recVerify.Body.Bytes(), &verifyResp); err != nil {
+		t.Fatalf("unmarshal verify response: %v", err)
+	}
+	if !verifyResp.Valid || verifyResp.SHA256 != shaHeader {
+		t.Fatalf("expected verify sha256 %s, got %s", shaHeader, verifyResp.SHA256)
 	}
 }
 

@@ -1,1096 +1,411 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#F3EDE0" />
-  <meta name="description" content="KODA is a local-first AI workspace with persistent project memory, human approval gates for agents, and multi-provider access. Built in India (kodadev.in)." />
-  <title>KODA // Unified AI Workspace &amp; Living Logbook (kodadev.in)</title>
-  
-  <link rel="manifest" href="/manifest.json" />
+  <title>Koda â€” Sovereign AI Workspace & Agent Gateway</title>
+  <meta name="application-name" content="KODA // Unified AI Workspace" />
+  <meta name="description" content="A desktop workspace that attaches persistent memory and human-in-the-loop tool approvals to any external AI provider." />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  
-  <!-- Typography (Fraunces, Instrument Serif, Familjen Grotesk, JetBrains Mono, Caveat) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Familjen+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=Fraunces:ital,opsz,wght@0,9..144,600..900;1,9..144,400;1,9..144,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  
-  <!-- Design System Tokens & Logbook Stylesheet -->
-  <link rel="stylesheet" href="/styles/tokens.css" />
-  <link rel="stylesheet" href="/styles/logbook.css" />
+  <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
+  <script>
+    (function() {
+      try {
+        const theme = localStorage.getItem('koda-theme-v3') || 'dark';
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch(e) {}
+    })();
+  </script>
 </head>
 <body>
 
-  <!-- Subtle Paper Grain Noise Overlay (SVG feTurbulence) -->
-  <svg class="paper-grain" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <filter id="paper-noise">
-      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="3" stitchTiles="stitch" />
-      <feColorMatrix type="matrix" values="0.1 0 0 0 0  0 0.1 0 0 0  0 0 0.1 0 0  0 0 0 0.8 0" />
-    </filter>
-    <rect width="100%" height="100%" filter="url(#paper-noise)" />
-  </svg>
+  <!-- Background Video Layer & Fallback -->
+  <div class="bg-fallback" aria-hidden="true"></div>
+  <div class="video-layer" aria-hidden="true"></div>
+  <div class="video-shade" aria-hidden="true"></div>
 
-  <!-- Sticky Logbook Navigation -->
-  <header class="log-nav" id="site-nav">
-    <div class="log-nav__inner">
-      <a href="/" class="log-brand" aria-label="Koda Home">
-        <span class="log-brand__name">koda</span>
-        <span class="log-brand__dot">•</span>
-        <span class="log-brand__origin">kodadev.in · India</span>
-      </a>
-
-      <nav aria-label="Primary navigation">
-        <ul class="log-nav__menu">
-          <li><a href="/capabilities" class="log-nav__link">[01 Capabilities]</a></li>
-          <li><a href="/byoa" class="log-nav__link">[02 BYOA Reality]</a></li>
-          <li><a href="/architecture" class="log-nav__link">[03 Architecture]</a></li>
-          <li><a href="/pricing" class="log-nav__link">[04 Pricing]</a></li>
-          <li><a href="/quickstart" class="log-nav__link">[05 Quickstart]</a></li>
-        </ul>
+  <!-- Shared Navigation -->
+  <header class="site-nav" id="site-nav">
+    <div class="site-nav__inner">
+      <a href="/" class="site-nav__brand">koda</a>
+      
+      <nav class="site-nav__menu" id="site-menu" aria-label="Main navigation">
+        <a href="/capabilities.html" class="site-nav__link">Capabilities</a>
+        <a href="/byoa.html" class="site-nav__link">Providers</a>
+        <a href="/architecture.html" class="site-nav__link">Architecture</a>
+        <a href="/pricing.html" class="site-nav__link">Pricing</a>
+        <a href="/quickstart.html" class="site-nav__link">Quickstart</a>
       </nav>
 
-      <div class="log-nav__actions">
-        <!-- Theme Toggle: Light/Dark Ledger -->
-        <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle paper and ink color theme">
-          <span id="theme-icon" aria-hidden="true">🌒</span>
-          <span id="theme-text">Ink Mode</span>
+      <div class="site-nav__actions">
+        <button type="button" class="btn-icon" id="theme-toggle" aria-label="Toggle theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-
-        <a href="#quickstart" class="link-text">Download for Windows (.exe)</a>
-        
-        <!-- The ONE primary action on this screen -->
-        <a href="/app.html" class="btn-kiln">
-          <span>Open the demo</span>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-        </a>
+        <a href="/app.html" class="btn btn-primary nav-cta">Open the demo</a>
+        <button type="button" class="btn-icon nav-mobile-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
       </div>
     </div>
-    <!-- Thin ink reading-progress line -->
-    <div class="reading-progress-bar" id="scroll-progress" aria-hidden="true"></div>
   </header>
 
-  <main>
-    <!-- ========================================================
-         HERO SECTION: ASYMMETRIC LOGBOOK
-         ======================================================== -->
-    <section class="hero-logbook">
-      <div class="container">
-        <div class="hero-grid">
-          
-          <!-- Left Column: Giant Headline & Concrete Proposition -->
-          <div class="hero-intro">
-            <h1 class="hero-headline">
-              Your AI <em>forgets.</em><br>Koda keeps the notes.
-            </h1>
+  <!-- Hero Section (Strictly Text-Light) -->
+  <section class="hero">
+    <div class="hero__content">
+      <h1 class="type-display">Your AI forgets. Koda keeps the notes.</h1>
+      <p class="type-body text-muted">A desktop workspace that attaches persistent memory and human-in-the-loop tool approvals to any external AI provider.</p>
+      <div class="hero__actions">
+        <a href="/app.html" class="btn btn-primary">Open the demo</a>
+        <a href="/koda.exe" class="link-text">Download for Windows (.exe)</a>
+      </div>
+    </div>
 
-            <p class="hero-statement">
-              A local-first workspace with persistent project memory, human approval gates, and zero data leaving your machine.
-            </p>
+    <!-- Right Live Interactive Panel -->
+    <div class="panel hero-live-panel">
+      <div class="panel-header">
+        <span class="type-small">Workspace memory & approval gate</span>
+        <span class="type-data text-muted">proj_genesis01</span>
+      </div>
 
-            <div class="hero-actions-row">
-              <a href="/app.html" class="btn-kiln" style="font-size: 17px; padding: 14px 28px;">
-                <span>Open the demo</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-              </a>
+      <!-- Two Pinned Memory Rows -->
+      <div class="memory-row">
+        <div>
+          <div style="font-size: 14px; font-weight: 600;">Multi-provider adapter contract</div>
+          <span class="type-data text-muted">internal/provider/registry.go</span>
+        </div>
+        <span class="type-data">~94 tok</span>
+      </div>
 
-              <a href="#quickstart" class="link-text" style="font-size: 16px;">Download for Windows (.exe)</a>
-            </div>
+      <div class="memory-row">
+        <div>
+          <div style="font-size: 14px; font-weight: 600;">Bounded agent security policy</div>
+          <span class="type-data text-muted">internal/agent/runtime.go</span>
+        </div>
+        <span class="type-data">~76 tok</span>
+      </div>
 
-            <div class="hero-notes-strip">
-              <span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-                Zero Cloud Lock-in
-              </span>
-              <span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                Keys Stay on Laptop
-              </span>
-              <span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-                Built in India
-              </span>
-            </div>
+      <!-- One Interactive Approval Row -->
+      <div class="approval-row">
+        <div>
+          <div style="font-size: 14px; font-weight: 600;">workspace.snapshot_audit</div>
+          <div class="status-indicator" style="margin-top: 4px;">
+            <span class="status-dot status-dot--pending" id="hero-status-dot"></span>
+            <span id="hero-status-label" class="type-small">Pending</span>
           </div>
-
-          <!-- Right Column: Interactive Logbook Page Component -->
-          <div class="document-card-wrap">
-            <div class="document-card" id="interactive-logbook">
-              
-              <!-- Subtle coffee-ring mark detail -->
-              <div class="coffee-ring" aria-hidden="true"></div>
-
-              <!-- Hole punch marks -->
-              <div class="doc-punches" aria-hidden="true">
-                <div class="doc-punch-hole"></div>
-                <div class="doc-punch-hole"></div>
-              </div>
-
-              <!-- Document Header -->
-              <div class="doc-header">
-                <div>
-                  <div class="doc-header__title">Workspace Logbook // Active Session</div>
-                  <div class="doc-header__ref">REF: #KODA-041 · 127.0.0.1:8420</div>
-                </div>
-                <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);">
-                  OCT 30, 2026
-                </div>
-              </div>
-
-              <!-- Pinned Memory Entries -->
-              <div class="doc-section-title">
-                <span>Pinned Context Notes</span>
-                <span class="mono" style="font-size:10px;">252 TOK TOTAL</span>
-              </div>
-
-              <div class="doc-pin-item">
-                <div class="doc-pin-item__header">
-                  <span class="doc-pin-item__title">1. Arch Adapters &amp; Key Residency</span>
-                  <span class="token-badge">120 tok</span>
-                </div>
-                <p class="doc-pin-item__desc">
-                  Model credentials stay in host keychain. Outbound HTTPS payloads strictly pass user prompts; keys are never stored in third-party clouds.
-                </p>
-              </div>
-
-              <div class="doc-pin-item">
-                <div class="doc-pin-item__header">
-                  <span class="doc-pin-item__title">2. Loop Guard &amp; Execution Bounds</span>
-                  <span class="token-badge">132 tok</span>
-                </div>
-                <p class="doc-pin-item__desc">
-                  Autonomous agents halt immediately after 3 consecutive failures. Write actions trigger an explicit operator sign-off ticket.
-                </p>
-              </div>
-
-              <!-- Live Interactive Approval Queue Entry -->
-              <div class="doc-approval-box">
-                <div class="doc-approval-box__title">
-                  <span>APPROVAL QUEUE ITEM (1)</span>
-                  <span class="mono" style="color:var(--ochre);font-weight:700;">● PENDING</span>
-                </div>
-                <div class="doc-approval-desc">
-                  <code>tool_call: write_file</code><br>
-                  Target: <code>/src/auth/jwt_verification.rs</code><br>
-                  Diff: <strong>+42 lines / -12 lines</strong> · Risk: High
-                </div>
-                
-                <button type="button" class="doc-approval-trigger" id="stamp-trigger-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                  <span>Click to stamp approval</span>
-                </button>
-
-                <!-- The Animated Rubber Stamp -->
-                <div class="rubber-stamp" id="rubber-stamp" aria-live="polite">
-                  APPROVED<br>
-                  <span style="font-size:9px;letter-spacing:0.04em;">OPERATOR SIGNED</span>
-                </div>
-              </div>
-
-            </div>
-
-            <!-- Handwritten Margin Callout & Hand-Drawn SVG Arrow (Annotation 1) -->
-            <div class="hero-margin-note" aria-hidden="true">
-              <span class="handwritten">you decide. every time.</span>
-              <!-- Hand-drawn style SVG arrow with uneven strokes -->
-              <svg width="74" height="42" viewBox="0 0 74 42" fill="none" stroke="var(--kiln)" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 22 C 22 28, 48 30, 68 12" stroke-width="2.2" stroke-dasharray="1 0.5" />
-                <path d="M56 8 L 68 12 L 64 24" stroke-width="2.6" />
-              </svg>
-            </div>
-
-          </div>
-
+        </div>
+        <div class="approval-actions">
+          <button type="button" class="btn btn-secondary" id="hero-reject-btn" style="padding: 6px 12px; min-height: 32px; font-size: 13px;">Reject</button>
+          <button type="button" class="btn btn-primary" id="hero-approve-btn" style="padding: 6px 14px; min-height: 32px; font-size: 13px;">Approve</button>
         </div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ========================================================
-         SECTION 2: APPROVAL GATES LEDGER TABLE
-         ======================================================== -->
-    <section class="section-ledger" id="ledger">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Operator Verification Ledger</div>
-          <h2 class="section-title">What it won't do without asking.</h2>
-          <p class="section-subtext">
-            Autonomous tools with unchecked write permissions break production codebases. Koda requires explicit sign-offs for state alterations, filesystem edits, and terminal execution.
-          </p>
-        </div>
+  <!-- Section 1: Approvals Ledger Table -->
+  <section class="section" id="approvals">
+    <div class="section-head">
+      <h2 class="type-h2">Audit every agent action</h2>
+      <p class="type-body text-muted">Consequential tools stay paused until you verify arguments and sign off.</p>
+    </div>
 
-        <div class="ledger-controls">
-          <div class="ledger-filters" role="group" aria-label="Filter ledger entries">
-            <button type="button" class="ledger-filter-btn active" data-filter="all">All Entries (6)</button>
-            <button type="button" class="ledger-filter-btn" data-filter="approved">Approved (3)</button>
-            <button type="button" class="ledger-filter-btn" data-filter="pending">Pending (2)</button>
-            <button type="button" class="ledger-filter-btn" data-filter="rejected">Rejected (1)</button>
-          </div>
-          <div class="mono" style="font-size:12px;color:var(--ink-soft);">
-            LOG STREAM: <code>~/.koda/data/audit_log.json</code>
-          </div>
-        </div>
-
-        <div class="ledger-table-wrap">
-          <table class="ledger-table" id="audit-ledger-table">
-            <thead>
-              <tr>
-                <th>Timestamp</th>
-                <th>Tool / Action</th>
-                <th>Target Resource</th>
-                <th>Risk Tier</th>
-                <th>Operator Verdict</th>
-                <th>Verification Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr data-status="pending">
-                <td class="mono">11:32:40</td>
-                <td><code class="mono">write_file</code></td>
-                <td><code class="mono">/src/auth/jwt.rs</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--ochre);">HIGH</span></td>
-                <td><span class="stamp-tag stamp-tag--pending">Pending Sign-off</span></td>
-                <td style="color:var(--ink-soft);">Waiting on operator desk approval</td>
-              </tr>
-              <tr data-status="rejected">
-                <td class="mono">11:28:15</td>
-                <td><code class="mono">git_push</code></td>
-                <td><code class="mono">origin/main --force</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--kiln);">CRITICAL</span></td>
-                <td><span class="stamp-tag stamp-tag--rejected">Rejected</span></td>
-                <td style="color:var(--ink-soft);">Direct pushes to main branch blocked by project rule #04</td>
-              </tr>
-              <tr data-status="approved">
-                <td class="mono">11:22:04</td>
-                <td><code class="mono">delete_cache</code></td>
-                <td><code class="mono">~/.koda/tmp/build/</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--moss);">LOW</span></td>
-                <td><span class="stamp-tag stamp-tag--approved">Approved</span></td>
-                <td style="color:var(--ink-soft);">Operator inspected path; safely cleared 142 MB</td>
-              </tr>
-              <tr data-status="approved">
-                <td class="mono">11:14:10</td>
-                <td><code class="mono">exec_shell</code></td>
-                <td><code class="mono">cargo test --package core</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--moss);">MEDIUM</span></td>
-                <td><span class="stamp-tag stamp-tag--approved">Approved</span></td>
-                <td style="color:var(--ink-soft);">Read-only test runner executed in sandboxed subshell</td>
-              </tr>
-              <tr data-status="pending">
-                <td class="mono">10:55:22</td>
-                <td><code class="mono">patch_config</code></td>
-                <td><code class="mono">/etc/hosts</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--ochre);">HIGH</span></td>
-                <td><span class="stamp-tag stamp-tag--pending">Pending Sign-off</span></td>
-                <td style="color:var(--ink-soft);">Root privilege modification requested; holds execution</td>
-              </tr>
-              <tr data-status="approved">
-                <td class="mono">10:48:02</td>
-                <td><code class="mono">sync_db</code></td>
-                <td><code class="mono">sqlite://state.db</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--moss);">MEDIUM</span></td>
-                <td><span class="stamp-tag stamp-tag--approved">Approved</span></td>
-                <td style="color:var(--ink-soft);">Schema migration 004 verified against migration plan</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
+    <div class="panel">
+      <div class="table-filter-bar">
+        <button type="button" class="chip chip--filter is-active" data-filter="all">All (6)</button>
+        <button type="button" class="chip chip--filter" data-filter="approved">Approved (4)</button>
+        <button type="button" class="chip chip--filter" data-filter="rejected">Rejected (2)</button>
       </div>
-    </section>
 
-    <!-- ========================================================
-         SECTION 3: MEMORY BOARD & TOKEN BUDGET SLIDER
-         ======================================================== -->
-    <section class="section-memory" id="memory">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Persistent Project Memory</div>
-          <h2 class="section-title">Sticky notes that don't wash away.</h2>
-          <p class="section-subtext">
-            Every chat session typically forgets your architecture constraints after 10 messages. Koda pins your core technical contracts, coding rules, and database schemas directly into prompt context.
-          </p>
-        </div>
-
-        <!-- Asymmetric Memory Board of Cards -->
-        <div class="memory-board-grid">
-          
-          <div class="pinned-note pinned-note--1">
-            <div class="pinned-note__pin" aria-hidden="true"></div>
-            <div class="pinned-note__header">
-              <h3 class="pinned-note__title">Zero Cookie Scraping</h3>
-              <span class="token-badge">45 tok</span>
-            </div>
-            <p class="pinned-note__body">
-              Never extract browser session tokens. Only use official developer API keys provided by the operator.
-            </p>
-            <div class="mono" style="font-size:11px;color:var(--ink-faint);">RULE #001 · PINNED</div>
-          </div>
-
-          <div class="pinned-note pinned-note--2">
-            <div class="pinned-note__pin" aria-hidden="true"></div>
-            <div class="pinned-note__header">
-              <h3 class="pinned-note__title">Database Migrations</h3>
-              <span class="token-badge">120 tok</span>
-            </div>
-            <p class="pinned-note__body">
-              SQLite stores must preserve backward compatibility. Always run WAL mode and verify schema migrations sequentially.
-            </p>
-            <div class="mono" style="font-size:11px;color:var(--ink-faint);">RULE #008 · PINNED</div>
-          </div>
-
-          <div class="pinned-note pinned-note--3">
-            <div class="pinned-note__pin" aria-hidden="true"></div>
-            <div class="pinned-note__header">
-              <h3 class="pinned-note__title">Hard Loop Cap</h3>
-              <span class="token-badge">88 tok</span>
-            </div>
-            <p class="pinned-note__body">
-              Agents may not chain more than 3 consecutive tool executions without producing a visible status log for the user.
-            </p>
-            <div class="mono" style="font-size:11px;color:var(--ink-faint);">RUNTIME GUARD · PINNED</div>
-          </div>
-
-          <div class="pinned-note pinned-note--4">
-            <div class="pinned-note__pin" aria-hidden="true"></div>
-            <div class="pinned-note__header">
-              <h3 class="pinned-note__title">Local Path Sandboxing</h3>
-              <span class="token-badge">110 tok</span>
-            </div>
-            <p class="pinned-note__body">
-              All file modifications are restricted to the project root directory. Path traversal attempts (e.g. <code>../</code>) trigger an immediate audit halt.
-            </p>
-            <div class="mono" style="font-size:11px;color:var(--ink-faint);">SECURITY CONTRACT · PINNED</div>
-          </div>
-
-          <div class="pinned-note pinned-note--5">
-            <div class="pinned-note__pin" aria-hidden="true"></div>
-            <div class="pinned-note__header">
-              <h3 class="pinned-note__title">Secret Redaction Filter</h3>
-              <span class="token-badge">100 tok</span>
-            </div>
-            <p class="pinned-note__body">
-              Outbound streaming events automatically scrub detected RSA PEM keys, AWS credentials, and provider API tokens before saving to disk.
-            </p>
-            <div class="mono" style="font-size:11px;color:var(--ink-faint);">SANITIZATION · PINNED</div>
-          </div>
-
-        </div>
-
-        <!-- Interactive Token Budget Slider -->
-        <div class="budget-meter-card">
-          <div class="budget-meter-header">
-            <div class="budget-meter-title">
-              Interactive Context Meter: Pinned Memory Budget
-            </div>
-            <div class="budget-meter-value" id="budget-value-display">
-              463 / 2,048 tok (22% capacity)
-            </div>
-          </div>
-          <input type="range" class="budget-slider" id="budget-slider" min="100" max="2048" value="463" step="1" aria-label="Simulate pinned token budget usage" />
-          <div style="display:flex;justify-content:space-between;margin-top:10px;font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);">
-            <span>0 tok (empty prompt)</span>
-            <span>Recommended threshold: &lt; 1,024 tok</span>
-            <span>2,048 tok (context ceiling)</span>
-          </div>
-        </div>
-
+      <div class="table-wrap">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Tool execution</th>
+              <th>Actor</th>
+              <th>Status</th>
+              <th>Timestamp</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-status="approved">
+              <td><strong>workspace.snapshot_audit_summary</strong></td>
+              <td class="type-data">system</td>
+              <td>
+                <span class="status-indicator">
+                  <span class="status-dot status-dot--approved"></span>
+                  <span>Approved</span>
+                </span>
+              </td>
+              <td class="type-data text-muted">Today 18:13</td>
+            </tr>
+            <tr data-status="approved">
+              <td><strong>workspace.pin_memory_note</strong></td>
+              <td class="type-data">operator</td>
+              <td>
+                <span class="status-indicator">
+                  <span class="status-dot status-dot--approved"></span>
+                  <span>Approved</span>
+                </span>
+              </td>
+              <td class="type-data text-muted">Today 18:12</td>
+            </tr>
+            <tr data-status="rejected">
+              <td><strong>workspace.external_shell</strong></td>
+              <td class="type-data">agent</td>
+              <td>
+                <span class="status-indicator">
+                  <span class="status-dot status-dot--rejected"></span>
+                  <span>Rejected</span>
+                </span>
+              </td>
+              <td class="type-data text-muted">Today 17:45</td>
+            </tr>
+            <tr data-status="approved">
+              <td><strong>workspace.export_archive</strong></td>
+              <td class="type-data">operator</td>
+              <td>
+                <span class="status-indicator">
+                  <span class="status-dot status-dot--approved"></span>
+                  <span>Approved</span>
+                </span>
+              </td>
+              <td class="type-data text-muted">Today 16:30</td>
+            </tr>
+            <tr data-status="approved">
+              <td><strong>workspace.rotate_vault_key</strong></td>
+              <td class="type-data">admin</td>
+              <td>
+                <span class="status-indicator">
+                  <span class="status-dot status-dot--approved"></span>
+                  <span>Approved</span>
+                </span>
+              </td>
+              <td class="type-data text-muted">Today 14:10</td>
+            </tr>
+            <tr data-status="rejected">
+              <td><strong>workspace.delete_project</strong></td>
+              <td class="type-data">guest</td>
+              <td>
+                <span class="status-indicator">
+                  <span class="status-dot status-dot--rejected"></span>
+                  <span>Rejected</span>
+                </span>
+              </td>
+              <td class="type-data text-muted">Yesterday</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ========================================================
-         SECTION 4: DATA RESIDENCY (Full-Bleed Ink-Black Band)
-         ======================================================== -->
-    <section class="section-sovereignty" id="architecture">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Cryptographic Data Boundary</div>
-          <h2 class="section-title">Where your data lives. And where it never goes.</h2>
-          <p class="section-subtext">
-            Your files, memory notes, tool execution logs, and API credentials stay on your laptop. Here is the verified technical architecture.
-          </p>
-        </div>
+  <!-- Section 2: Memory Engine -->
+  <section class="section" id="memory">
+    <div class="section-head">
+      <h2 class="type-h2">Persistent context without drift</h2>
+      <p class="type-body text-muted">Pinned architecture rules and facts inject into prompts with strict token budgets.</p>
+    </div>
 
-        <!-- Architectural Boundary Diagram -->
-        <div class="diagram-row">
-          
-          <!-- Box A: Your Laptop -->
-          <div class="diagram-box">
-            <div class="diagram-box__title">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-              <span>Your Laptop (Local Boundary)</span>
-            </div>
-            <ul class="diagram-box__list">
-              <li>Local daemon binary: <code>koda.exe</code></li>
-              <li>State store: <code>~/.koda/data/workspace_state.json</code></li>
-              <li>Audit log: <code>~/.koda/data/audit_log.json</code></li>
-              <li>Encrypted provider keys in OS Keychain</li>
-              <li>Local file read/write workspace</li>
-              <li>Zero telemetry &amp; zero background trackers</li>
-            </ul>
-          </div>
-
-          <!-- Bridge: Dashed Outbound Link -->
-          <div class="diagram-bridge">
-            <span style="font-size:10px;color:var(--kiln);font-weight:700;">OUTBOUND ONLY</span>
-            <div class="diagram-bridge-line"></div>
-            <span>Only compiled prompt text leaves</span>
-          </div>
-
-          <!-- Box B: External Model Providers -->
-          <div class="diagram-box">
-            <div class="diagram-box__title">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-              <span>Model Providers (Stateless API)</span>
-            </div>
-            <ul class="diagram-box__list">
-              <li>Google Gemini API (Official HTTPS)</li>
-              <li>Anthropic Claude API (Direct Developer Endpoint)</li>
-              <li>OpenAI Platform API (Zero training retention)</li>
-              <li>DeepSeek API (api.deepseek.com)</li>
-              <li>Returns raw token stream to laptop</li>
-              <li>Zero Koda intermediary proxy servers</li>
-            </ul>
-          </div>
-
-        </div>
-
-        <!-- 4 Concrete Claims -->
-        <div class="claims-grid">
-          <div class="claim-item">
-            <strong>01. Readable Local Storage</strong>
-            State is kept in readable JSON and SQLite files directly on your machine. You can inspect, version control with Git, or delete your data at any moment.
-          </div>
-          <div class="claim-item">
-            <strong>02. Zero Intermediary Servers</strong>
-            Koda never routes your queries through our servers. Your machine establishes an encrypted HTTPS pipe straight to the AI model provider.
-          </div>
-          <div class="claim-item">
-            <strong>03. Offline Operational Integrity</strong>
-            If your internet goes down, your projects, memory notes, and local diagnostic sandbox continue working without interruption.
-          </div>
-          <div class="claim-item">
-            <strong>04. MCP Standard Protocol</strong>
-            Koda includes a Model Context Protocol (MCP 2024-11-05) server, allowing Cursor, Claude Desktop, and Gemini apps to read your notes locally over JSON-RPC.
-          </div>
-        </div>
-
+    <div class="panel">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <span class="type-small">Workspace token allocation</span>
+        <span class="type-data">~308 / 8,000 tok pinned</span>
       </div>
-    </section>
-
-    <!-- ========================================================
-         SECTION 5: BYOA & PROVIDERS COMPARISON TABLE
-         ======================================================== -->
-    <section class="section-byoa" id="byoa">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Integration Transparency</div>
-          <h2 class="section-title">The truth about Bring Your Own AI (BYOA).</h2>
-          <p class="section-subtext">
-            We refuse to extract private browser cookies, simulate web sessions, or scrape consumer chat apps. Here is the honest technical reality of how providers connect to Koda:
-          </p>
-        </div>
-
-        <div class="byoa-table-wrap">
-          <table class="byoa-table">
-            <thead>
-              <tr>
-                <th style="width:20%;">Provider</th>
-                <th style="width:28%;">Consumer Account Reality</th>
-                <th style="width:28%;">Supported Integration Mechanism</th>
-                <th style="width:24%;">Koda Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
-                  <div class="byoa-provider-name">Google Gemini</div>
-                  <div class="mono" style="font-size:11px;color:var(--ink-soft);">2.0 Flash / Pro</div>
-                </td>
-                <td>
-                  Google One AI Premium subscriptions are restricted to official web and mobile surfaces. They do not issue desktop client OAuth grants.
-                </td>
-                <td>
-                  Official Google AI Studio API Key (free tier available) or Google Cloud Vertex AI service accounts.
-                </td>
-                <td>
-                  <span class="stamp-tag stamp-tag--approved">Verified &amp; Working</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <div class="byoa-provider-name">Anthropic Claude</div>
-                  <div class="mono" style="font-size:11px;color:var(--ink-soft);">3.5 Sonnet / Haiku</div>
-                </td>
-                <td>
-                  Claude Pro consumer subscriptions cannot be reused for third-party developer tools without violating terms and risking account suspension.
-                </td>
-                <td>
-                  Official Anthropic Developer API Key (passed via <code>x-api-key</code> request header).
-                </td>
-                <td>
-                  <span class="stamp-tag stamp-tag--approved">Verified &amp; Working</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <div class="byoa-provider-name">OpenAI</div>
-                  <div class="mono" style="font-size:11px;color:var(--ink-soft);">GPT-4o / o1-mini</div>
-                </td>
-                <td>
-                  ChatGPT Plus memberships do not provide third-party API keys. Web session tokens expire rapidly and lack security isolation.
-                </td>
-                <td>
-                  Official OpenAI Platform API Key (<code>Authorization: Bearer sk-...</code>).
-                </td>
-                <td>
-                  <span class="stamp-tag stamp-tag--approved">Verified &amp; Working</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <div class="byoa-provider-name">DeepSeek</div>
-                  <div class="mono" style="font-size:11px;color:var(--ink-soft);">DeepSeek-V3 / R1</div>
-                </td>
-                <td>
-                  Consumer web access is rate-limited and insecure to interface via browser emulation.
-                </td>
-                <td>
-                  Official DeepSeek Platform API Key (direct endpoint <code>api.deepseek.com</code>).
-                </td>
-                <td>
-                  <span class="stamp-tag stamp-tag--approved">Verified &amp; Working</span>
-                </td>
-              </tr>
-              <tr>
-                <td>
-                  <div class="byoa-provider-name">Koda Sandbox</div>
-                  <div class="mono" style="font-size:11px;color:var(--ink-soft);">Offline Diagnostic Engine</div>
-                </td>
-                <td>
-                  Requires zero cloud subscriptions, zero external accounts, and zero internet connection.
-                </td>
-                <td>
-                  Built directly into the Go binary. Compiles project memory and simulates SSE streaming turns at zero cost.
-                </td>
-                <td>
-                  <span class="stamp-tag stamp-tag--approved">Included In Binary</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
+      <div style="width: 100%; height: 6px; background: rgba(255,255,255,0.08); border-radius: 9999px; overflow: hidden; margin-bottom: 24px;">
+        <div style="width: 4%; height: 100%; background: #ffffff;"></div>
       </div>
-    </section>
 
-    <!-- ========================================================
-         SECTION 6: PRICING (Interactive Invoice Calculator)
-         ======================================================== -->
-    <section class="section-pricing" id="pricing">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Fair &amp; Honest Terms</div>
-          <h2 class="section-title">An invoice where the math actually adds up.</h2>
-          <p class="section-subtext">
-            No recurring subscription traps, no platform percentage cut, and no fake free trials that ask for credit cards. Prices in Indian Rupees (₹) first.
-          </p>
-        </div>
+      <div style="display: flex; flex-direction: column; gap: 12px;">
+        <details class="faq-item" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+          <summary style="display: flex; justify-content: space-between; align-items: center;">
+            <span>Multi-Provider Adapter Specification</span>
+            <span class="type-data text-muted">~94 tok Â· Show details</span>
+          </summary>
+          <p class="type-small text-muted">Defines strict provider interfaces for OpenAI, Anthropic, Gemini, Grok, and DeepSeek with capability reporting and zero silent fallbacks.</p>
+        </details>
 
-        <div class="pricing-layout">
-          
-          <!-- The Recommended Sovereign Edition (Tilted with Handwritten Callout, NO ribbon!) -->
-          <div class="invoice-sheet invoice-sheet--highlight">
-            
-            <!-- Handwritten Callout (Non-statistical honest note) -->
-            <div class="invoice-note-callout" aria-hidden="true">
-              <span class="handwritten">complete local binary, no subscription required</span>
-              <svg width="40" height="25" viewBox="0 0 40 25" fill="none" stroke="var(--kiln)" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 4 C 15 15, 25 18, 34 22" stroke-width="2" />
-                <path d="M26 22 L 35 22 L 34 14" stroke-width="2" />
-              </svg>
-            </div>
-
-            <div class="invoice-header">
-              <div>
-                <div class="invoice-id">ESTIMATE / INVOICE #KODA-FREE</div>
-                <div style="font-family:var(--font-display);font-size:22px;font-weight:700;margin-top:4px;">
-                  Sovereign Desktop Edition
-                </div>
-              </div>
-              <div class="invoice-meta">
-                TERMS: FOREVER FREE<br>
-                CURRENCY: INR (₹)
-              </div>
-            </div>
-
-            <table class="invoice-line-items">
-              <tbody>
-                <tr>
-                  <td>Local Go Binary (<code>koda.exe</code> for Windows)</td>
-                  <td>₹0.00</td>
-                </tr>
-                <tr>
-                  <td>Persistent Memory Engine &amp; SQLite State</td>
-                  <td>₹0.00</td>
-                </tr>
-                <tr>
-                  <td>Operator Approval Gate &amp; Audit Logger</td>
-                  <td>₹0.00</td>
-                </tr>
-                <tr>
-                  <td>Local Model Context Protocol (MCP) Server</td>
-                  <td>₹0.00</td>
-                </tr>
-                <tr>
-                  <td>Unlimited Projects, Files, and Conversations</td>
-                  <td>₹0.00</td>
-                </tr>
-                <tr>
-                  <td>Koda Diagnostic Sandbox (Offline Simulator)</td>
-                  <td>₹0.00</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div class="invoice-total">
-              <div class="invoice-total__label">TOTAL DUE TO KODA</div>
-              <div class="invoice-total__amount">₹0</div>
-            </div>
-
-            <div style="margin-bottom:20px;font-size:13px;color:var(--ink-soft);line-height:1.5;">
-              * You pay AI model providers (Google, Anthropic, OpenAI) directly for your actual API usage with zero platform markup.
-            </div>
-
-            <a href="/app.html" class="btn-kiln" style="width:100%;text-align:center;">
-              Open the web demo
-            </a>
-          </div>
-
-          <!-- Interactive Usage Cost Calculator -->
-          <div class="invoice-sheet">
-            <div class="invoice-header">
-              <div>
-                <div class="invoice-id">API COST ESTIMATOR</div>
-                <div style="font-family:var(--font-display);font-size:22px;font-weight:700;margin-top:4px;">
-                  Estimate Your Monthly Model Spend
-                </div>
-              </div>
-              <div class="invoice-meta">
-                BASED ON OFFICIAL<br>
-                PROVIDER RATES
-              </div>
-            </div>
-
-            <div style="margin-bottom:24px;">
-              <label for="turns-slider" class="mono" style="font-size:12px;font-weight:700;display:block;margin-bottom:8px;">
-                MONTHLY WORKSPACE TURNS: <span id="turns-count" style="color:var(--kiln);">350 turns</span>
-              </label>
-              <input type="range" class="budget-slider" id="turns-slider" min="50" max="2500" value="350" step="25" />
-            </div>
-
-            <table class="invoice-line-items">
-              <tbody>
-                <tr>
-                  <td>Estimated Token Volume (~800 tok/turn)</td>
-                  <td id="calc-tokens">280,000 tok</td>
-                </tr>
-                <tr>
-                  <td>Gemini 2.0 Flash Cost (approx)</td>
-                  <td id="calc-gemini">₹12.00</td>
-                </tr>
-                <tr>
-                  <td>Claude 3.5 Sonnet Cost (approx)</td>
-                  <td id="calc-claude">₹185.00</td>
-                </tr>
-                <tr>
-                  <td>Koda Platform Margin</td>
-                  <td style="color:var(--moss);">₹0.00 (0%)</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div class="invoice-total">
-              <div>
-                <div class="invoice-total__label">ESTIMATED TOTAL OUTLAY</div>
-                <div style="font-size:11px;color:var(--ink-soft);">Direct to model providers</div>
-              </div>
-              <div class="invoice-total__amount" id="calc-total-spend" style="color:var(--kiln);">
-                ~₹197
-              </div>
-            </div>
-
-            <p style="font-size:12.5px;color:var(--ink-soft);line-height:1.5;margin:0;">
-              * Exchange rate assumption: 1 USD = ₹95.25 INR (verified October 30, 2026). Direct model API spend is billed by providers at published rates. Compare that to paying ~₹1,900/mo ($20/mo) per seat for proprietary closed wrappers.
-            </p>
-          </div>
-
-        </div>
-
+        <details class="faq-item" style="border-bottom: none;">
+          <summary style="display: flex; justify-content: space-between; align-items: center;">
+            <span>Bounded Agent Security Policy</span>
+            <span class="type-data text-muted">~76 tok Â· Show details</span>
+          </summary>
+          <p class="type-small text-muted">All write actions require explicit operator sign-off and append immutable records to the local audit ledger.</p>
+        </details>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ========================================================
-         SECTION 7: QUICKSTART (Copyable Terminal)
-         ======================================================== -->
-    <section class="section-quickstart" id="quickstart">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Terminal Setup</div>
-          <h2 class="section-title">Run Koda locally in three lines.</h2>
-          <p class="section-subtext">
-            No Node build steps, no Docker desktop containers, and no background cloud accounts. A standalone native Go binary for Windows:
-          </p>
+  <!-- Section 3: Data Boundary -->
+  <section class="section" id="privacy">
+    <div class="section-head">
+      <h2 class="type-h2">Local sovereignty by architecture</h2>
+      <p class="type-body text-muted">Your keys, memory and files stay on your machine. Only the prompt goes to the provider you pick.</p>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px;">
+      <div class="panel">
+        <div class="panel-header">
+          <span class="type-small">Stays on your machine</span>
+          <span class="status-indicator">
+            <span class="status-dot status-dot--approved"></span>
+            <span>Local</span>
+          </span>
         </div>
-
-        <div class="quickstart-box">
-          <div class="quickstart-topbar">
-            <span class="quickstart-title">POWERSHELL / WINDOWS TERMINAL</span>
-            <button type="button" class="copy-snippet-btn" id="copy-quickstart-btn" aria-label="Copy terminal commands">
-              <!-- Animated drawing checkmark -->
-              <svg class="checkmark-svg" viewBox="0 0 24 24" aria-hidden="true">
-                <polyline points="20 6 9 17 4 12"></polyline>
-              </svg>
-              <span id="copy-btn-label">Copy snippet</span>
-            </button>
-          </div>
-
-          <pre class="terminal-content"><span class="terminal-comment"># 1. Download the standalone Windows executable</span>
-<span class="terminal-cmd">curl -LO https://github.com/aaran/koda-genesis/releases/latest/download/koda.exe</span>
-
-<span class="terminal-comment"># 2. Launch the local daemon (binds to http://127.0.0.1:8420)</span>
-<span class="terminal-cmd">.\koda.exe</span>
-
-<span class="terminal-comment"># 3. Open in your default browser</span>
-<span class="terminal-cmd">start http://127.0.0.1:8420</span></pre>
-        </div>
-
-        <div style="text-align:center;margin-top:28px;">
-          <span style="font-size:14px;color:var(--ink-soft);">Want to inspect the interface right now without downloading?</span>
-          <a href="/app.html" class="link-text" style="margin-left:8px;">Launch interactive web demo &rarr;</a>
-        </div>
-
+        <ul style="list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 14.5px;">
+          <li>â€¢ AES-256 encrypted credential vault</li>
+          <li>â€¢ Project memory notes and instructions</li>
+          <li>â€¢ Local task ledger and file snippets</li>
+          <li>â€¢ Append-only security audit trail</li>
+        </ul>
       </div>
-    </section>
 
-    <!-- ========================================================
-         SECTION 8: FAQ (Open Letter Style, No Accordion)
-         ======================================================== -->
-    <section class="section-faq" id="faq">
-      <div class="container">
-        
-        <div class="section-heading-block">
-          <div class="section-label">Honest Engineering Notes</div>
-          <h2 class="section-title">Frequently Answered Inquiries.</h2>
-          <p class="section-subtext">
-            Plain questions, technical answers, and honest acknowledgments of limitations. No PR fluff.
-          </p>
+      <div class="panel">
+        <div class="panel-header">
+          <span class="type-small">Transmitted over TLS</span>
+          <span class="status-indicator">
+            <span class="status-dot status-dot--pending"></span>
+            <span>Provider</span>
+          </span>
         </div>
-
-        <div class="faq-letter">
-          
-          <div class="faq-entry">
-            <h3 class="faq-question">Why does Koda keep everything on my laptop instead of the cloud?</h3>
-            <p class="faq-answer">
-              Because your project memory contains architecture details, proprietary source code snippets, and internal company schemas. Centralized cloud workspaces become honeypots for data breaches. By running a local Go daemon and writing state to <code>~/.koda/data/workspace_state.json</code>, you retain physical custody over your data.
-            </p>
-          </div>
-
-          <div class="faq-entry">
-            <h3 class="faq-question">What happens if an agent tries to modify a file while I am away from my computer?</h3>
-            <p class="faq-answer">
-              It stops and waits. By default, Koda will never execute a file write, database mutation, or terminal subprocess without your explicit stamp in the approval gate. If you step away, pending actions remain in the queue. There is no auto-approve setting for destructive tools.
-            </p>
-          </div>
-
-          <div class="faq-entry">
-            <h3 class="faq-question">Can I use Koda completely offline?</h3>
-            <p class="faq-answer">
-              Yes. Koda includes a built-in Diagnostic Sandbox provider that parses your pinned context, exercises tool approval queues, and simulates streaming responses entirely on localhost with zero internet connection. For real model intelligence, you connect an official developer API key, which sends outbound HTTPS requests directly to that provider.
-            </p>
-          </div>
-
-          <div class="faq-entry">
-            <h3 class="faq-question">Why don't you support logging in with consumer ChatGPT Plus or Claude Pro accounts?</h3>
-            <p class="faq-answer">
-              Consumer web accounts rely on session cookies and private web tokens. Extracting those into third-party desktop tools breaks platform terms of service and exposes you to session theft. We only support official developer platform API keys because they offer encrypted key boundaries, zero training retention options, and enterprise reliability.
-            </p>
-          </div>
-
-          <div class="faq-entry">
-            <h3 class="faq-question">What format is my project memory stored in, and can I export it?</h3>
-            <p class="faq-answer">
-              Memory is stored in plain, readable JSON on your disk. You can open <code>workspace_state.json</code> in VS Code or Notepad at any time, run <code>git diff</code> against it, or copy it to another computer. We provide a one-click Markdown export in the workspace for team documentation.
-            </p>
-          </div>
-
-        </div>
-
+        <ul style="list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 14.5px;">
+          <li>â€¢ Compiled prompt text payload</li>
+          <li>â€¢ Selected pinned context items</li>
+          <li>â€¢ Direct API authentication header</li>
+          <li>â€¢ Zero third-party telemetry or proxies</li>
+        </ul>
       </div>
-    </section>
+    </div>
+  </section>
 
-  </main>
+  <!-- Section 4: External Providers -->
+  <section class="section" id="providers">
+    <div class="section-head">
+      <h2 class="type-h2">Connect top external models</h2>
+      <p class="type-body text-muted">Route turns across ChatGPT, Claude, Gemini, Perplexity, DeepSeek, and Grok.</p>
+    </div>
 
-  <!-- ========================================================
-       SECTION 9: FOOTER & CONTACT FORM
-       ======================================================== -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px;">
+      <div class="panel" style="padding: 18px;">
+        <div style="font-weight: 700; font-size: 16px; margin-bottom: 4px;">ChatGPT</div>
+        <span class="type-data text-muted">GPT-4o / o3-mini</span>
+      </div>
+      <div class="panel" style="padding: 18px;">
+        <div style="font-weight: 700; font-size: 16px; margin-bottom: 4px;">Claude</div>
+        <span class="type-data text-muted">3.7 Sonnet / Haiku</span>
+      </div>
+      <div class="panel" style="padding: 18px;">
+        <div style="font-weight: 700; font-size: 16px; margin-bottom: 4px;">Gemini</div>
+        <span class="type-data text-muted">2.0 Flash / 2.5 Pro</span>
+      </div>
+      <div class="panel" style="padding: 18px;">
+        <div style="font-weight: 700; font-size: 16px; margin-bottom: 4px;">Perplexity</div>
+        <span class="type-data text-muted">Sonar Pro / Search</span>
+      </div>
+      <div class="panel" style="padding: 18px;">
+        <div style="font-weight: 700; font-size: 16px; margin-bottom: 4px;">DeepSeek</div>
+        <span class="type-data text-muted">R1 Reasoner / V3</span>
+      </div>
+      <div class="panel" style="padding: 18px;">
+        <div style="font-weight: 700; font-size: 16px; margin-bottom: 4px;">Grok</div>
+        <span class="type-data text-muted">Grok 3 / xAI</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 5: Direct Pricing Calculator -->
+  <section class="section" id="pricing">
+    <div class="section-head">
+      <h2 class="type-h2">Direct model costs without markups</h2>
+      <p class="type-body text-muted">Pay external providers directly with zero Koda proxy fees or middleman charges.</p>
+    </div>
+
+    <div class="panel">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 8px;">
+        <span class="type-small">Estimated monthly API expenses</span>
+        <span class="type-data text-muted">Rate as of October 2026 (â‚¹83.50/USD)</span>
+      </div>
+
+      <div class="pricing-grid">
+        <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;">
+          <div class="type-small text-muted" style="margin-bottom: 8px;">Direct provider billing</div>
+          <div class="type-h2">â‚¹1,670 <span class="type-body text-muted">/ month (~$20)</span></div>
+          <p class="type-small text-muted" style="margin-top: 12px;">Billed straight to your OpenAI, Anthropic, or Google AI Studio billing accounts.</p>
+        </div>
+
+        <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;">
+          <div class="type-small text-muted" style="margin-bottom: 8px;">Koda software runtime</div>
+          <div class="type-h2">â‚¹0 <span class="type-body text-muted">forever</span></div>
+          <p class="type-small text-muted" style="margin-top: 12px;">Standalone desktop binary. Zero cloud seats, zero per-token subscription markups.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 6: Quickstart -->
+  <section class="section" id="quickstart">
+    <div class="section-head">
+      <h2 class="type-h2">Start in thirty seconds</h2>
+      <p class="type-body text-muted">A single self-contained binary with zero external runtime dependencies.</p>
+    </div>
+
+    <div class="panel" style="font-family: var(--font-mono); font-size: 13px; line-height: 1.8;">
+      <div style="color: var(--text-muted);"># 1. Download and run the standalone daemon</div>
+      <div>.\koda.exe</div>
+      <div style="color: var(--text-muted); margin-top: 12px;"># 2. Open the local workspace in any browser</div>
+      <div>http://127.0.0.1:8420/app.html</div>
+    </div>
+  </section>
+
+  <!-- Section 7: Frequently Asked Questions -->
+  <section class="section" id="faq">
+    <div class="section-head">
+      <h2 class="type-h2">Frequently asked questions</h2>
+      <p class="type-body text-muted">Clear answers on security, offline operation, and provider keys.</p>
+    </div>
+
+    <div class="faq-list">
+      <details class="faq-item">
+        <summary>Does Koda require paid API subscriptions to try?</summary>
+        <p class="type-body">No. Koda includes an offline Diagnostic Sandbox that streams tokens and tests tool gates with zero external keys or internet connection.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Where are provider credentials stored?</summary>
+        <p class="type-body">Secrets are encrypted on disk via AES-256-GCM in your local vault file. They are never sent to browser bundles or third-party servers.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Can agents run commands without permission?</summary>
+        <p class="type-body">No. All state-altering tools require explicit human sign-off through the approval queue before execution.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- Shared Footer -->
   <footer class="site-footer">
-    <div class="container">
-      
-      <div class="footer-top-grid">
-        
-        <!-- Contact Form -->
-        <div class="contact-card">
-          <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:6px;">DIRECT INQUIRY</div>
-          <h3>Send a note to the creator.</h3>
-          <p style="font-size:14px;color:var(--ink-soft);margin:0;">
-            Questions about architecture, enterprise deployment on Windows, or contributing adapters? Send a direct message:
-          </p>
-
-          <form class="contact-form" id="contact-form">
-            <div class="form-group">
-              <label for="contact-name" class="form-label">Your Name</label>
-              <input type="text" id="contact-name" class="form-input" placeholder="Aaran" required />
-            </div>
-
-            <div class="form-group">
-              <label for="contact-email" class="form-label">Email Address</label>
-              <input type="email" id="contact-email" class="form-input" placeholder="aaran@example.com" required />
-            </div>
-
-            <div class="form-group">
-              <label for="contact-message" class="form-label">Note / Message</label>
-              <textarea id="contact-message" class="form-textarea" placeholder="Describe your workflow or question..." required></textarea>
-            </div>
-
-            <button type="submit" class="btn-kiln" style="align-self:flex-start;padding:10px 20px;font-size:14px;margin-top:6px;">
-              <span>Send note</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            </button>
-            <div id="contact-feedback" class="mono" style="font-size:12px;color:var(--moss);display:none;"></div>
-          </form>
-        </div>
-
-        <!-- Links and Technical Metadata -->
-        <div class="footer-links-column">
-          <div>
-            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:12px;">NAVIGATION DIRECTORY</div>
-            <ul class="footer-nav-list">
-              <li><a href="/app.html" class="footer-nav-link">Web Workspace Demo (/app.html)</a></li>
-              <li><a href="/states.html" class="footer-nav-link">Developer States Harness (/states.html)</a></li>
-              <li><a href="#ledger" class="footer-nav-link">Tool Approval Gates</a></li>
-              <li><a href="#byoa" class="footer-nav-link">BYOA Integration Reality</a></li>
-              <li><a href="#pricing" class="footer-nav-link">Pricing &amp; Cost Math</a></li>
-              <li><a href="#quickstart" class="footer-nav-link">Windows Quickstart (.exe)</a></li>
-            </ul>
-          </div>
-
-          <div>
-            <!-- Handwritten Annotation 3 -->
-            <div class="handwritten" style="font-size:22px;color:var(--ink-soft);margin-bottom:8px;">
-              hand-built with care in Bengaluru, India.
-            </div>
-
-            <div class="footer-status-badge">
-              <!-- Custom Hand-Drawn SVG Padlock -->
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-              </svg>
-              <span>100% Local Boundary Enforced · AES-256 Storage</span>
-            </div>
-          </div>
-        </div>
-
+    <div class="site-footer__inner">
+      <div class="site-footer__brand-wrap">
+        <div class="site-footer__huge-wordmark" aria-hidden="true">koda</div>
       </div>
-
-    </div>
-
-    <!-- Cropped Giant Wordmark -->
-    <div class="cropped-wordmark-container" aria-hidden="true">
-      <div class="cropped-wordmark">koda</div>
-    </div>
-
-    <!-- Bottom utility copyright strip -->
-    <div class="footer-bottom-bar">
-      <div>
-        &copy; <span id="current-year">2026</span> Koda Genesis (kodadev.in). All rights reserved.
+      <div class="site-footer__content">
+        <div class="site-footer__links">
+          <a href="/capabilities.html">Capabilities</a>
+          <a href="/byoa.html">Providers</a>
+          <a href="/architecture.html">Architecture</a>
+          <a href="/pricing.html">Pricing</a>
+          <a href="/quickstart.html">Quickstart</a>
+          <a href="/koda.exe">Download</a>
+        </div>
+        <form class="site-footer__form" id="contact-form">
+          <label for="contact-email" class="visually-hidden">Email address</label>
+          <input type="email" id="contact-email" class="input" placeholder="Get updates on Koda" required />
+          <button type="submit" class="btn btn-primary">Subscribe</button>
+        </form>
       </div>
-      <div>
-        Single binary architecture · Zero third-party analytics
+      <div class="site-footer__bottom">
+        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
+        <span class="type-data text-muted">Local sovereign runtime</span>
       </div>
     </div>
   </footer>
 
-  <!-- ========================================================
-       INTERACTIVE MICRO-INTERACTIONS & AUTH REDIRECT
-       ======================================================== -->
-  <script>
-    // 1. Reading progress bar on scroll
-    window.addEventListener('scroll', function() {
-      const winScroll = document.documentElement.scrollTop || document.body.scrollTop;
-      const height = document.documentElement.scrollHeight - document.documentElement.clientHeight;
-      const scrolled = (winScroll / height) * 100;
-      const progress = document.getElementById('scroll-progress');
-      if (progress) progress.style.width = scrolled + '%';
-
-      const nav = document.getElementById('site-nav');
-      if (nav) {
-        if (winScroll > 40) {
-          nav.classList.add('is-scrolled');
-        } else {
-          nav.classList.remove('is-scrolled');
-        }
-      }
-    });
-
-    // 2. Interactive Rubber Stamp Micro-interaction in Hero Logbook
-    const stampBtn = document.getElementById('stamp-trigger-btn');
-    const rubberStamp = document.getElementById('rubber-stamp');
-    if (stampBtn && rubberStamp) {
-      stampBtn.addEventListener('click', function() {
-        if (!rubberStamp.classList.contains('stamped')) {
-          rubberStamp.classList.add('stamped');
-          stampBtn.style.backgroundColor = 'var(--moss-tint)';
-          stampBtn.style.borderColor = 'var(--moss)';
-          stampBtn.innerHTML = '<span>✓ Signed by Operator</span>';
-        } else {
-          rubberStamp.classList.remove('stamped');
-          stampBtn.style.backgroundColor = '';
-          stampBtn.style.borderColor = '';
-          stampBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Click to stamp approval</span>';
-        }
-      });
-    }
-
-    // 3. Ledger Filter Tabs
-    const filterButtons = document.querySelectorAll('.ledger-filter-btn');
-    const tableRows = document.querySelectorAll('#audit-ledger-table tbody tr');
-    filterButtons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        filterButtons.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        const filter = btn.getAttribute('data-filter');
-        tableRows.forEach(row => {
-          if (filter === 'all' || row.getAttribute('data-status') === filter) {
-            row.style.display = '';
-          } else {
-            row.style.display = 'none';
-          }
-        });
-      });
-    });
-
-    // 4. Token Budget Slider
-    const budgetSlider = document.getElementById('budget-slider');
-    const budgetDisplay = document.getElementById('budget-value-display');
-    if (budgetSlider && budgetDisplay) {
-      budgetSlider.addEventListener('input', function() {
-        const val = this.value;
-        const pct = Math.round((val / 2048) * 100);
-        budgetDisplay.textContent = val + ' / 2,048 tok (' + pct + '% capacity)';
-      });
-    }
-
-    // 5. Pricing Turns Calculator
-    const turnsSlider = document.getElementById('turns-slider');
-    const turnsCount = document.getElementById('turns-count');
-    const calcTokens = document.getElementById('calc-tokens');
-    const calcGemini = document.getElementById('calc-gemini');
-    const calcClaude = document.getElementById('calc-claude');
-    const calcTotal = document.getElementById('calc-total-spend');
-
-    if (turnsSlider) {
-      turnsSlider.addEventListener('input', function() {
-        const turns = parseInt(this.value, 10);
-        turnsCount.textContent = turns + ' turns';
-        const totalTokens = turns * 800;
-        calcTokens.textContent = totalTokens.toLocaleString() + ' tok';
-        
-        // Approximate costs in INR:
-        // Gemini Flash: ~₹0.045 per 1,000 tok
-        const geminiINR = Math.max(1, Math.round((totalTokens / 1000) * 0.045));
-        // Claude Sonnet: ~₹0.66 per 1,000 tok
-        const claudeINR = Math.max(5, Math.round((totalTokens / 1000) * 0.66));
-
-        calcGemini.textContent = '₹' + geminiINR + '.00';
-        calcClaude.textContent = '₹' + claudeINR + '.00';
-        calcTotal.textContent = '~₹' + (geminiINR + claudeINR);
-      });
-    }
-
-    // 6. Copy Terminal Snippet with checkmark micro-interaction
-    const copyBtn = document.getElementById('copy-quickstart-btn');
-    const copyLabel = document.getElementById('copy-btn-label');
-    if (copyBtn) {
-      copyBtn.addEventListener('click', function() {
-        const textToCopy = "curl -LO https://github.com/aaran/koda-genesis/releases/latest/download/koda.exe\n.\\koda.exe\nstart http://127.0.0.1:8420";
-        navigator.clipboard.writeText(textToCopy).then(() => {
-          copyBtn.classList.add('copied');
-          if (copyLabel) copyLabel.textContent = 'Copied!';
-          setTimeout(() => {
-            copyBtn.classList.remove('copied');
-            if (copyLabel) copyLabel.textContent = 'Copy snippet';
-          }, 2500);
-        }).catch(() => {
-          if (copyLabel) copyLabel.textContent = 'Copied!';
-          setTimeout(() => {
-            if (copyLabel) copyLabel.textContent = 'Copy snippet';
-          }, 2000);
-        });
-      });
-    }
-
-    // 7. Light / Dark Ledger Theme Toggle
-    const themeBtn = document.getElementById('theme-toggle');
-    const themeIcon = document.getElementById('theme-icon');
-    const themeText = document.getElementById('theme-text');
-    if (themeBtn) {
-      themeBtn.addEventListener('click', function() {
-        const html = document.documentElement;
-        const isDark = html.getAttribute('data-theme') === 'dark';
-        if (isDark) {
-          html.setAttribute('data-theme', 'light');
-          themeIcon.textContent = '🌒';
-          themeText.textContent = 'Ink Mode';
-        } else {
-          html.setAttribute('data-theme', 'dark');
-          themeIcon.textContent = '☀️';
-          themeText.textContent = 'Paper Mode';
-        }
-      });
-    }
-
-    // 8. Contact Form submission
-    const contactForm = document.getElementById('contact-form');
-    const contactFeedback = document.getElementById('contact-feedback');
-    if (contactForm) {
-      contactForm.addEventListener('submit', function(e) {
-        e.preventDefault();
-        contactFeedback.style.display = 'block';
-        contactFeedback.textContent = '✓ Note saved locally to audit queue. Thank you!';
-        contactForm.reset();
-        setTimeout(() => {
-          contactFeedback.style.display = 'none';
-        }, 4000);
-      });
-    }
-
-    // 9. Copyright Year
-    const yearEl = document.getElementById('current-year');
-    if (yearEl) yearEl.textContent = new Date().getFullYear();
-
-    // 10. Existing auth callback redirect (MUST PRESERVE)
-    (function() {
-      const p = new URLSearchParams(window.location.search);
-      if (p.has("auth") || p.has("auth_error")) {
-        window.location.replace("/app.html" + window.location.search);
-      }
-    })();
-  </script>
+  <script type="module" src="/scripts/koda-shared.js?v=20261030"></script>
 </body>
 </html>

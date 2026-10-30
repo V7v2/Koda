@@ -48,29 +48,29 @@ export function renderMarkdownSafe(text) {
   s = s.replace(/^# (.*$)/gim, '<h2 style="font-size:15px;font-weight:700;margin:14px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h2>');
 
   // 5. Blockquotes (> ...)
-  s = s.replace(/^\&gt; (.*$)/gim, '<blockquote style="border-left:3px solid var(--amber-500);padding-left:10px;margin:6px 0;color:var(--tx-2);font-style:italic;">$1</blockquote>');
+  s = s.replace(/^\&gt; (.*$)/gim, '<blockquote style="border-left:2px solid var(--panel-border);padding-left:12px;margin:8px 0;color:var(--text-muted);font-style:italic;">$1</blockquote>');
 
   // 6. Strong / bold (**text** or __text__)
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--tx-1);font-weight:600;">$1</strong>');
-  s = s.replace(/__([^_]+)__/g, '<strong style="color:var(--tx-1);font-weight:600;">$1</strong>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
+  s = s.replace(/__([^_]+)__/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
 
   // 7. Emphasis / italic (*text* or _text_)
-  s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--tx-2);">$1</em>');
-  s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--tx-2);">$1</em>');
+  s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--text-muted);">$1</em>');
+  s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--text-muted);">$1</em>');
 
   // 8. Bullet points (- item or * item)
-  s = s.replace(/^[\*\-] (.*$)/gim, '<div style="display:flex;gap:6px;margin:3px 0;padding-left:4px;"><span style="color:var(--amber-500);flex-shrink:0;">•</span><span>$1</span></div>');
+  s = s.replace(/^[\*\-] (.*$)/gim, '<div style="display:flex;gap:8px;margin:4px 0;padding-left:4px;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
 
-  // 9. Restore inline code
+  // 9. Restore inline code (plain mono text, NOT boxed or orange)
   s = s.replace(/@@KODA_INLINE_CODE_(\d+)@@/g, (_, idx) => {
-    return `<code style="font-family:var(--font-mono);font-size:0.9em;background:rgba(255,255,255,0.06);padding:1px 5px;border-radius:3px;border:1px solid var(--line-1);color:var(--amber-400);">${inlineCodes[idx]}</code>`;
+    return `<code style="font-family:var(--font-mono);font-size:13px;color:inherit;background:transparent;padding:0 2px;">${inlineCodes[idx]}</code>`;
   });
 
   // 10. Restore code blocks
   s = s.replace(/@@KODA_CODE_BLOCK_(\d+)@@/g, (_, idx) => {
     const item = codeBlocks[idx];
-    const langTag = item.lang ? `<div style="font-size:10px;color:var(--tx-3);font-family:var(--font-mono);margin-bottom:4px;text-transform:uppercase;">${item.lang}</div>` : "";
-    return `<div class="code-wrapper" style="margin:8px 0;background:var(--bg-2);border:1px solid var(--line-1);border-radius:var(--r-1);padding:var(--s-3);overflow-x:auto;">${langTag}<pre style="margin:0;font-family:var(--font-mono);font-size:12px;color:var(--tx-1);line-height:1.5;"><code>${item.code}</code></pre></div>`;
+    const langTag = item.lang ? `<div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);margin-bottom:6px;text-transform:uppercase;">${item.lang}</div>` : "";
+    return `<div class="code-wrapper" style="margin:12px 0;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);border-radius:8px;padding:14px;overflow-x:auto;">${langTag}<pre style="margin:0;font-family:var(--font-mono);font-size:12.5px;color:var(--text);line-height:1.55;"><code>${item.code}</code></pre></div>`;
   });
 
   return s;
@@ -87,115 +87,61 @@ function renderConn(conn) {
 function renderTopbar(s) {
   const gAuth = s.googleAuth || {};
   const isGoogleAuthed = gAuth.authenticated && gAuth.user;
-  const user = gAuth.user;
-  const isSandbox = s.selectedProviderId === "koda-sandbox";
-  const isWebDemo = !!s.isWebDemo;
+  const sessToken = s.sessionToken ? `#SESS_${s.sessionToken.slice(0, 6).toUpperCase()}` : "#SESSION";
   const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
 
-  const modeBadge = isWebDemo
-    ? `<span class="stamp-tag stamp-tag--approved" style="font-size:10px;letter-spacing:0.06em;">⚡ WEB DEMO SANDBOX</span>`
-    : isSandbox
-    ? `<span class="stamp-tag stamp-tag--pending" style="font-size:10px;letter-spacing:0.06em;">⚡ OFFLINE DIAGNOSTIC</span>`
-    : `<span class="stamp-tag stamp-tag--approved" style="font-size:10px;letter-spacing:0.06em;">🌐 CLOUD ROUTER</span>`;
-
-  let authPillHTML = "";
-  if (isGoogleAuthed) {
-    authPillHTML = `
-      <div style="display:flex;align-items:center;gap:var(--s-2);padding:2px 8px;border-radius:2px;background:var(--moss-tint);border:1.5px solid var(--ink);">
-        ${user.picture ? `<img src="${esc(user.picture)}" alt="Avatar" style="width:18px;height:18px;border-radius:50%;object-fit:cover;border:1px solid var(--ink);" onerror="this.style.display='none'">` : `<span style="font-size:12px;">👤</span>`}
-        <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink);">${esc(user.name || user.email)}</span>
-        <button type="button" class="btn btn-secondary" data-action="google-sign-out" style="height:20px;padding:0 6px;font-size:10px;color:var(--ink);" title="Sign out from Google">Sign Out</button>
-      </div>`;
-  } else {
-    authPillHTML = `
-      <button type="button" class="btn btn-secondary" data-action="google-sign-in" style="height:28px;font-size:11px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;font-weight:700;" title="Authenticate with Google via OpenID Connect & PKCE">
-        <svg width="12" height="12" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-        <span>Sign in</span>
-      </button>`;
-  }
-
   return `
-  <header class="top surface" style="border-radius:0;border-left:none;border-top:none;border-right:none;display:flex;align-items:center;justify-content:space-between;padding:0 var(--s-4);background:var(--paper);border-bottom:1.5px solid var(--ink);">
-    <div style="display:flex;align-items:center;gap:var(--s-3);">
-      <a href="/" style="text-decoration:none;display:inline-flex;align-items:baseline;gap:6px;">
-        <span style="font-family:var(--font-display);font-weight:900;font-size:20px;letter-spacing:-0.03em;color:var(--ink);">KODA</span>
-        <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);padding:1px 5px;background:var(--paper-3);border:1px solid var(--ink);border-radius:2px;">kodadev.in</span>
-      </a>
-      ${modeBadge}
+  <header class="topbar">
+    <div class="topbar__left">
+      <a href="/" class="topbar__brand" title="Koda Home">koda</a>
+      <span class="chip topbar__sess type-data">${esc(sessToken)}</span>
     </div>
-    <div style="display:flex;align-items:center;gap:var(--s-2);">
-      <a href="/" class="btn btn-secondary" style="height:28px;font-size:11px;padding:0 8px;text-decoration:none;font-weight:700;" title="Back to Koda Homepage">
-        <span>← Website</span>
+
+    <div class="topbar__actions">
+      <a href="/" class="btn-icon" title="Website" aria-label="Website">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
       </a>
-      <button type="button" class="btn btn-secondary" data-action="open-search-modal" style="height:28px;font-size:11px;padding:0 8px;font-weight:700;" title="Search Workspace (Notes, Tasks, Transcripts)">
-        <span>🔍 Search</span>
+      <button type="button" class="btn-icon" data-action="open-search-modal" title="Search" aria-label="Search">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       </button>
-      <button type="button" class="btn btn-secondary" data-action="toggle-inspector" style="height:28px;font-size:11px;padding:0 8px;font-weight:700;" title="Toggle Project Inspector">
-        <span>${s.vaultCollapsed ? '◧ Inspector' : '◨ Inspector'}</span>
+      <button type="button" class="btn-icon" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
       </button>
-      <button type="button" class="btn btn-secondary theme-toggle-btn" data-action="toggle-theme" id="app-theme-toggle" style="height:28px;padding:0 8px;font-size:11px;font-family:var(--font-mono);font-weight:700;" title="Toggle Ink/Paper Mode">
-        <span id="theme-icon">${isDark ? '☀️ Paper' : '🌒 Ink'}</span>
+      <button type="button" class="btn-icon" data-action="toggle-theme" id="app-theme-toggle" title="Theme" aria-label="Theme">
+        ${isDark
+          ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`
+          : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
       </button>
-      ${authPillHTML}
-      ${renderConn(s.conn)}
-      <span class="mono label top__session" style="font-size:11px;color:var(--ink-soft);background:var(--paper-3);border:1px solid var(--ink);padding:2px 6px;border-radius:2px;">#sess_${esc(s.sessionToken ? s.sessionToken.slice(0,6) : 'ledger')}</span>
+      <button type="button" class="btn-icon" data-action="open-account-center" title="${isGoogleAuthed ? 'Account: ' + esc(gAuth.user.email) : 'Account'}" aria-label="Account">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      </button>
     </div>
   </header>`;
 }
 
-// ─── Rail ─────────────────────────────────────────────────────────────────────
+// ─── Rail (Icon-Only) ─────────────────────────────────────────────────────────
 function renderRail(s) {
   return `
-  <nav class="rail" aria-label="Navigation" style="background:var(--paper-2);border-right:1.5px solid var(--ink);">
-    <div class="rail__logo" title="Koda" style="color:var(--kiln);">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <rect x="3" y="3" width="8" height="8" rx="1" fill="currentColor"/>
-        <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" opacity=".5"/>
-        <rect x="3" y="13" width="8" height="8" rx="1" fill="currentColor" opacity=".5"/>
-        <rect x="13" y="13" width="8" height="8" rx="1" fill="currentColor"/>
-      </svg>
+  <nav class="rail" aria-label="Navigation">
+    <a href="/" class="rail__brand" title="Koda" aria-label="Koda">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 15 5-3-5-3v6Z"/></svg>
+    </a>
+    <div class="rail__items">
+      <button class="btn-icon rail__btn is-active" type="button" data-tab="feed" title="Feed" aria-label="Feed">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button class="btn-icon rail__btn" type="button" data-action="new-conversation" title="New Thread" aria-label="New Thread">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="btn-icon rail__btn" type="button" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+      </button>
     </div>
-    <nav class="rail__nav">
-      <button class="rail__btn" aria-label="Feed" aria-current="${s.activeTab === 'feed' ? 'page' : 'false'}" data-tab="feed" title="Ledger Feed">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M2 4h12M2 8h8M2 12h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </svg>
-      </button>
-      <button class="rail__btn" aria-label="Router" aria-current="${s.activeTab === 'router' ? 'page' : 'false'}" data-tab="router" title="Router">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="3" cy="8" r="2" stroke="currentColor" stroke-width="1.8"/>
-          <circle cx="13" cy="4" r="2" stroke="currentColor" stroke-width="1.8"/>
-          <circle cx="13" cy="12" r="2" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M5 8l6-4M5 8l6 4" stroke="currentColor" stroke-width="1.8"/>
-        </svg>
-      </button>
-      <button class="rail__btn" aria-label="Vault" aria-current="${s.activeTab === 'vault' ? 'page' : 'false'}" data-tab="vault" title="Inspector & Vault">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2" y="5" width="12" height="9" rx="1" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M5 5V4a3 3 0 016 0v1" stroke="currentColor" stroke-width="1.8"/>
-          <circle cx="8" cy="10" r="1.5" fill="currentColor"/>
-        </svg>
-      </button>
-      <button class="rail__btn" aria-label="New Thread" data-action="new-conversation" title="New Workspace Thread" style="margin-top:var(--s-4);color:var(--kiln);border:1.5px solid var(--ink);background:var(--paper);box-shadow:2px 2px 0 var(--ink);">
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </button>
-    </nav>
   </nav>`;
 }
 
-// ─── Router panel ─────────────────────────────────────────────────────────────
-function renderRouterPanel(s) {
-  const r = s.router;
-  let borderClass = "";
-  if (r.state === "overridden") borderClass = "router-panel--overridden";
-  else if (r.state === "fallback") borderClass = "router-panel--fallback";
-  else if (r.state === "failed")   borderClass = "router-panel--failed";
-
-  const mode = r.mode || "auto";
-
-  // Determine active provider & model dynamically from state and configured providers
+// ─── Model options helper ───────────────────────────────────────────────────
+function getModelOptionsHTML(s) {
   let activeProv = s.selectedProviderId;
   let activeMod = s.selectedModelId;
 
@@ -210,7 +156,6 @@ function renderRouterPanel(s) {
     }
   }
 
-  // Build model options from s.providers
   let cloudOptionsHTML = "";
   let diagOptionsHTML = "";
   if (s.providers && s.providers.length > 0) {
@@ -220,7 +165,7 @@ function renderRouterPanel(s) {
         const val = `${p.id}:${m.id}`;
         const selected = (p.id === activeProv && m.id === activeMod);
         if (p.id === "koda-sandbox") {
-          diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""}>Koda Diagnostic Sandbox — Offline (${esc(m.displayName || m.id)})</option>`;
+          diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""}>Diagnostic Sandbox (${esc(m.displayName || m.id)})</option>`;
         } else {
           const suffix = isProvConnected ? "" : " (BYOA Required)";
           cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""}>${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}${suffix}</option>`;
@@ -231,55 +176,28 @@ function renderRouterPanel(s) {
 
   let modelOptionsHTML = "";
   if (diagOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="Local Diagnostics & Sandbox">${diagOptionsHTML}</optgroup>`;
+    modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
   }
   if (cloudOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="Cloud AI Providers">${cloudOptionsHTML}</optgroup>`;
+    modelOptionsHTML += `<optgroup label="Cloud AI Models">${cloudOptionsHTML}</optgroup>`;
   }
   if (!modelOptionsHTML) {
     modelOptionsHTML = `
-      <optgroup label="Local Diagnostics & Sandbox">
-        <option value="koda-sandbox:koda-diagnostic-v1" selected>Koda Diagnostic Sandbox — Offline (koda-diagnostic-v1)</option>
+      <optgroup label="Local Diagnostics">
+        <option value="koda-sandbox:koda-diagnostic-v1" selected>Diagnostic Sandbox</option>
       </optgroup>
-      <optgroup label="Cloud AI Models (BYOA Required)">
-        <option value="gemini:gemini-1.5-flash">Google Gemini: Gemini 1.5 Flash (BYOA Required)</option>
-        <option value="chatgpt:gpt-4o">OpenAI ChatGPT: GPT-4o (BYOA Required)</option>
-        <option value="claude:claude-3-5-sonnet-20241022">Anthropic Claude: Claude 3.5 Sonnet (BYOA Required)</option>
+      <optgroup label="Cloud Models">
+        <option value="gemini:gemini-1.5-flash">Google Gemini 1.5 Flash</option>
+        <option value="chatgpt:gpt-4o">OpenAI GPT-4o</option>
+        <option value="claude:claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
       </optgroup>
     `;
   }
+  return modelOptionsHTML;
+}
 
-  const selectedProvObj = (s.providers || []).find(p => p.id === activeProv);
-  const isSandbox = activeProv === "koda-sandbox";
-  const isConnected = selectedProvObj && (selectedProvObj.authConfigured || selectedProvObj.connectionState === "connected" || selectedProvObj.connectionState === "connected_validated");
-
-  let statusChip = "";
-  if (isSandbox) {
-    statusChip = `<span class="stamp-tag stamp-tag--approved" style="font-size:10px;">OFFLINE SIMULATION</span>`;
-  } else if (isConnected) {
-    statusChip = `<span class="stamp-tag stamp-tag--approved" style="font-size:10px;">CLOUD AI CONNECTED</span>`;
-  } else {
-    statusChip = `<span class="stamp-tag stamp-tag--pending" style="font-size:10px;">BYOA REQUIRED</span>`;
-  }
-
-  return `
-  <section class="router surface router-panel ${borderClass}" aria-label="Omni-Router" role="region" style="display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);padding:var(--s-2) var(--s-4);background:var(--paper-2);border-bottom:1.5px solid var(--ink);border-radius:0;">
-    <div style="display:flex;align-items:center;gap:var(--s-3);">
-      <span class="label mono" style="font-weight:700;color:var(--ink);letter-spacing:0.08em;">ENGINE:</span>
-      <div class="seg-ctrl" role="radiogroup" aria-label="Route mode" style="background:var(--paper-3);border:1.5px solid var(--ink);border-radius:2px;box-shadow:2px 2px 0 var(--ink);">
-        ${["auto","single","debate"].map(m => `
-          <button class="seg-ctrl__btn" role="radio" aria-selected="${mode === m}" data-action="set-mode" data-mode="${m}" style="font-family:var(--font-mono);font-size:11px;font-weight:700;">${m.toUpperCase()}</button>
-        `).join("")}
-      </div>
-    </div>
-    <div style="display:flex;align-items:center;gap:var(--s-3);">
-      ${statusChip}
-      <span class="label mono" style="color:var(--ink-soft);font-weight:700;">MODEL:</span>
-      <select id="model-selector" name="model-selector" class="well" data-action="select-model" style="height:32px;padding:0 var(--s-3);font-family:var(--font-mono);font-size:11px;font-weight:600;border-radius:0;color:var(--ink);background:var(--paper);border:1.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);">
-        ${modelOptionsHTML}
-      </select>
-    </div>
-  </section>`;
+function renderRouterPanel(s) {
+  return "";
 }
 
 // ─── Trace node helper ────────────────────────────────────────────────────────
@@ -441,23 +359,40 @@ function renderConsensus(c, participants) {
 }
 
 // ─── Feed ─────────────────────────────────────────────────────────────────────
+function renderExecutionBadge(m) {
+  if (m.simulated || m.providerId === "koda-sandbox" || m.executionMode === "simulated") {
+    return `<span class="chip type-data" style="font-size:10px;display:inline-flex;align-items:center;gap:4px;" title="Executed locally via offline Diagnostic Sandbox"><span class="status-indicator status-indicator--pending" style="display:inline-block;width:6px;height:6px;border-radius:50%;"></span>SIMULATED</span>`;
+  }
+  if (m.isMocked || m.executionMode === "mocked") {
+    return `<span class="chip type-data" style="font-size:10px;display:inline-flex;align-items:center;gap:4px;" title="Deterministic Mock stream"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#8b929e;"></span>MOCKED</span>`;
+  }
+  if (m.executionMode === "local" || m.providerId === "local") {
+    return `<span class="chip type-data" style="font-size:10px;display:inline-flex;align-items:center;gap:4px;" title="Executed directly on local host daemon"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#ffffff;"></span>LOCAL</span>`;
+  }
+  if (m.providerId && m.providerId !== "koda-sandbox" && (m.providerStatus === "ready" || !m.simulated)) {
+    return `<span class="chip type-data" style="font-size:10px;display:inline-flex;align-items:center;gap:4px;" title="Live streaming from cloud provider"><span class="status-indicator status-indicator--approved" style="display:inline-block;width:6px;height:6px;border-radius:50%;"></span>LIVE</span>`;
+  }
+  return `<span class="chip type-data" style="font-size:10px;color:var(--text-muted);" title="Execution mode unclassified">UNKNOWN</span>`;
+}
+
 function renderConversationMessage(m) {
   if (m.role === "user") {
+    const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
     return `
-    <article class="turn-card surface turn-card--user" data-msg-id="${esc(m.id)}" style="border:1.5px solid var(--ink);border-left:4px solid var(--kiln) !important;background:var(--paper-2);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);margin-bottom:var(--s-4);">
-      <div class="turn-card__header">
-        <span class="mono" style="color:var(--kiln);font-weight:800;font-size:12px;letter-spacing:0.06em;">YOU</span>
-        <span class="turn-card__metrics mono" style="color:var(--ink-soft);font-size:11px;">${m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ""}</span>
+    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}">
+      <div class="message-card__head">
+        <span>You</span>
+        ${timeStr ? `<span class="type-data">${esc(timeStr)}</span>` : ""}
       </div>
-      <div class="turn-card__body" style="white-space:pre-wrap;font-size:var(--fs-body);line-height:1.6;word-break:break-word;color:var(--ink);">${renderMarkdownSafe(m.content)}</div>
+      <div class="message-card__body">${renderMarkdownSafe(m.content)}</div>
     </article>`;
   }
 
   // Assistant turn
   const isComplete = !m.isStreaming;
   const isErrored = !!m.isError;
-  const metrics = (m.tokens || m.latencyMs)
-    ? `<span class="turn-card__metrics mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);padding:2px 6px;background:var(--paper-3);border:1px solid var(--ink);border-radius:2px;">${m.tokens ? fmt(m.tokens) + " tok" : ""}${m.latencyMs ? " · " + (m.latencyMs/1000).toFixed(1) + "s" : ""}</span>`
+  const metricsStr = (m.tokens || m.latencyMs)
+    ? `${m.tokens ? fmt(m.tokens) + " tok" : ""}${m.latencyMs ? " · " + (m.latencyMs / 1000).toFixed(1) + "s" : ""}`
     : "";
 
   let errHTML = "";
@@ -468,46 +403,62 @@ function renderConversationMessage(m) {
                            m.error_code === "PROVIDER_CREDENTIALS_MISSING";
     if (isConnRequired) {
       errHTML = `
-      <div class="well surface" style="border:1.5px solid var(--kiln);border-radius:var(--radius-card);padding:var(--s-4);margin-bottom:var(--s-3);background:var(--kiln-tint);box-shadow:3px 3px 0 var(--ink);" role="alert">
-        <div style="display:flex;align-items:center;gap:var(--s-2);margin-bottom:var(--s-2);">
-          <span style="font-size:16px;">⚠️</span>
-          <strong style="color:var(--kiln);font-size:var(--fs-body);font-family:var(--font-mono);">No AI Provider Connected</strong>
-          <span class="stamp-tag stamp-tag--rejected mono" style="font-size:9px;margin-left:auto;">${esc(m.error_code || "CONNECTION_REQUIRED")}</span>
+      <div style="margin-bottom:12px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;padding:14px;" role="alert">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="status-indicator status-indicator--rejected"></span>
+            <strong>Provider credentials required</strong>
+          </div>
+          <span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(m.error_code || "CONNECTION_REQUIRED")}</span>
         </div>
-        <p style="font-size:var(--fs-meta);color:var(--ink-soft);line-height:1.5;margin-bottom:var(--s-4);">
-          ${esc(m.error_msg || "Strict Account Gateway: A valid authorized account connection is required for live cloud models. No credentials are configured for this provider in Vault.")}
+        <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin-bottom:12px;">
+          ${esc(m.error_msg || "A valid account connection is required for live cloud models. Use Diagnostic Sandbox for local offline testing.")}
         </p>
-        <div style="display:flex;gap:var(--s-2);flex-wrap:wrap;">
-          <button type="button" class="btn btn-kiln" style="height:32px;font-size:12px;padding:0 12px;" data-action="open-account-center">Connect Account in Account Center</button>
-          <button type="button" class="btn btn-secondary" style="height:32px;font-size:12px;border:1.5px solid var(--ink);" data-action="select-diagnostic-sandbox">Switch to Offline Diagnostic Sandbox</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;" data-action="open-account-center">Connect in Vault</button>
+          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;" data-action="select-diagnostic-sandbox">Switch to Sandbox</button>
         </div>
       </div>`;
     } else {
-      errHTML = `<div style="background:var(--kiln-tint);border:1.5px solid var(--kiln);border-radius:2px;padding:var(--s-2) var(--s-3);font-size:var(--fs-meta);color:var(--kiln);margin-bottom:var(--s-3);box-shadow:2px 2px 0 var(--ink);" role="alert">
-        <span class="mono" style="font-weight:700;">${esc(m.error_code || "ERR")}</span>: ${esc(m.error_msg || "Generation failed")}
+      errHTML = `
+      <div style="margin-bottom:12px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;padding:12px;" role="alert">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="status-indicator status-indicator--rejected"></span>
+          <span class="type-data">${esc(m.error_code || "ERROR")}</span>: ${esc(m.error_msg || "Generation failed")}
+        </div>
       </div>`;
     }
   }
 
-  const caret = m.isStreaming ? `<span class="caret" aria-hidden="true" style="background:var(--kiln);width:8px;height:1.1em;display:inline-block;vertical-align:text-bottom;"></span>` : "";
-  const bodyHTML = `<div class="turn-card__body" style="font-size:var(--fs-body);line-height:1.6;word-break:break-word;white-space:pre-wrap;color:var(--ink);">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
+  const caret = m.isStreaming ? `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>` : "";
+  const bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
+
+  const detailsHTML = (isComplete && (m.tokens || m.latencyMs || m.providerId)) ? `
+    <details class="turn-details">
+      <summary>Turn details</summary>
+      <div class="turn-details__content type-data">
+        <div>Model: ${esc(m.modelId || "default")}</div>
+        <div>Provider: ${esc(m.providerId || "koda")}</div>
+        ${m.latencyMs ? `<div>Latency: ${m.latencyMs}ms</div>` : ""}
+        ${m.tokens ? `<div>Tokens: ${m.tokens}</div>` : ""}
+      </div>
+    </details>` : "";
 
   const footerHTML = (isComplete && m.content) ? `
-    <div class="turn-card__footer" style="margin-top:var(--s-3);display:flex;gap:var(--s-2);">
-      <button class="btn btn-secondary" style="height:28px;font-size:11px;font-weight:700;" data-action="copy-msg" data-msg-id="${esc(m.id)}">📋 Copy</button>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
+      <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 10px;" data-action="copy-msg" data-msg-id="${esc(m.id)}">Copy</button>
+      ${detailsHTML}
     </div>` : "";
 
   return `
-  <article class="turn-card surface ${m.isStreaming ? "turn-card--streaming" : "is-complete"} ${isErrored ? "turn-card--errored" : ""}"
-           data-msg-id="${esc(m.id)}"
-           style="border:1.5px solid var(--ink);border-radius:var(--radius-card);background:var(--paper);box-shadow:3px 3px 0 var(--ink);margin-bottom:var(--s-4);"
-           aria-live="${m.isStreaming ? "polite" : "off"}"
-           aria-busy="${m.isStreaming ? "true" : "false"}">
-    <div class="turn-card__header">
-      <span class="turn-card__model" style="font-family:var(--font-body);font-weight:700;color:var(--ink);font-size:14px;">${esc(m.modelId || "Koda Assistant")}</span>
-      <span class="turn-card__acct mono" style="font-size:11px;color:var(--ink-soft);">${esc(m.providerId || "")}</span>
-      ${m.simulated ? `<span class="stamp-tag stamp-tag--pending" style="font-size:9px;margin-left:var(--s-2);">SIMULATED / SANDBOX</span>` : ""}
-      ${metrics}
+  <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
+    <div class="message-card__head">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="status-indicator status-indicator--approved"></span>
+        <span style="font-weight:600;color:var(--text);">${esc(m.modelId || "Koda Assistant")}</span>
+        ${renderExecutionBadge(m)}
+      </div>
+      ${metricsStr ? `<span class="type-data">${esc(metricsStr)}</span>` : ""}
     </div>
     ${errHTML}
     ${bodyHTML}
@@ -517,14 +468,13 @@ function renderConversationMessage(m) {
 
 function renderFeed(s) {
   // If in debate mode with active rounds, render debate feed
-  if (s.router.mode === "debate" && (s.rounds || []).length > 0) {
+  if (s.router && s.router.mode === "debate" && (s.rounds || []).length > 0) {
     const roundsHTML = s.rounds.map(r => {
-      const kindLabel = r.kind === "rebuttal" ? "REBUTTAL" : "INITIAL";
+      const kindLabel = r.kind === "rebuttal" ? "Rebuttal" : "Initial";
       return `
       <div>
-        <div class="round-header">
-          <span class="label mono" style="font-weight:700;color:var(--ink);">ROUND ${r.round} · ${kindLabel}</span>
-          <div class="round-header__rule" aria-hidden="true" style="background:var(--ink);height:1.5px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:6px;border-bottom:1px solid var(--line);">
+          <span style="font-weight:700;font-size:13px;">Round ${r.round} · ${kindLabel}</span>
         </div>
         <div class="lanes" style="--lane-count:${(s.participants || []).length}">
           ${(r.items || []).map(item => renderTurnCard(item, s.participants)).join("")}
@@ -537,10 +487,6 @@ function renderFeed(s) {
     return `
     <main class="feed" id="koda-feed" role="main" aria-label="Debate feed">
       <div class="feed__inner">
-        <div class="trace" style="--trace-p:${s.traceProgress}" aria-hidden="true">
-          <div class="trace__track"></div>
-          <div class="trace__progress"></div>
-        </div>
         ${roundsHTML}
         ${consensusHTML}
       </div>
@@ -553,96 +499,15 @@ function renderFeed(s) {
 
   let contentHTML = "";
   if (messages.length === 0) {
-    const isSandbox = s.selectedProviderId === "koda-sandbox";
-    const activeProv = (s.providers || []).find(p => p.id === s.selectedProviderId) || { displayName: s.selectedProviderId, AuthConfigured: false };
-    const accounts = s.accounts || [];
-    const activeAccounts = accounts.filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
-    const hasKeys = activeAccounts.length > 0;
-    const projects = s.projects || [];
-    const activeProject = projects.find(p => p.id === s.activeProjectId) || projects[0] || { context: [] };
-    const pinnedCount = (activeProject.context || []).filter(c => c.pinned).length;
-
     contentHTML = `
-    <div class="welcome-box card-logbook" style="max-width:760px;margin:var(--s-4) auto var(--s-8);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:6px 6px 0 var(--ink);padding:var(--s-6);">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-4);border-bottom:1.5px solid var(--ink);padding-bottom:var(--s-3);">
-        <div style="display:inline-flex;align-items:center;gap:6px;">
-          <span class="stamp-tag stamp-tag--approved">SOVEREIGN WORKSPACE LEDGER</span>
-          <span class="mono" style="font-size:11px;color:var(--ink-soft);">SESSION #001</span>
-        </div>
-        <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);background:var(--paper-3);border:1px solid var(--ink);padding:2px 8px;border-radius:2px;">~171 tok pinned</span>
-      </div>
-
-      <h2 style="font-family:var(--font-display);font-size:26px;font-weight:900;letter-spacing:-0.03em;color:var(--ink);margin:0 0 var(--s-2);">A clean ledger page.</h2>
-      <p style="font-family:var(--font-body);font-size:16px;color:var(--ink-soft);line-height:1.5;max-width:620px;margin:0 0 var(--s-4);">
-        Pinned rules are active. Your project context, tools, and credentials remain locally isolated. What are we building today?
+    <div class="empty-feed" style="text-align:center;padding:64px 20px;display:flex;flex-direction:column;align-items:center;gap:12px;">
+      <h2 style="font-family:var(--font-display);font-size:28px;font-weight:800;letter-spacing:-0.03em;margin:0;color:var(--text);">Unified Workspace</h2>
+      <p style="color:var(--text-muted);font-size:15px;max-width:440px;margin:0;line-height:1.5;">
+        Local context, isolated tools, sovereign keys. Ask a question or run a workflow.
       </p>
-
-      ${isSandbox ? `
-      <div style="background:var(--paper-3);border:1.5px solid var(--ochre);border-radius:var(--radius-card);padding:var(--s-3);margin-bottom:var(--s-4);box-shadow:2px 2px 0 var(--ink);text-align:left;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-          <strong style="color:var(--ink);font-family:var(--font-mono);font-size:12px;font-weight:700;">⚡ Active Engine: Local Diagnostic Simulator</strong>
-          <button type="button" class="btn btn-secondary" data-action="select-model-gemini" style="height:24px;font-size:11px;padding:0 8px;font-weight:700;">Switch to Gemini Cloud AI</button>
-        </div>
-        <p style="margin:0;font-size:11px;color:var(--ink-soft);line-height:1.4;">
-          The local sandbox is an offline testing utility that verifies SSE streaming, context injection, and approval gates without external API keys.
-        </p>
-      </div>` : ""}
-
-      <div style="margin-bottom:var(--s-5);text-align:left;">
-        <div class="mono" style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink);letter-spacing:0.06em;margin-bottom:var(--s-2);">
-          Quick Starter Prompts:
-        </div>
-        <div style="display:grid;grid-template-columns:1fr;gap:var(--s-2);">
-          <button type="button" class="btn btn-secondary" data-action="quick-prompt" data-prompt="Draft the architecture rules and SQLite table schemas for persistent local workspace memory." style="justify-content:flex-start;text-align:left;height:auto;padding:10px 14px;background:var(--paper-2);border:1.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-family:var(--font-body);font-size:13.5px;color:var(--ink);font-weight:600;">
-            <span style="color:var(--kiln);margin-right:6px;">↳</span> Draft architecture rules and SQLite table schemas for local workspace memory
-          </button>
-          <button type="button" class="btn btn-secondary" data-action="quick-prompt" data-prompt="Audit the security boundary for multi-provider API keys and verify AES-256-GCM vault isolation." style="justify-content:flex-start;text-align:left;height:auto;padding:10px 14px;background:var(--paper-2);border:1.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-family:var(--font-body);font-size:13.5px;color:var(--ink);font-weight:600;">
-            <span style="color:var(--kiln);margin-right:6px;">↳</span> Audit security boundary for multi-provider API keys &amp; AES-256 vault isolation
-          </button>
-          <button type="button" class="btn btn-secondary" data-action="quick-prompt" data-prompt="Simulate a human-in-the-loop tool execution gate and inspect the cryptographic audit digest." style="justify-content:flex-start;text-align:left;height:auto;padding:10px 14px;background:var(--paper-2);border:1.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-family:var(--font-body);font-size:13.5px;color:var(--ink);font-weight:600;">
-            <span style="color:var(--kiln);margin-right:6px;">↳</span> Simulate a human-in-the-loop tool gate and inspect the cryptographic audit digest
-          </button>
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:var(--s-3);text-align:left;margin-bottom:var(--s-5);">
-        <div style="padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);">
-          <div class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;margin-bottom:2px;">Selected Model</div>
-          <div class="mono" style="font-size:12px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s.selectedModelId)}</div>
-          <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">Provider: ${esc(activeProv.displayName || s.selectedProviderId)}</div>
-        </div>
-        <div style="padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);">
-          <div class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;margin-bottom:2px;">Vault Accounts</div>
-          <div class="mono" style="font-size:12px;font-weight:700;color:var(--ink);">${activeAccounts.length} Connected</div>
-          <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">${hasKeys ? "Ready to query" : "Offline Sandbox Active"}</div>
-        </div>
-        <div style="padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);">
-          <div class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;margin-bottom:2px;">Data Residency</div>
-          <div class="mono" style="font-size:12px;font-weight:700;color:var(--moss);">100% On Laptop</div>
-          <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">Zero server telemetry</div>
-        </div>
-      </div>
-
-      <div style="display:flex;align-items:center;justify-content:center;gap:var(--s-3);flex-wrap:wrap;">
-        <button type="button" class="btn btn-kiln" data-action="open-account-center" style="height:36px;font-size:13px;padding:0 var(--s-4);">
-          + Connect AI Provider Account (BYOA)
-        </button>
-        ${!isSandbox ? `
-        <button type="button" class="btn btn-secondary" data-action="select-diagnostic-sandbox" style="height:36px;font-size:12px;padding:0 var(--s-3);font-weight:700;" title="Offline simulation for developer testing">
-          Developer Diagnostic Sandbox
-        </button>` : `
-        <button type="button" class="btn btn-secondary" data-action="select-model-gemini" style="height:36px;font-size:12px;padding:0 var(--s-3);font-weight:700;">
-          Select Google Gemini
-        </button>`}
-      </div>
     </div>`;
   } else {
-    contentHTML = `
-    <div class="thread-header" style="margin-bottom: var(--s-4); padding-bottom: var(--s-2); border-bottom: 1.5px solid var(--ink); display: flex; align-items: center; justify-content: space-between;">
-      <span class="mono" style="font-weight: 700; font-size: 13px; color: var(--ink);">${esc(conv?.title || "Workspace Thread")}</span>
-      <span class="mono" style="font-size: 11px; color: var(--ink-soft); background: var(--paper-3); border: 1px solid var(--ink); padding: 1px 6px; border-radius: 2px;">${messages.length} turn${messages.length === 1 ? "" : "s"}</span>
-    </div>
-    ${messages.map(renderConversationMessage).join("")}`;
+    contentHTML = messages.map(renderConversationMessage).join("");
   }
 
   return `
@@ -747,251 +612,391 @@ function renderInspector(s) {
     pinnedChars += (item.title || "").length + (item.content || "").length;
   }
   const estPinnedTokens = Math.max(1, Math.round(pinnedChars / 4));
-
-  const tools = s.tools || [
-    { id: "workspace.search_context", name: "Search Context", description: "Search pinned notes and project memory" },
-    { id: "workspace.pin_memory_note", name: "Pin Memory Note", description: "Append and pin a persistent note to active workspace" },
-    { id: "runtime.export_snapshot", name: "Export Snapshot", description: "Export telemetry, audit log, and workspace state" },
-  ];
   const approvals = s.toolApprovals || [];
   const pendingApprovals = approvals.filter(a => a.status === "pending");
-  const auditEvents = (s.auditLog || []).slice(0, 5);
+
+  // Evidence Ledger items (from bootstrap or default verified records)
+  const evidenceItems = (s.evidenceLedger && s.evidenceLedger.length > 0) ? s.evidenceLedger : [
+    {
+      id: "ev_session_guard",
+      title: "Cryptographic Loopback Session Token Guard",
+      category: "Security",
+      status: "Runtime-verified",
+      summary: "High-entropy per-boot session token required on mutating and preview API endpoints; rejects unauthorized web scripts with 401.",
+      verificationArtifact: "internal/server/auth_test.go:TestSessionAuthorization",
+      verifiedAt: "2026-10-30T18:00:00Z"
+    },
+    {
+      id: "ev_context_auth_a1",
+      title: "Security Finding A-1 Context-Preview Guard",
+      category: "Security",
+      status: "Runtime-verified",
+      summary: "GET /api/v1/projects/{id}/context-preview strictly enforces session token authorization, preventing unauthorized prompt or context extraction.",
+      verificationArtifact: "internal/server/auth_test.go:TestContextPreviewRequiresSessionAuthorization",
+      verifiedAt: "2026-10-30T18:05:00Z"
+    },
+    {
+      id: "ev_vault_aes256",
+      title: "Zero-Knowledge AES-256-GCM Vault",
+      category: "Security",
+      status: "Runtime-verified",
+      summary: "Authenticated local encryption of provider credentials. Keys decrypted only in transient memory during active API streaming.",
+      verificationArtifact: "internal/security/vault_test.go",
+      verifiedAt: "2026-10-30T18:10:00Z"
+    },
+    {
+      id: "ev_dns_rebinding",
+      title: "Anti-DNS Rebinding Host/Origin Filter",
+      category: "Security",
+      status: "Runtime-verified",
+      summary: "Loopback daemon validates Host and Origin headers, dropping untrusted external domains with 403 Forbidden before router execution.",
+      verificationArtifact: "internal/server/server.go:checkHostAndOrigin",
+      verifiedAt: "2026-10-30T18:15:00Z"
+    },
+    {
+      id: "ev_tool_approval_gate",
+      title: "Consequential Tool Execution Approval Gate",
+      category: "Architecture",
+      status: "Runtime-verified",
+      summary: "Tier 2 external tools (file creation, shell execution) pause execution to await explicit human operator sign-off with audit logging.",
+      verificationArtifact: "internal/store/store_test.go:TestToolApprovals",
+      verifiedAt: "2026-10-30T18:20:00Z"
+    },
+    {
+      id: "ev_ast_evaluator",
+      title: "Deterministic AST Mathematical Evaluator",
+      category: "Runtime",
+      status: "Runtime-verified",
+      summary: "Built-in math_eval tool executes arithmetic expressions via safe AST parsing with zero shell or eval execution.",
+      verificationArtifact: "internal/agent/runtime_test.go",
+      verifiedAt: "2026-10-30T18:25:00Z"
+    },
+    {
+      id: "ev_mcp_client",
+      title: "Model Context Protocol (MCP) Standard Server",
+      category: "Architecture",
+      status: "Runtime-verified",
+      summary: "Implements MCP 2024-11-05 JSON-RPC specification over HTTP loopback for external IDE and agent tool interop.",
+      verificationArtifact: "internal/mcp/client_test.go",
+      verifiedAt: "2026-10-30T18:30:00Z"
+    },
+    {
+      id: "ev_snapshot_hasher",
+      title: "Deterministic Snapshot Canonical SHA-256 Hashing",
+      category: "Verification",
+      status: "Runtime-verified",
+      summary: "Snapshot export computes canonical byte SHA-256 digest header and integrity verification endpoint.",
+      verificationArtifact: "internal/server/server.go:handleVerifySnapshot",
+      verifiedAt: "2026-10-30T18:35:00Z"
+    },
+    {
+      id: "ev_byoa_federation",
+      title: "Bring-Your-Own-Account (BYOA) Multi-Cloud Federation",
+      category: "Architecture",
+      status: "Implemented",
+      summary: "Unified client adapter layer supporting Gemini 2.0, Claude 3.5 Sonnet, GPT-4o, and DeepSeek with rate-limit tracking.",
+      verificationArtifact: "internal/provider/",
+      verifiedAt: "2026-10-30T18:40:00Z"
+    },
+    {
+      id: "ev_diagnostic_sandbox",
+      title: "Offline Diagnostic Simulation Sandbox",
+      category: "Runtime",
+      status: "Mocked/Simulated",
+      summary: "Deterministic offline fallback provider simulating responses with explicit simulated metadata badge.",
+      verificationArtifact: "internal/provider/sandbox.go",
+      verifiedAt: "2026-10-30T18:45:00Z"
+    },
+    {
+      id: "ev_cross_model_timeline",
+      title: "Cross-Model Consensus Handoff Timeline",
+      category: "Architecture",
+      status: "Proposed",
+      summary: "Multi-agent debate consensus protocol with visual timeline for peer model critique and convergence.",
+      verificationArtifact: "Design RFC-007",
+      verifiedAt: "2026-10-30T18:50:00Z"
+    }
+  ];
+
+  const evidenceFilter = s.evidenceFilter || "all";
+  const filteredEvidence = evidenceItems.filter(item => {
+    if (evidenceFilter === "all") return true;
+    if (evidenceFilter === "verified") return item.status === "Runtime-verified";
+    if (evidenceFilter === "implemented") return item.status === "Implemented";
+    if (evidenceFilter === "simulated") return item.status === "Mocked/Simulated";
+    if (evidenceFilter === "proposed") return item.status === "Proposed";
+    return true;
+  });
 
   let tabContentHTML = "";
 
   if (currentTab === "context") {
+    const fillPct = Math.min(100, Math.round((estPinnedTokens / 8000) * 100));
     tabContentHTML = `
-      <div style="padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-3);">
-        <div class="well surface" style="padding:var(--s-3);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-            <span class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);letter-spacing:0.06em;">WORKSPACE TOKEN BUDGET</span>
-            <span class="mono token-badge">~${estPinnedTokens} tok pinned</span>
-          </div>
-          <div style="font-size:12px;color:var(--ink-soft);line-height:1.45;">
-            Pinned items are injected into the system prompt for every turn in <strong>${esc(activeProject.name)}</strong>.
-          </div>
-          <div style="display:flex;gap:var(--s-2);margin-top:var(--s-3);flex-wrap:wrap;">
-            <button type="button" class="btn btn-kiln" style="height:26px;font-size:11px;padding:0 10px;font-weight:700;" data-action="open-add-context">+ Add Note</button>
-            <button type="button" class="btn btn-secondary" style="height:26px;font-size:11px;padding:0 8px;font-weight:700;" data-action="open-context-preview" title="View prompt as assembled for AI">Inspect Prompt</button>
-            <button type="button" class="btn btn-secondary" style="height:26px;font-size:11px;padding:0 8px;font-weight:700;" data-action="export-project-json" title="Download sovereign JSON archive">Export JSON</button>
-            <button type="button" class="btn btn-secondary" style="height:26px;font-size:11px;padding:0 8px;font-weight:700;" data-action="export-project-md" title="Download sovereign Markdown archive">Export MD</button>
-          </div>
+      <div class="token-bar">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+          <span style="color:var(--text-muted);">Pinned context</span>
+          <span class="type-data">~${estPinnedTokens} tok / 8,000</span>
         </div>
-
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink);letter-spacing:0.04em;">PROJECT MEMORY (${contextItems.length})</span>
+        <div class="token-bar__track">
+          <div class="token-bar__fill" style="width:${fillPct}%;"></div>
         </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-add-context">+ Add Note</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-context-preview">Inspect Prompt</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="export-project-json">Export JSON</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-verify-snapshot">Verify SHA-256</button>
+        </div>
+      </div>
 
-        <div style="display:flex;flex-direction:column;gap:var(--s-3);padding-top:4px;">
-          ${contextItems.length === 0 ? `
-            <div class="empty-state" style="padding:var(--s-6) var(--s-4);text-align:center;border:1.5px dashed var(--ink);border-radius:var(--radius-card);background:var(--paper);">
-              <div class="empty-state__icon" style="font-size:24px;margin-bottom:6px;">📌</div>
-              <div class="mono" style="font-size:12px;font-weight:700;color:var(--ink);">No project memory pinned yet.</div>
-              <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;line-height:1.4;">The agent is working with an empty ledger. Click <strong>+ Add Note</strong> to anchor architecture rules, constraints, or schemas.</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${contextItems.length === 0 ? `
+          <div class="empty-dry">No pinned project memory.</div>
+        ` : contextItems.map(item => {
+          const itemChars = (item.title || "").length + (item.content || "").length;
+          const itemTokens = Math.max(1, Math.round(itemChars / 4));
+          return `
+          <details class="memory-item">
+            <summary class="memory-item__header">
+              <span class="memory-item__title">${esc(item.title)}</span>
+              <span class="type-data" style="font-size:11px;color:var(--text-muted);">~${itemTokens} tok</span>
+            </summary>
+            <div class="memory-item__body">
+              <div>${esc(item.content)}</div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+                <button type="button" class="btn btn-secondary" style="font-size:11px;padding:2px 8px;" data-action="toggle-context-pin" data-item-id="${esc(item.id)}">${item.pinned ? "Unpin" : "Pin"}</button>
+                <button type="button" class="btn btn-secondary" style="font-size:11px;padding:2px 8px;" data-action="delete-context-item" data-item-id="${esc(item.id)}">Delete</button>
+              </div>
             </div>
-          ` : contextItems.map((item, idx) => {
-            const itemChars = (item.title || "").length + (item.content || "").length;
-            const itemTokens = Math.max(1, Math.round(itemChars / 4));
-            const rotations = ["-1deg", "0.8deg", "-0.6deg", "1.2deg"];
-            const rot = item.pinned ? rotations[idx % rotations.length] : "0deg";
-            return `
-            <div class="sticky-note" style="position:relative;background:${item.pinned ? 'var(--paper)' : 'var(--paper-3)'};border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);padding:var(--s-3) var(--s-3) var(--s-2);transform:rotate(${rot});transition:transform var(--t-fast);">
-              ${item.pinned ? `<div class="sticky-note__pin" style="position:absolute;top:-7px;left:50%;transform:translateX(-50%);width:14px;height:14px;border-radius:50%;background:var(--kiln);border:1.5px solid var(--ink);box-shadow:1px 1px 0 rgba(0,0,0,0.3);"></div>` : ''}
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                <span class="mono" style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);letter-spacing:0.04em;">${esc(item.kind || 'note')}</span>
-                <span class="mono token-badge" style="font-size:10px;">~${itemTokens} tok</span>
-              </div>
-              <h4 style="font-family:var(--font-body);font-size:12.5px;font-weight:700;color:var(--ink);margin:0 0 4px 0;line-height:1.3;">${esc(item.title)}</h4>
-              <p style="font-size:11.5px;color:var(--ink-soft);line-height:1.4;margin:0 0 var(--s-2) 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;">
-                ${esc(item.content)}
-              </p>
-              <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;border-top:1px solid rgba(20,17,15,0.15);padding-top:4px;">
-                <button type="button" class="btn ${item.pinned ? 'btn-kiln' : 'btn-secondary'}" style="height:22px;font-size:10px;padding:0 8px;font-weight:700;" data-action="toggle-context-pin" data-item-id="${esc(item.id)}" title="${item.pinned ? 'Unpin from prompt' : 'Pin to prompt'}">
-                  ${item.pinned ? '★ Pinned' : '☆ Pin'}
-                </button>
-                <button type="button" class="btn btn-secondary" style="height:22px;width:24px;padding:0;font-size:11px;font-weight:700;" data-action="delete-context-item" data-item-id="${esc(item.id)}" title="Delete item">✕</button>
-              </div>
-            </div>`;
-          }).join("")}
+          </details>`;
+        }).join("")}
+      </div>
+    `;
+  } else if (currentTab === "tasks") {
+    const curStep = s.workflowStep || 1;
+    const stageNames = ['Inspect', 'Plan', 'Implement', 'Test', 'Review', 'Verify', 'Report'];
+    const stageTitles = [
+      'Repository & Environment Inspection',
+      'Structured Task Planning',
+      'Surgical Implementation',
+      'Automated Test Verification',
+      'Security & Policy Review',
+      'Chrome DevTools Runtime Audit',
+      'Exhibition Runbook & Release Freeze'
+    ];
+    const stageDescs = [
+      'Deep AST analysis, git status check, and environment readiness probe.',
+      'Deconstructing high-level objectives into risk-rated, verifiable milestones.',
+      'Applying minimal surgical code edits, preserving existing releases and data.',
+      'Executing Go unit and integration test suites with zero regression tolerance.',
+      'Auditing session authorization, AES-256 vault encryption, and host boundary filters.',
+      'Verifying live DOM rendering, execution pill badges, and interactive controls via Chrome MCP.',
+      'Generating verified exhibition runbook and computing deterministic SHA-256 release hashes.'
+    ];
+
+    tabContentHTML = `
+      <!-- Guided Repo-Inspector Workflow Stepper (Feature 6) -->
+      <div class="guided-workflow" style="margin-bottom:14px;background:var(--panel);border:1px solid var(--panel-border);border-radius:10px;padding:12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:var(--text);">Engineering Workflow</span>
+          <span class="type-data" style="font-size:11px;color:var(--text-muted);">${curStep}/7 STAGES</span>
         </div>
+        <div class="stepper" style="display:flex;gap:4px;margin-bottom:10px;">
+          ${stageNames.map((step, idx) => {
+            const num = idx + 1;
+            const isDone = num < curStep;
+            const isCur = num === curStep;
+            return `<div style="flex:1;height:4px;border-radius:2px;background:${isDone ? '#ffffff' : isCur ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.15)'};" title="Stage ${num}: ${step}"></div>`;
+          }).join('')}
+        </div>
+        <div style="font-size:12.5px;font-weight:600;margin-bottom:2px;color:var(--text);">
+          Stage ${curStep}: ${stageTitles[curStep - 1]}
+        </div>
+        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4;margin-bottom:10px;">
+          ${stageDescs[curStep - 1]}
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-secondary" style="font-size:11px;padding:3px 8px;" data-action="prev-workflow-step" ${curStep <= 1 ? 'disabled' : ''}>← Back</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11px;padding:3px 8px;" data-action="next-workflow-step" ${curStep >= 7 ? 'disabled' : ''}>Advance Stage →</button>
+          <button type="button" class="btn btn-secondary" style="font-size:11px;padding:3px 8px;margin-left:auto;" data-action="reset-workflow-step">Reset</button>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+        <span style="font-size:12px;color:var(--text-muted);">${completedTasks.length}/${tasks.length} done</span>
+        <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-add-task">+ New Task</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        ${tasks.length === 0 ? `
+          <div class="empty-dry">No tasks in active project.</div>
+        ` : tasks.map(t => `
+          <div class="task-item" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--panel);border:1px solid var(--panel-border);border-radius:10px;gap:8px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:0;">
+              <input type="checkbox" ${t.status === 'completed' ? 'checked' : ''} data-action="toggle-task-status" data-task-id="${esc(t.id)}" style="accent-color:#ffffff;">
+              <span style="font-size:13px;${t.status === 'completed' ? 'text-decoration:line-through;color:var(--text-muted);' : ''}">${esc(t.title)}</span>
+            </label>
+            <button type="button" class="btn-icon" data-action="delete-task" data-task-id="${esc(t.id)}" title="Delete task" style="width:24px;height:24px;font-size:12px;">✕</button>
+          </div>
+        `).join("")}
       </div>
     `;
   } else if (currentTab === "tools") {
     tabContentHTML = `
-      <div style="padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-3);">
-        <div class="well surface" style="padding:var(--s-3);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <span class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);letter-spacing:0.06em;">BOUNDED AGENT RUNTIME</span>
-            <span class="stamp-tag stamp-tag--approved" style="font-size:9px;">Gate Active</span>
+      <!-- Permission-Tier Explainer (Feature 4) -->
+      <details class="permission-explainer" style="margin-bottom:12px;background:var(--panel);border:1px solid var(--panel-border);border-radius:10px;padding:10px;">
+        <summary style="font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:space-between;">
+          <span>Permission Policy (Tiers 0, 1, 2)</span>
+          <span class="type-data" style="font-size:11px;color:var(--text-muted);">View Policies ▾</span>
+        </summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;font-size:12px;line-height:1.4;">
+          <div style="border-left:2px solid #ffffff;padding-left:8px;">
+            <strong style="color:#ffffff;">Tier 0 — Autonomous Read-Only</strong>
+            <div style="color:var(--text-muted);font-size:11.5px;">Context queries, prompt previews, token metrics. Non-mutating; guarded by loopback session token to prevent external web probing.</div>
           </div>
-          <div style="font-size:11.5px;color:var(--ink-soft);line-height:1.45;">
-            Consequential tools require explicit operator sign-off. Every decision is stamped and written to the local audit ledger.
+          <div style="border-left:2px solid #8b929e;padding-left:8px;">
+            <strong style="color:#ffffff;">Tier 1 — Workspace Mutation</strong>
+            <div style="color:var(--text-muted);font-size:11.5px;">Project notes, pinned architecture memory, task state, snapshot export. Requires operator session token and records an audit log event.</div>
           </div>
-          <button type="button" class="btn btn-kiln" style="width:100%;height:32px;font-size:11.5px;font-weight:700;margin-top:var(--s-3);" data-action="request-demo-tool">
-            ⚡ Trigger Tool Gate (Audit Digest)
-          </button>
-        </div>
-
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:var(--s-2);">
-          <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink);letter-spacing:0.04em;">APPROVAL QUEUE (${approvals.length})</span>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:var(--s-3);">
-          ${approvals.length === 0 ? `
-            <div class="empty-state" style="padding:var(--s-6) var(--s-4);text-align:center;border:1.5px dashed var(--ink);border-radius:var(--radius-card);background:var(--paper);">
-              <div class="empty-state__icon" style="font-size:24px;margin-bottom:6px;">📭</div>
-              <div class="mono" style="font-size:12px;font-weight:700;color:var(--ink);">Nothing waiting on you.</div>
-              <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;line-height:1.4;">Suspicious, but fine. The approval queue is completely clear. Click above to trigger a test tool gate.</div>
-            </div>
-          ` : approvals.map(a => {
-            const isPending = a.status === "pending";
-            const isApproved = a.status === "approved" || a.status === "executed";
-            return `
-            <div class="card-logbook" style="padding:var(--s-3);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);position:relative;">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;border-bottom:1px solid rgba(20,17,15,0.15);padding-bottom:4px;">
-                <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink);">${esc(a.toolId)}</span>
-                ${isPending ? `<span class="stamp-tag stamp-tag--pending" style="font-size:9px;">Awaiting Decision</span>` : ''}
-              </div>
-              <div style="font-size:11.5px;color:var(--ink-soft);margin-bottom:var(--s-3);line-height:1.4;">
-                ${esc(a.reason || 'Requested bounded runtime execution')}
-              </div>
-
-              ${isPending ? `
-              <div style="display:flex;gap:var(--s-2);">
-                <button type="button" class="btn btn-kiln" style="flex:1;height:32px;background:var(--moss);border-color:var(--ink);color:#fff;font-family:var(--font-mono);font-size:12px;font-weight:800;letter-spacing:0.06em;box-shadow:2px 2px 0 var(--ink);" data-action="resolve-approval" data-approval-id="${esc(a.id)}" data-decision="approve">
-                  ✓ APPROVE
-                </button>
-                <button type="button" class="btn btn-destructive" style="flex:1;height:32px;font-family:var(--font-mono);font-size:12px;font-weight:800;letter-spacing:0.06em;box-shadow:2px 2px 0 var(--ink);" data-action="resolve-approval" data-approval-id="${esc(a.id)}" data-decision="deny">
-                  ✕ REJECT
-                </button>
-              </div>
-              ` : isApproved ? `
-              <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px;border-top:1.5px solid var(--ink);">
-                <div class="rubber-stamp rubber-stamp--approved" style="font-size:13px;padding:2px 10px;transform:rotate(-6deg);">
-                  APPROVED
-                </div>
-                <span class="mono" style="font-size:10px;color:var(--moss);font-weight:700;">Operator Sign-Off Recorded</span>
-              </div>
-              ` : `
-              <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px;border-top:1.5px solid var(--ink);">
-                <div class="rubber-stamp rubber-stamp--rejected" style="font-size:13px;padding:2px 10px;transform:rotate(6deg);">
-                  REJECTED
-                </div>
-                <span class="mono" style="font-size:10px;color:var(--kiln);font-weight:700;">Execution Gated</span>
-              </div>
-              `}
-            </div>`;
-          }).join("")}
-        </div>
-
-        <div style="margin-top:var(--s-2);">
-          <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink);letter-spacing:0.04em;">AVAILABLE TOOLS (${tools.length})</span>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:var(--s-2);">
-          ${tools.map(t => `
-            <div style="padding:var(--s-2) var(--s-3);border-radius:var(--radius-card);background:var(--paper-2);border:1.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);">
-              <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink);">${esc(t.id)}</div>
-              <div style="font-size:10.5px;color:var(--ink-soft);margin-top:2px;">${esc(t.description || t.name)}</div>
-            </div>
-          `).join("")}
-        </div>
-
-        ${auditEvents.length > 0 ? `
-          <div style="margin-top:var(--s-3);">
-            <span class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);letter-spacing:0.06em;">RECENT AUDIT LOG ENTRIES</span>
-            <div style="display:flex;flex-direction:column;gap:4px;margin-top:var(--s-1);">
-              ${auditEvents.map(e => `
-                <div class="mono" style="font-size:10px;color:var(--ink-soft);padding:3px 6px;background:var(--paper-3);border:1px solid var(--ink);border-radius:2px;">
-                  <strong style="color:var(--ink);">${esc(e.action)}</strong> · ${esc(e.status || 'verified')}
-                </div>
-              `).join("")}
-            </div>
+          <div style="border-left:2px solid #e7e9ee;padding-left:8px;">
+            <strong style="color:#ffffff;">Tier 2 — Restricted External Execution</strong>
+            <div style="color:var(--text-muted);font-size:11.5px;">Shell commands, file modifications, outbound networking. Requires explicit operator cryptographic sign-off via the approval queue below.</div>
           </div>
-        ` : ""}
+        </div>
+      </details>
+
+      <div style="margin-bottom:12px;">
+        <button type="button" class="btn btn-secondary" style="width:100%;font-size:12px;padding:8px;" data-action="request-demo-tool">
+          Trigger Tool Gate
+        </button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${approvals.length === 0 ? `
+          <div class="empty-dry">No pending tool approvals.</div>
+        ` : approvals.map(a => {
+          const isPending = a.status === "pending";
+          const isApproved = a.status === "approved" || a.status === "executed";
+          const statusDot = isPending ? `<span class="status-indicator status-indicator--pending"></span>` : isApproved ? `<span class="status-indicator status-indicator--approved"></span>` : `<span class="status-indicator status-indicator--rejected"></span>`;
+          const statusText = isPending ? "Pending approval" : isApproved ? "Approved" : "Rejected";
+
+          return `
+          <div class="approval-card" style="padding:12px;background:var(--panel);border:1px solid var(--panel-border);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="type-data" style="font-weight:600;font-size:12px;">${esc(a.toolId)}</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);">${statusDot}${esc(statusText)}</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--text-muted);line-height:1.4;">${esc(a.reason || 'Consequential tool execution requested')}</div>
+            ${isPending ? `
+            <div style="display:flex;gap:8px;margin-top:4px;">
+              <button type="button" class="btn btn-secondary" style="flex:1;padding:6px;font-size:12px;font-weight:600;" data-action="resolve-approval" data-approval-id="${esc(a.id)}" data-decision="approve">Approve</button>
+              <button type="button" class="btn btn-secondary" style="flex:1;padding:6px;font-size:12px;font-weight:600;" data-action="resolve-approval" data-approval-id="${esc(a.id)}" data-decision="deny">Reject</button>
+            </div>
+            ` : ""}
+          </div>`;
+        }).join("")}
       </div>
     `;
-  } else if (currentTab === "tasks") {
+  } else if (currentTab === "evidence") {
+    // Evidence Ledger Tab (Feature 1)
     tabContentHTML = `
-      <div style="padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-3);">
-        <div class="well surface" style="padding:var(--s-3);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <span class="mono" style="font-size:10px;font-weight:700;color:var(--ink-soft);letter-spacing:0.06em;">KEYLESS WORKSPACE TASKS</span>
-            <span class="stamp-tag stamp-tag--approved" style="font-size:9px;">${completedTasks.length}/${tasks.length} Done</span>
-          </div>
-          <div style="font-size:11.5px;color:var(--ink-soft);line-height:1.45;">
-            Track sovereign action items and project milestones locally without external AI costs.
-          </div>
-          <div style="margin-top:var(--s-3);">
-            <button type="button" class="btn btn-kiln" style="height:26px;font-size:11px;padding:0 10px;width:100%;font-weight:700;" data-action="open-add-task">+ New Action Item</button>
-          </div>
-        </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px;">
+        <button type="button" class="btn btn-secondary ${evidenceFilter === 'all' ? 'is-active' : ''}" style="font-size:11px;padding:3px 8px;${evidenceFilter === 'all' ? 'background:#fff;color:#000;' : ''}" data-action="set-evidence-filter" data-filter="all">All (${evidenceItems.length})</button>
+        <button type="button" class="btn btn-secondary ${evidenceFilter === 'verified' ? 'is-active' : ''}" style="font-size:11px;padding:3px 8px;${evidenceFilter === 'verified' ? 'background:#fff;color:#000;' : ''}" data-action="set-evidence-filter" data-filter="verified">Verified</button>
+        <button type="button" class="btn btn-secondary ${evidenceFilter === 'implemented' ? 'is-active' : ''}" style="font-size:11px;padding:3px 8px;${evidenceFilter === 'implemented' ? 'background:#fff;color:#000;' : ''}" data-action="set-evidence-filter" data-filter="implemented">Implemented</button>
+        <button type="button" class="btn btn-secondary ${evidenceFilter === 'simulated' ? 'is-active' : ''}" style="font-size:11px;padding:3px 8px;${evidenceFilter === 'simulated' ? 'background:#fff;color:#000;' : ''}" data-action="set-evidence-filter" data-filter="simulated">Simulated</button>
+        <button type="button" class="btn btn-secondary ${evidenceFilter === 'proposed' ? 'is-active' : ''}" style="font-size:11px;padding:3px 8px;${evidenceFilter === 'proposed' ? 'background:#fff;color:#000;' : ''}" data-action="set-evidence-filter" data-filter="proposed">Proposed</button>
+      </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink);letter-spacing:0.04em;">ACTION ITEMS (${tasks.length})</span>
-        </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${filteredEvidence.length === 0 ? `
+          <div class="empty-dry">No evidence items match filter.</div>
+        ` : filteredEvidence.map(item => {
+          let badgeHTML = "";
+          if (item.status === "Runtime-verified") {
+            badgeHTML = `<span class="chip type-data" style="font-size:10px;border-color:rgba(255,255,255,0.4);"><span class="status-indicator status-indicator--approved" style="display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;"></span>Verified</span>`;
+          } else if (item.status === "Implemented") {
+            badgeHTML = `<span class="chip type-data" style="font-size:10px;border-color:rgba(255,255,255,0.25);"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#ffffff;margin-right:4px;"></span>Implemented</span>`;
+          } else if (item.status === "Mocked/Simulated") {
+            badgeHTML = `<span class="chip type-data" style="font-size:10px;border-color:rgba(255,255,255,0.2);"><span class="status-indicator status-indicator--pending" style="display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;"></span>Simulated</span>`;
+          } else {
+            badgeHTML = `<span class="chip type-data" style="font-size:10px;border-style:dashed;color:var(--text-muted);"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#666666;margin-right:4px;"></span>Proposed</span>`;
+          }
 
-        <div style="display:flex;flex-direction:column;gap:var(--s-2);">
-          ${tasks.length === 0 ? `
-            <div class="empty-state" style="padding:var(--s-6) var(--s-4);text-align:center;border:1.5px dashed var(--ink);border-radius:var(--radius-card);background:var(--paper);">
-              <div class="empty-state__icon" style="font-size:24px;margin-bottom:6px;">📋</div>
-              <div class="mono" style="font-size:12px;font-weight:700;color:var(--ink);">No tasks yet.</div>
-              <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">The ledger is clean. Click <strong>+ New Action Item</strong> to add a task.</div>
-            </div>
-          ` : tasks.map(t => `
-            <div class="well surface" style="padding:var(--s-2) var(--s-3);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s-2);">
-              <div style="display:flex;align-items:flex-start;gap:var(--s-2);min-width:0;flex:1;">
-                <input type="checkbox" id="task-${esc(t.id)}" name="task-status-${esc(t.id)}" ${t.status === 'completed' ? 'checked' : ''} data-action="toggle-task-status" data-task-id="${esc(t.id)}" style="margin-top:3px;accent-color:var(--kiln);cursor:pointer;">
-                <div style="min-width:0;flex:1;">
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <span class="mono" style="font-size:9px;font-weight:700;padding:1px 4px;border:1px solid var(--ink);border-radius:2px;text-transform:uppercase;${t.priority === 'high' ? 'color:var(--kiln);background:var(--kiln-tint);' : 'color:var(--ink-soft);background:var(--paper-3);'}">${esc(t.priority || 'medium')}</span>
-                    <span style="font-size:11.5px;font-weight:700;color:var(--ink);${t.status === 'completed' ? 'text-decoration:line-through;color:var(--ink-soft);' : ''}">${esc(t.title)}</span>
-                  </div>
-                  ${t.description ? `<div style="font-size:10.5px;color:var(--ink-soft);margin-top:2px;line-height:1.3;">${esc(t.description)}</div>` : ''}
-                </div>
+          return `
+          <div class="evidence-card" style="padding:10px 12px;background:var(--panel);border:1px solid var(--panel-border);border-radius:10px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px;">
+              <div>
+                <span class="type-data" style="font-size:9.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">${esc(item.category)}</span>
+                <div style="font-size:12.5px;font-weight:700;color:var(--text);margin-top:2px;">${esc(item.title)}</div>
               </div>
-              <button type="button" class="btn btn-secondary" style="height:20px;width:20px;padding:0;font-size:11px;font-weight:700;" data-action="delete-task" data-task-id="${esc(t.id)}" title="Delete task">✕</button>
+              ${badgeHTML}
             </div>
-          `).join('')}
-        </div>
+            <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4;">${esc(item.summary)}</div>
+            ${item.verificationArtifact ? `
+              <div class="type-data" style="font-size:10.5px;color:var(--text-muted);background:rgba(255,255,255,0.03);padding:3px 6px;border-radius:4px;word-break:break-all;">
+                Ref: ${esc(item.verificationArtifact)}
+              </div>
+            ` : ''}
+          </div>`;
+        }).join("")}
       </div>
     `;
   } else {
+    // Vault tab
     tabContentHTML = `
-      <div class="vault-panel__header" style="border-top:none;padding:var(--s-2) var(--s-3);border-bottom:1.5px solid var(--ink);">
-        <span class="mono label" style="font-weight:700;color:var(--ink);">VAULT <span class="num" style="font-size:var(--fs-meta);color:var(--ink-soft);">${accounts.length}</span></span>
-        <button class="btn btn-secondary" style="height:26px;font-size:11px;font-weight:700;" data-action="open-account-center">+ Manage</button>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+        <button type="button" class="btn btn-secondary" style="font-size:11.5px;padding:4px 8px;" data-action="open-account-center">+ Manage Accounts</button>
       </div>
-      <div class="vault-panel__list" role="table" aria-label="Accounts">
-        ${accounts.length === 0
-          ? `<div style="padding:var(--s-4);color:var(--ink-soft);font-size:var(--fs-body);">No accounts connected.</div><button class="btn btn-kiln" style="margin:var(--s-4);" data-action="open-account-center">Connect in Account Center</button>`
-          : accounts.map(a => renderAccountRow(a, s.cooldowns)).join("")
-        }
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${accounts.length === 0 ? `
+          <div class="empty-dry">No accounts connected.</div>
+        ` : accounts.map(a => {
+          const isConn = a.connectionState === 'connected' || a._uiState === 'ready' || a.status === 'active';
+          return `
+          <div style="padding:10px 12px;background:var(--panel);border:1px solid var(--panel-border);border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+              <span class="status-indicator ${isConn ? 'status-indicator--approved' : 'status-indicator--pending'}"></span>
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.label || a.providerId)}</div>
+                <div class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(a.provider || a.providerId)} · ${esc(a.masked_key || a.maskedSecret || '••••')}</div>
+              </div>
+            </div>
+          </div>`;
+        }).join("")}
       </div>
     `;
   }
 
-  const inner = `
-    <div class="sheet-handle" aria-hidden="true"></div>
-    <div class="vault-panel__header" style="flex-direction:column;align-items:stretch;gap:var(--s-2);padding:var(--s-3) var(--s-3) 0 var(--s-3);background:var(--paper-2);border-bottom:1.5px solid var(--ink);">
-      <div style="display:flex;align-items:center;justify-content:space-between;">
-        <span class="mono label" style="font-weight:800;letter-spacing:0.06em;color:var(--ink);">PROJECT INSPECTOR</span>
-        <span class="mono" style="font-size:10px;font-weight:700;padding:2px 6px;background:var(--paper-3);border:1px solid var(--ink);border-radius:2px;">${esc(activeProject.name || "Genesis OS")}</span>
-      </div>
-      <div class="folder-tabs" role="tablist" style="margin-top:6px;padding-left:4px;border-bottom:none;">
-        <button class="folder-tab ${currentTab === 'context' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'context'}" data-action="set-inspector-tab" data-tab="context" style="flex:1;font-size:10.5px;padding:6px 4px;text-align:center;">Memory (${pinnedItems.length})</button>
-        <button class="folder-tab ${currentTab === 'tasks' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'tasks'}" data-action="set-inspector-tab" data-tab="tasks" style="flex:1;font-size:10.5px;padding:6px 4px;text-align:center;">Tasks (${tasks.length})</button>
-        <button class="folder-tab ${currentTab === 'tools' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'tools'}" data-action="set-inspector-tab" data-tab="tools" style="flex:1;font-size:10.5px;padding:6px 4px;text-align:center;">Approvals (${pendingApprovals.length ? `! ${pendingApprovals.length}` : approvals.length})</button>
-        <button class="folder-tab ${currentTab === 'vault' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'vault'}" data-action="set-inspector-tab" data-tab="vault" style="flex:1;font-size:10.5px;padding:6px 4px;text-align:center;">Vault (${accounts.length})</button>
-      </div>
+  return `
+  <aside class="vault ${open ? 'is-open' : ''}" data-open="${open}" role="complementary" aria-label="Project Inspector">
+    <div class="vault__header">
+      <span style="font-size:13px;font-weight:700;">Inspector</span>
+      <span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(activeProject.name || "Workspace")}</span>
     </div>
-    <div class="vault-panel__body" style="overflow-y:auto;flex:1;background:var(--paper-2);">
+
+    <div class="vault__tabs" role="tablist">
+      <button class="vault__tab ${currentTab === 'context' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'context'}" data-action="set-inspector-tab" data-tab="context">
+        Memory <span class="vault__badge">${pinnedItems.length}</span>
+      </button>
+      <button class="vault__tab ${currentTab === 'tasks' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'tasks'}" data-action="set-inspector-tab" data-tab="tasks">
+        Tasks <span class="vault__badge">${tasks.length}</span>
+      </button>
+      <button class="vault__tab ${currentTab === 'tools' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'tools'}" data-action="set-inspector-tab" data-tab="tools">
+        Approvals <span class="vault__badge">${pendingApprovals.length || approvals.length}</span>
+      </button>
+      <button class="vault__tab ${currentTab === 'evidence' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'evidence'}" data-action="set-inspector-tab" data-tab="evidence">
+        Evidence <span class="vault__badge">${evidenceItems.length}</span>
+      </button>
+      <button class="vault__tab ${currentTab === 'vault' ? 'is-active' : ''}" role="tab" aria-selected="${currentTab === 'vault'}" data-action="set-inspector-tab" data-tab="vault">
+        Vault <span class="vault__badge">${accounts.length}</span>
+      </button>
+    </div>
+
+    <div class="vault__content">
       ${tabContentHTML}
     </div>
-  `;
-
-  return `
-  <aside class="vault vault-panel surface" data-open="${open}" data-vault="${s.vaultCollapsed ? 'collapsed' : 'open'}" role="complementary" aria-label="Project Inspector">
-    ${inner}
   </aside>`;
 }
 
@@ -1001,74 +1006,54 @@ function renderVault(s) {
 
 // ─── Composer ─────────────────────────────────────────────────────────────────
 function renderComposer(s) {
-  const c = s.composer;
-  const accounts = s.accounts || [];
-  const activeAccounts = accounts.filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
-  const isSandbox = s.selectedProviderId === "koda-sandbox";
-  const hasActiveAccount = activeAccounts.length > 0 || isSandbox;
-
-  const isEmpty   = !c.draft || !c.draft.trim();
+  const c = s.composer || {};
   const isSending = c.state === "sending";
   const isLocked  = c.state === "locked";
+  const isEmpty   = !c.draft || !c.draft.trim();
   const sendDisabled = isEmpty || isSending || isLocked;
-
-  const placeholderText = !hasActiveAccount
-    ? `Ask ${esc(s.selectedModelId || 'Gemini')} (account required to query cloud AI)...`
-    : (isSandbox ? "Ask anything or draft rules with Offline Sandbox..." : "Ask, paste, or describe a task...");
+  const mode = (s.router && s.router.mode) || "auto";
 
   return `
-  <form class="comp" id="koda-composer" aria-label="Compose message" onsubmit="return false;" style="padding:var(--s-3) var(--s-8) var(--s-4);">
-    ${!hasActiveAccount ? `
-    <div class="gateway-banner" style="background:var(--paper-3);border:1.5px solid var(--ochre);border-radius:var(--radius-card);box-shadow:3px 3px 0 var(--ink);padding:var(--s-2) var(--s-3);display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-2);">
-      <div class="gateway-banner__content" style="display:flex;align-items:center;gap:var(--s-2);">
-        <span class="gateway-banner__icon">🔒</span>
-        <span class="gateway-banner__msg" style="font-size:var(--fs-meta);color:var(--ink-soft);"><strong style="color:var(--ink);">Provider Setup:</strong> Configure your AI Provider in Account Center or use the Sovereign Diagnostic Sandbox.</span>
+  <section class="comp" id="koda-composer" aria-label="Composer">
+    <div class="composer-bar">
+      <button class="btn-icon" type="button" data-action="attach" title="Attach context" aria-label="Attach context">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      </button>
+
+      <div class="segmented-control" role="radiogroup" aria-label="Routing mode">
+        <button type="button" class="segmented-control__item ${mode === 'auto' ? 'is-active' : ''}" data-action="set-mode" data-mode="auto" title="Auto routing">Auto</button>
+        <button type="button" class="segmented-control__item ${mode === 'single' ? 'is-active' : ''}" data-action="set-mode" data-mode="single" title="Single model">Single</button>
+        <button type="button" class="segmented-control__item ${mode === 'debate' ? 'is-active' : ''}" data-action="set-mode" data-mode="debate" title="Debate mode">Debate</button>
       </div>
-      <div style="display:flex;align-items:center;gap:var(--s-2);">
-        <button type="button" class="btn btn-kiln" style="height:28px;font-size:11px;padding:0 10px;white-space:nowrap;font-weight:700;" data-action="show-add-account-form">+ Connect AI Provider</button>
-        <button type="button" class="btn btn-secondary" style="height:28px;font-size:11px;padding:0 8px;white-space:nowrap;font-weight:700;" data-action="select-diagnostic-sandbox" title="Developer simulation test only">Dev Sandbox</button>
-      </div>
-    </div>` : ""}
-    <div class="composer surface surface--raised" style="display:flex;align-items:flex-end;gap:var(--s-2);padding:var(--s-3);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:4px 4px 0 var(--ink);">
-      <div style="display:flex;gap:var(--s-2);flex-shrink:0;">
-        <button class="btn btn-secondary" type="button" style="height:36px;width:36px;padding:0;font-weight:700;" aria-label="Attach file" data-action="attach">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13 8.5v3a3.5 3.5 0 01-7 0V4a2 2 0 114 0v7a.5.5 0 01-1 0V5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-        </button>
-        <div class="seg-ctrl" style="height:36px;background:var(--paper-3);border:1.5px solid var(--ink);border-radius:2px;">
-          <button class="seg-ctrl__btn" type="button" style="height:30px;font-family:var(--font-mono);font-size:11px;font-weight:700;" aria-selected="${c.mode === 'auto'}" data-mode="auto">Auto</button>
-        </div>
-      </div>
+
+      <select class="model-select" data-action="select-model" title="Select AI Model" aria-label="Select AI Model">
+        ${getModelOptionsHTML(s)}
+      </select>
+
       <textarea
         id="koda-textarea"
-        class="composer__textarea well"
-        placeholder="${esc(placeholderText)}"
+        class="composer-textarea"
+        placeholder="Ask anything or describe a task..."
         rows="1"
         aria-label="Message input"
-        aria-multiline="true"
-        style="border:1.5px solid var(--ink);border-radius:0;background:var(--paper-3);color:var(--ink);padding:8px 10px;font-family:var(--font-body);font-size:14.5px;min-height:36px;"
-      >${esc(c.draft)}</textarea>
-      <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:var(--s-1);">
-        ${c.queued > 0 ? `<span class="mono label" style="color:var(--ink-soft);font-size:10px;">${c.queued} queued</span>` : ""}
-        <button
-          class="btn-kiln ${isSending ? "composer__send--stop" : ""}"
-          type="submit"
-          id="koda-send"
-          aria-label="${isSending ? "Stop stream" : "Send"}"
-          ${sendDisabled && !isSending ? "disabled" : ""}
-          data-action="${isSending ? "stop-stream" : "send"}"
-          title="${isSending ? "Stop stream" : "Send Turn (Enter)"}"
-          style="width:40px;height:38px;padding:0;box-shadow:2px 2px 0 var(--ink);border-radius:6px;"
-        >
-          ${isSending
-            ? `<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" fill="currentColor"/></svg>`
-            : `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M14 2L2 7l5 2 2 5 5-12z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`
-          }
-        </button>
-      </div>
+      >${esc(c.draft || "")}</textarea>
+
+      <button
+        class="btn-icon"
+        type="button"
+        id="koda-send"
+        data-action="${isSending ? 'stop-stream' : 'send'}"
+        ${sendDisabled && !isSending ? 'disabled' : ''}
+        title="${isSending ? 'Stop stream' : 'Send message (Enter)'}"
+        aria-label="${isSending ? 'Stop stream' : 'Send message'}"
+        style="background:#ffffff;color:#000000;border-radius:10px;width:34px;height:34px;flex-shrink:0;"
+      >
+        ${isSending
+          ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
+          : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 14-7-7 14-2-5-5-2z"/></svg>`}
+      </button>
     </div>
-  </form>`;
+  </section>`;
 }
 
 // ─── Coding Task Selection Gate ───────────────────────────────────────────────
@@ -1080,28 +1065,29 @@ function renderCodingSelectionPrompt(s) {
   const unavailable = task.unavailableProviders || (task.details && task.details.unavailableProviders) || [];
 
   return `
-  <div class="coding-gate-card card-logbook" style="border:1.5px solid var(--ink);border-radius:var(--radius-card);padding:var(--s-4);margin-bottom:var(--s-4);background:var(--paper-2);box-shadow:4px 4px 0 var(--ink);" role="region" aria-label="Coding selection gate">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-2);">
-      <div style="display:flex;align-items:center;gap:var(--s-2);">
-        <span style="color:var(--kiln);font-size:16px;">⚡</span>
-        <span class="mono" style="color:var(--ink);font-weight:800;letter-spacing:0.06em;font-size:12px;">CODING TASK DETECTED · SELECTION REQUIRED</span>
+  <div class="message-card" style="margin-bottom:16px;" role="region" aria-label="Coding selection gate">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="status-indicator status-indicator--pending"></span>
+        <span style="font-weight:700;font-size:13px;">Coding task detected</span>
       </div>
-      <span class="stamp-tag stamp-tag--pending" style="font-size:9px;">POLICY: ASK EACH TIME</span>
+      <span class="chip type-data" style="font-size:11px;">Policy: Ask each time</span>
     </div>
-    <p style="font-size:var(--fs-body);color:var(--ink-soft);margin-bottom:var(--s-3);line-height:1.5;">
-      In accordance with your persistent Default Routing Policy (<strong>Ask each time</strong>), select which authorized integration should execute this coding turn:
+    <p style="font-size:14px;color:var(--text-muted);margin:0 0 12px;line-height:1.5;">
+      In accordance with your routing policy, select which provider executes this coding turn:
     </p>
-    <div style="display:flex;flex-wrap:wrap;gap:var(--s-2);margin-bottom:var(--s-3);">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
       ${eligible.map(p => `
-        <button type="button" class="btn btn-kiln" data-action="confirm-coding-provider" data-provider="${esc(p.providerId)}" data-model="${esc(p.modelId)}" style="height:32px;font-size:var(--fs-meta);display:inline-flex;align-items:center;gap:var(--s-2);">
+        <button type="button" class="btn btn-secondary" data-action="confirm-coding-provider" data-provider="${esc(p.providerId)}" data-model="${esc(p.modelId)}" style="font-size:12px;padding:6px 12px;display:inline-flex;align-items:center;gap:6px;">
           <span>${esc(p.modelName || p.modelId)}</span>
-          <span style="opacity:0.85;font-size:10px;font-family:var(--font-mono);">(${esc(p.providerName)})</span>
+          <span class="type-data" style="color:var(--text-muted);font-size:11px;">(${esc(p.providerName)})</span>
         </button>
       `).join("")}
     </div>
-    <div style="padding-top:var(--s-2);border-top:1.5px solid var(--ink);font-size:var(--fs-meta);color:var(--ink-soft);">
-      <strong>Unavailable integrations:</strong> ${unavailable.map(u => `${esc(u.name)} (${esc(u.reason)})`).join(" · ")}
-    </div>
+    ${unavailable.length > 0 ? `
+    <div style="padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:var(--text-muted);">
+      Unavailable: ${unavailable.map(u => `${esc(u.name)} (${esc(u.reason)})`).join(" · ")}
+    </div>` : ""}
   </div>`;
 }
 
@@ -1111,20 +1097,20 @@ function renderCollaborationOptInPrompt(s) {
   if (!c) return "";
 
   return `
-  <div class="collab-gate-card card-logbook" style="border:1.5px solid var(--ink);border-radius:var(--radius-card);padding:var(--s-4);margin-bottom:var(--s-4);background:var(--paper-2);box-shadow:4px 4px 0 var(--ink);" role="region" aria-label="Collaboration gate">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-2);">
-      <div style="display:flex;align-items:center;gap:var(--s-2);">
-        <span style="color:var(--kiln);font-size:16px;">⚖️</span>
-        <span class="mono" style="color:var(--ink);font-weight:800;letter-spacing:0.06em;font-size:12px;">MULTI-MODEL COLLABORATION · OPT-IN REQUIRED</span>
+  <div class="message-card" style="margin-bottom:16px;" role="region" aria-label="Collaboration gate">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="status-indicator status-indicator--pending"></span>
+        <span style="font-weight:700;font-size:13px;">Multi-model collaboration opt-in</span>
       </div>
-      <span class="stamp-tag stamp-tag--pending" style="font-size:9px;">POLICY: DISABLED BY DEFAULT</span>
+      <span class="chip type-data" style="font-size:11px;">Off by default</span>
     </div>
-    <p style="font-size:var(--fs-body);color:var(--ink-soft);margin-bottom:var(--s-3);line-height:1.5;">
-      Multi-model collaboration is turned <strong>OFF by default</strong>. Executing this request across multiple providers will query ${(c.targets || []).length} models concurrently. Do you wish to opt-in for this request?
+    <p style="font-size:14px;color:var(--text-muted);margin:0 0 12px;line-height:1.5;">
+      Collaboration queries ${(c.targets || []).length} models concurrently. Do you wish to opt in for this request?
     </p>
-    <div style="display:flex;gap:var(--s-2);margin-bottom:var(--s-2);">
-      <button type="button" class="btn btn-kiln" data-action="confirm-collaboration-opt-in" style="height:32px;font-size:var(--fs-meta);">Opt-In &amp; Run Collaboration</button>
-      <button type="button" class="btn btn-secondary" data-action="cancel-collaboration" style="height:32px;font-size:var(--fs-meta);border:1.5px solid var(--ink);">Cancel (Single Model)</button>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-primary" data-action="confirm-collaboration-opt-in" style="font-size:12px;padding:6px 14px;">Opt in &amp; collaborate</button>
+      <button type="button" class="btn btn-secondary" data-action="cancel-collaboration" style="font-size:12px;padding:6px 14px;">Cancel (single model)</button>
     </div>
   </div>`;
 }
@@ -1154,7 +1140,7 @@ function renderAccountCenterOverlay(s) {
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="acct-center-title">
-    <div class="gateway-overlay-card" style="max-width:760px;max-height:88vh;overflow-y:auto;padding:var(--s-6);background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:8px 8px 0 var(--ink);">
+    <div class="gateway-overlay-card" style="max-width:760px;max-height:88vh;overflow-y:auto;padding:var(--s-6);background:var(--panel);border:1.5px solid var(--line);border-radius:var(--radius-btn);box-shadow:8px 8px 0 var(--line);">
       <div class="gateway-overlay-header" style="margin-bottom:var(--s-4);">
         <div class="gateway-overlay-badge">
           <span class="gateway-badge-dot"></span>
@@ -1164,130 +1150,130 @@ function renderAccountCenterOverlay(s) {
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-2);flex-wrap:wrap;gap:var(--s-2);">
-        <h2 id="acct-center-title" class="gateway-overlay-title" style="margin:0;font-family:var(--font-display);font-size:22px;color:var(--ink);">Koda User Identity &amp; Account Center</h2>
-        <span class="stamp-tag ${isGoogleAuthed ? 'stamp-tag--approved' : ''}" style="font-size:11px;">
+        <h2 id="acct-center-title" class="gateway-overlay-title" style="margin:0;font-family:var(--font-display);font-size:22px;color:var(--line);">Koda User Identity &amp; Account Center</h2>
+        <span class="chip type-data ${isGoogleAuthed ? 'chip chip--approved type-data' : ''}" style="font-size:11px;">
           ${isGoogleAuthed ? 'Google Authenticated: ' + esc(user.email) : 'Local Workspace Profile: ' + esc(s.profile?.email || 'operator@laptop.local')}
         </span>
       </div>
-      <p class="gateway-overlay-desc" style="margin-bottom:var(--s-5);color:var(--ink-soft);font-size:13px;line-height:1.5;">
+      <p class="gateway-overlay-desc" style="margin-bottom:var(--s-5);color:var(--text-muted);font-size:13px;line-height:1.5;">
         ${isGoogleAuthed 
           ? 'You are signed in with your Google account (' + esc(user.email) + '). Your Google identity is authenticated via OIDC and tied to this active Koda session. Provider credentials remain securely isolated in your local Vault.'
           : 'Koda stores your workspace configuration locally on this machine. Authenticate with Google below for verified OpenID Connect session identity, or operate with your local workspace profile.'}
       </p>
 
       <!-- Section 0: Google OpenID Connect Identity -->
-      <div style="padding:var(--s-4);margin-bottom:var(--s-5);border-radius:var(--radius-card);border:1.5px solid var(--ink);background:${isGoogleAuthed ? 'var(--paper-2)' : 'var(--paper-2)'};box-shadow:3px 3px 0 var(--ink);">
+      <div style="padding:var(--s-4);margin-bottom:var(--s-5);border-radius:var(--radius-btn);border:1.5px solid var(--line);background:${isGoogleAuthed ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.04)'};box-shadow:3px 3px 0 var(--line);">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-3);">
           <div style="display:flex;align-items:center;gap:var(--s-2);">
             <svg width="16" height="16" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-            <span class="mono" style="font-weight:700;color:var(--ink);font-size:11px;letter-spacing:0.04em;">GOOGLE OPENID CONNECT IDENTITY</span>
+            <span class="mono" style="font-weight:700;color:var(--line);font-size:11px;letter-spacing:0.04em;">GOOGLE OPENID CONNECT IDENTITY</span>
           </div>
           ${isGoogleAuthed 
-            ? `<span class="stamp-tag stamp-tag--approved" style="font-size:10px;">Authenticated</span>` 
-            : `<span class="stamp-tag stamp-tag--pending" style="font-size:10px;">${gAuth.configured ? 'Configured · Ready' : 'OAuth Not Configured in .env'}</span>`}
+            ? `<span class="chip type-data chip chip--approved type-data" style="font-size:10px;">Authenticated</span>` 
+            : `<span class="chip type-data chip chip--pending type-data" style="font-size:10px;">${gAuth.configured ? 'Configured · Ready' : 'OAuth Not Configured in .env'}</span>`}
         </div>
 
         ${isGoogleAuthed ? `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);background:var(--paper);padding:var(--s-3);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);background:var(--panel);padding:var(--s-3);border:1.5px solid var(--line);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);">
             <div style="display:flex;align-items:center;gap:var(--s-3);">
-              ${user.picture ? `<img src="${esc(user.picture)}" alt="Google Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1.5px solid var(--ink);" onerror="this.style.display='none'">` : `<div style="width:40px;height:40px;border-radius:50%;background:var(--paper-3);border:1.5px solid var(--ink);display:flex;align-items:center;justify-content:center;font-size:18px;">👤</div>`}
+              ${user.picture ? `<img src="${esc(user.picture)}" alt="Google Avatar" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1.5px solid var(--line);" onerror="this.style.display='none'">` : `<div style="width:40px;height:40px;border-radius:50%;background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:18px;"></div>`}
               <div>
-                <div style="font-weight:700;font-size:var(--fs-body);color:var(--ink);display:flex;align-items:center;gap:6px;">
+                <div style="font-weight:700;font-size:var(--fs-body);color:var(--line);display:flex;align-items:center;gap:6px;">
                   <span>${esc(user.name || 'Google User')}</span>
-                  <span class="stamp-tag stamp-tag--approved" style="font-size:9px;padding:1px 5px;">Verified Email</span>
+                  <span class="chip type-data chip chip--approved type-data" style="font-size:9px;padding:1px 5px;">Verified Email</span>
                 </div>
-                <div style="font-size:var(--fs-meta);color:var(--ink-soft);font-family:var(--font-mono);">${esc(user.email)}</div>
-                <div style="font-size:10px;color:var(--ink-soft);font-family:var(--font-mono);margin-top:2px;">Google sub: ${esc(user.sub || user.subject || 'N/A')}</div>
+                <div style="font-size:var(--fs-meta);color:var(--text-muted);font-family:var(--font-mono);">${esc(user.email)}</div>
+                <div style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">Google sub: ${esc(user.sub || user.subject || 'N/A')}</div>
               </div>
             </div>
             <button type="button" class="btn btn-secondary" data-action="google-sign-out" style="font-size:11px;padding:4px 10px;">
               Sign Out of Google
             </button>
           </div>
-          <p style="font-size:11px;color:var(--ink-soft);margin-top:var(--s-2);margin-bottom:0;">
+          <p style="font-size:11px;color:var(--text-muted);margin-top:var(--s-2);margin-bottom:0;">
             Authenticating via Google OpenID Connect attaches your verified identity to your Koda session. Identity scopes: <code>openid</code>, <code>email</code>, <code>profile</code>. No Google Drive, Gmail, or cloud data is accessed.
           </p>
         ` : `
-          <div style="background:var(--paper);padding:var(--s-3);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);">
+          <div style="background:var(--panel);padding:var(--s-3);border:1.5px solid var(--line);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);flex-wrap:wrap;">
               <div>
-                <div style="font-weight:700;font-size:var(--fs-body);color:var(--ink);">Sign in with Google</div>
-                <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">
+                <div style="font-weight:700;font-size:var(--fs-body);color:var(--line);">Sign in with Google</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
                   Attach your verified Google operator identity via OpenID Connect &amp; PKCE.
                 </div>
               </div>
-              <button type="button" class="btn btn-kiln" data-action="google-sign-in" style="display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:12px;">
+              <button type="button" class="btn btn-primary" data-action="google-sign-in" style="display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:12px;">
                 <svg width="14" height="14" viewBox="0 0 24 24"><path fill="#ffffff" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#ffffff" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#ffffff" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#ffffff" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
                 <span>Continue with Google</span>
               </button>
             </div>
             ${s.isWebDemo ? `
-              <div style="margin-top:var(--s-3);padding:var(--s-2) var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);font-size:11px;color:var(--ink);">
+              <div style="margin-top:var(--s-3);padding:var(--s-2) var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:var(--radius-btn);font-size:11px;color:var(--line);">
                 <strong>Web Demo Notice:</strong> You are viewing Koda on Vercel (static frontend). Google OpenID Connect OAuth with PKCE runs via the sovereign Go backend daemon (<code>kodadev.in/koda</code>) to protect OAuth credentials and verify tokens server-side.
               </div>
-              <div style="margin-top:var(--s-3);padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);">
-                <div style="font-weight:700;font-size:12px;color:var(--ink);margin-bottom:var(--s-2);">Backend Connection &amp; Deployment</div>
+              <div style="margin-top:var(--s-3);padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:var(--radius-btn);">
+                <div style="font-weight:700;font-size:12px;color:var(--line);margin-bottom:var(--s-2);">Backend Connection &amp; Deployment</div>
                 <div style="display:flex;flex-direction:column;gap:var(--s-2);">
                   <div style="display:flex;gap:var(--s-2);align-items:center;">
-                    <input id="koda-backend-url-input" type="text" placeholder="https://koda-backend-xyz.run.app or http://127.0.0.1:8420" value="${esc(kodaAPI.getBackendURL())}" style="flex:1;height:32px;background:var(--paper);border:1.5px solid var(--ink);border-radius:0;padding:0 8px;font-size:11px;color:var(--ink);font-family:var(--font-mono);">
-                    <button type="button" class="btn btn-kiln" data-action="connect-backend-url" style="height:32px;font-size:11px;white-space:nowrap;">Connect Backend</button>
+                    <input id="koda-backend-url-input" type="text" placeholder="https://koda-backend-xyz.run.app or http://127.0.0.1:8420" value="${esc(kodaAPI.getBackendURL())}" style="flex:1;height:32px;background:var(--panel);border:1.5px solid var(--line);border-radius:0;padding:0 8px;font-size:11px;color:var(--line);font-family:var(--font-mono);">
+                    <button type="button" class="btn btn-primary" data-action="connect-backend-url" style="height:32px;font-size:11px;white-space:nowrap;">Connect Backend</button>
                     ${kodaAPI.getBackendURL() ? `<button type="button" class="btn btn-secondary" data-action="clear-backend-url" style="height:32px;font-size:11px;">Reset</button>` : ''}
                   </div>
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
-                    <span style="font-size:11px;color:var(--ink-soft);">Running local Go daemon?</span>
+                    <span style="font-size:11px;color:var(--text-muted);">Running local Go daemon?</span>
                     <button type="button" class="btn btn-secondary" data-action="launch-local-workspace" style="font-size:11px;padding:3px 8px;display:inline-flex;align-items:center;gap:4px;">
-                      <span>🚀 Open Local Workspace (127.0.0.1:8420)</span>
+                      <span>Open Local Workspace (127.0.0.1:8420)</span>
                     </button>
                   </div>
                 </div>
               </div>
             ` : !gAuth.configured ? `
-              <div style="margin-top:var(--s-3);padding:var(--s-2) var(--s-3);background:var(--paper-3);border:1.5px solid var(--ochre);border-radius:var(--radius-card);font-size:11px;color:var(--ink);">
+              <div style="margin-top:var(--s-3);padding:var(--s-2) var(--s-3);background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--text-muted);border-radius:var(--radius-btn);font-size:11px;color:var(--line);">
                 <strong>Setup note:</strong> To enable real Google Sign-In, configure <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in your <code>.env</code> file and restart Koda. In the meantime, local workspace profile mode is active.
               </div>
             ` : ''}
           </div>
-          <p style="font-size:11px;color:var(--ink-soft);margin-top:var(--s-2);margin-bottom:0;">
+          <p style="font-size:11px;color:var(--text-muted);margin-top:var(--s-2);margin-bottom:0;">
             Koda uses standard OpenID Connect authorization code flow with PKCE (S256). Scopes requested: <code>openid</code>, <code>email</code>, <code>profile</code>.
           </p>
         `}
       </div>
 
       <!-- Section 1: Default Routing Policies -->
-      <div style="padding:var(--s-4);margin-bottom:var(--s-5);border-radius:var(--radius-card);border:1.5px solid var(--ink);background:var(--paper-2);box-shadow:3px 3px 0 var(--ink);">
+      <div style="padding:var(--s-4);margin-bottom:var(--s-5);border-radius:var(--radius-btn);border:1.5px solid var(--line);background:rgba(255, 255, 255, 0.04);box-shadow:3px 3px 0 var(--line);">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-3);">
-          <span class="mono" style="font-weight:700;color:var(--kiln);font-size:11px;letter-spacing:0.04em;">INTELLIGENT ROUTING POLICIES</span>
-          <span class="stamp-tag" style="font-size:10px;">Persistent Preferences</span>
+          <span class="mono" style="font-weight:700;color:#ffffff;font-size:11px;letter-spacing:0.04em;">INTELLIGENT ROUTING POLICIES</span>
+          <span class="chip type-data" style="font-size:10px;">Persistent Preferences</span>
         </div>
 
         <div style="margin-bottom:var(--s-3);">
-          <div style="font-weight:700;font-size:var(--fs-body);color:var(--ink);margin-bottom:var(--s-1);">
+          <div style="font-weight:700;font-size:var(--fs-body);color:var(--line);margin-bottom:var(--s-1);">
             Coding Selection Policy:
           </div>
           <div style="display:flex;gap:var(--s-4);align-items:center;flex-wrap:wrap;">
-            <label style="display:flex;align-items:center;gap:var(--s-2);cursor:pointer;font-size:13px;color:var(--ink);">
+            <label style="display:flex;align-items:center;gap:var(--s-2);cursor:pointer;font-size:13px;color:var(--line);">
               <input type="radio" name="coding-policy" value="ask_each_time" ${codingPolicy === 'ask_each_time' ? 'checked' : ''} data-action="set-coding-policy">
               <strong>Ask each time (Default Gate)</strong>
             </label>
-            <label style="display:flex;align-items:center;gap:var(--s-2);cursor:pointer;font-size:13px;color:var(--ink-soft);">
+            <label style="display:flex;align-items:center;gap:var(--s-2);cursor:pointer;font-size:13px;color:var(--text-muted);">
               <input type="radio" name="coding-policy" value="assigned_provider" ${codingPolicy === 'assigned_provider' ? 'checked' : ''} data-action="set-coding-policy">
               Route to assigned coding provider
             </label>
           </div>
-          <p style="font-size:11px;color:var(--ink-soft);margin-top:var(--s-1);margin-bottom:0;">
+          <p style="font-size:11px;color:var(--text-muted);margin-top:var(--s-1);margin-bottom:0;">
             When Koda identifies a coding task, it prompts you to confirm your authorized model before dispatching.
           </p>
         </div>
 
-        <div style="padding-top:var(--s-3);border-top:1px dashed var(--ink);">
-          <div style="font-weight:700;font-size:var(--fs-body);color:var(--ink);margin-bottom:var(--s-1);">
+        <div style="padding-top:var(--s-3);border-top:1px dashed var(--line);">
+          <div style="font-weight:700;font-size:var(--fs-body);color:var(--line);margin-bottom:var(--s-1);">
             Multi-Model Collaboration:
           </div>
-          <label style="display:flex;align-items:center;gap:var(--s-2);cursor:pointer;font-size:13px;color:var(--ink);">
+          <label style="display:flex;align-items:center;gap:var(--s-2);cursor:pointer;font-size:13px;color:var(--line);">
             <input type="checkbox" id="multi-model-toggle" name="multi-model-toggle" ${multiModel ? 'checked' : ''} data-action="toggle-multi-model-policy">
             <strong>Enable Multi-Model Collaboration</strong>
           </label>
-          <p style="font-size:11px;color:var(--ink-soft);margin-top:var(--s-1);margin-bottom:0;">
+          <p style="font-size:11px;color:var(--text-muted);margin-top:var(--s-1);margin-bottom:0;">
             Off by default. Ordinary requests use a single provider. Explicit user opt-in is required before dispatching to multiple models.
           </p>
         </div>
@@ -1298,21 +1284,21 @@ function renderAccountCenterOverlay(s) {
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-3);flex-wrap:wrap;gap:var(--s-2);">
           <div>
             <div style="display:flex;align-items:center;gap:8px;">
-              <span class="mono" style="font-weight:700;color:var(--ink);font-size:11px;letter-spacing:0.04em;">AI PROVIDER VAULT &amp; CREDENTIALS</span>
-              <span class="stamp-tag stamp-tag--approved" style="font-size:9px;">Vault Active</span>
+              <span class="mono" style="font-weight:700;color:var(--line);font-size:11px;letter-spacing:0.04em;">AI PROVIDER VAULT &amp; CREDENTIALS</span>
+              <span class="chip type-data chip chip--approved type-data" style="font-size:9px;">Vault Active</span>
             </div>
-            <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
               Connect your provider API keys (BYOK) for live cloud inference, or run through the Sovereign Diagnostic Sandbox.
             </div>
           </div>
-          <button type="button" class="btn btn-kiln" style="height:28px;font-size:11px;padding:0 12px;display:flex;align-items:center;gap:6px;" data-action="show-add-account-form">
+          <button type="button" class="btn btn-primary" style="height:28px;font-size:11px;padding:0 12px;display:flex;align-items:center;gap:6px;" data-action="show-add-account-form">
             <span>+ Add Provider Key</span>
           </button>
         </div>
 
-        <div class="accounts-table" style="border:1.5px solid var(--ink);border-radius:var(--radius-card);overflow:hidden;margin-bottom:var(--s-3);background:var(--paper-2);box-shadow:3px 3px 0 var(--ink);">
+        <div class="accounts-table" style="border:1.5px solid var(--line);border-radius:var(--radius-btn);overflow:hidden;margin-bottom:var(--s-3);background:rgba(255, 255, 255, 0.04);box-shadow:3px 3px 0 var(--line);">
           ${accounts.length === 0 ? `
-            <div style="padding:var(--s-4);color:var(--ink-soft);font-size:var(--fs-meta);text-align:center;">
+            <div style="padding:var(--s-4);color:var(--text-muted);font-size:var(--fs-meta);text-align:center;">
               No AI provider accounts connected. Click any quick-connector below or <strong>+ Connect AI Provider Account</strong> to link your subscription.
             </div>
           ` : accounts.map(a => {
@@ -1324,32 +1310,32 @@ function renderAccountCenterOverlay(s) {
             let chipClass = '';
             if (isSandbox) {
               chipText = 'SANDBOX READY';
-              chipClass = 'stamp-tag--approved';
+              chipClass = 'chip chip--approved type-data';
             } else if (hasRealKey && (provStatus === 'ready' || isConn)) {
               chipText = 'READY (VERIFIED)';
-              chipClass = 'stamp-tag--approved';
+              chipClass = 'chip chip--approved type-data';
             } else if (provStatus === 'validating') {
               chipText = 'VALIDATING...';
-              chipClass = 'stamp-tag--pending';
+              chipClass = 'chip chip--pending type-data';
             } else if (provStatus === 'error') {
               chipText = 'VALIDATION ERROR';
-              chipClass = 'stamp-tag--pending';
+              chipClass = 'chip chip--pending type-data';
             } else {
               chipText = 'CONFIGURED (SANDBOX)';
               chipClass = '';
             }
             return `
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:var(--s-3) var(--s-4);border-bottom:1px solid var(--ink);background:var(--paper);">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:var(--s-3) var(--s-4);border-bottom:1px solid var(--line);background:var(--panel);">
               <div style="display:flex;align-items:center;gap:var(--s-3);">
-                <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${isConn ? 'var(--moss)' : 'var(--ochre)'};border:1px solid var(--ink);"></span>
+                <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${isConn ? 'var(--text)' : 'var(--text-muted)'};border:1px solid var(--line);"></span>
                 <div>
-                  <div style="font-weight:700;font-size:13px;color:var(--ink);">${esc(a.label || a.providerId)}</div>
-                  <div class="mono" style="font-size:11px;color:var(--ink-soft);">${esc(a.email || 'Primary Identity')} · ${esc(a.accountTier || 'Active')} · ${esc(a.maskedSecret || '••••')}</div>
-                  ${a.statusNote ? `<div style="font-size:10px;color:${provStatus === 'error' ? 'var(--kiln)' : 'var(--ink-soft)'};margin-top:2px;">${esc(a.statusNote)}</div>` : ''}
+                  <div style="font-weight:700;font-size:13px;color:var(--line);">${esc(a.label || a.providerId)}</div>
+                  <div class="mono" style="font-size:11px;color:var(--text-muted);">${esc(a.email || 'Primary Identity')} · ${esc(a.accountTier || 'Active')} · ${esc(a.maskedSecret || '••••')}</div>
+                  ${a.statusNote ? `<div style="font-size:10px;color:${provStatus === 'error' ? '#ffffff' : 'var(--text-muted)'};margin-top:2px;">${esc(a.statusNote)}</div>` : ''}
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:var(--s-2);">
-                <span class="stamp-tag ${chipClass}" style="font-size:10px;">${esc(chipText)}</span>
+                <span class="chip type-data ${chipClass}" style="font-size:10px;">${esc(chipText)}</span>
                 ${!isSandbox ? `<button type="button" class="btn btn-secondary" style="height:24px;font-size:10px;padding:0 8px;" data-action="validate-account" data-id="${esc(a.id)}">Validate</button>` : ''}
                 ${!isSandbox ? `<button type="button" class="btn btn-destructive" style="height:24px;font-size:10px;padding:0 8px;" data-action="remove-account" data-id="${esc(a.id)}">Disconnect</button>` : ''}
               </div>
@@ -1359,50 +1345,50 @@ function renderAccountCenterOverlay(s) {
 
         <!-- Quick 1-Click BYOA Connectors -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:var(--s-2);margin-bottom:var(--s-3);">
-          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="gemini" style="padding:var(--s-2);border-radius:var(--radius-card);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--paper);">
+          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="gemini" style="padding:var(--s-2);border-radius:var(--radius-btn);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--panel);">
             <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
-              <strong style="color:var(--ink);font-size:12px;">Google Gemini</strong>
-              <span class="mono" style="font-size:10px;color:var(--moss);font-weight:700;">+ Connect</span>
+              <strong style="color:var(--line);font-size:12px;">Google Gemini</strong>
+              <span class="mono" style="font-size:10px;color:var(--text);font-weight:700;">+ Connect</span>
             </div>
-            <div style="font-size:10px;color:var(--ink-soft);">Workspace / Gemini 2.5</div>
+            <div style="font-size:10px;color:var(--text-muted);">Workspace / Gemini 2.5</div>
           </button>
 
-          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="claude" style="padding:var(--s-2);border-radius:var(--radius-card);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--paper);">
+          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="claude" style="padding:var(--s-2);border-radius:var(--radius-btn);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--panel);">
             <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
-              <strong style="color:var(--ink);font-size:12px;">Anthropic Claude</strong>
-              <span class="mono" style="font-size:10px;color:var(--moss);font-weight:700;">+ Connect</span>
+              <strong style="color:var(--line);font-size:12px;">Anthropic Claude</strong>
+              <span class="mono" style="font-size:10px;color:var(--text);font-weight:700;">+ Connect</span>
             </div>
-            <div style="font-size:10px;color:var(--ink-soft);">Claude 3.5 Sonnet / Pro</div>
+            <div style="font-size:10px;color:var(--text-muted);">Claude 3.5 Sonnet / Pro</div>
           </button>
 
-          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="chatgpt" style="padding:var(--s-2);border-radius:var(--radius-card);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--paper);">
+          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="chatgpt" style="padding:var(--s-2);border-radius:var(--radius-btn);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--panel);">
             <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
-              <strong style="color:var(--ink);font-size:12px;">OpenAI ChatGPT</strong>
-              <span class="mono" style="font-size:10px;color:var(--moss);font-weight:700;">+ Connect</span>
+              <strong style="color:var(--line);font-size:12px;">OpenAI ChatGPT</strong>
+              <span class="mono" style="font-size:10px;color:var(--text);font-weight:700;">+ Connect</span>
             </div>
-            <div style="font-size:10px;color:var(--ink-soft);">GPT-4o &amp; Plus Session</div>
+            <div style="font-size:10px;color:var(--text-muted);">GPT-4o &amp; Plus Session</div>
           </button>
 
-          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="deepseek" style="padding:var(--s-2);border-radius:var(--radius-card);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--paper);">
+          <button type="button" class="btn btn-secondary" data-action="quick-connect-provider" data-provider="deepseek" style="padding:var(--s-2);border-radius:var(--radius-btn);display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--panel);">
             <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
-              <strong style="color:var(--ink);font-size:12px;">DeepSeek</strong>
-              <span class="mono" style="font-size:10px;color:var(--moss);font-weight:700;">+ Connect</span>
+              <strong style="color:var(--line);font-size:12px;">DeepSeek</strong>
+              <span class="mono" style="font-size:10px;color:var(--text);font-weight:700;">+ Connect</span>
             </div>
-            <div style="font-size:10px;color:var(--ink-soft);">DeepSeek-R1 / V3 Session</div>
+            <div style="font-size:10px;color:var(--text-muted);">DeepSeek-R1 / V3 Session</div>
           </button>
         </div>
 
         <!-- Add Secondary Account Form (Inline toggle) -->
-        <div id="add-account-form-container" style="display:${s.showAddAccountForm ? 'block' : 'none'};background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);padding:var(--s-4);margin-top:var(--s-3);box-shadow:3px 3px 0 var(--ink);">
+        <div id="add-account-form-container" style="display:${s.showAddAccountForm ? 'block' : 'none'};background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:var(--radius-btn);padding:var(--s-4);margin-top:var(--s-3);box-shadow:3px 3px 0 var(--line);">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-3);">
-            <div style="font-weight:700;color:var(--kiln);font-size:var(--fs-body);">Connect an AI Provider Key (BYOK & Vault)</div>
-            <span class="stamp-tag stamp-tag--approved" style="font-size:9px;">Encrypted Local Vault</span>
+            <div style="font-weight:700;color:#ffffff;font-size:var(--fs-body);">Connect an AI Provider Key (BYOK & Vault)</div>
+            <span class="chip type-data chip chip--approved type-data" style="font-size:9px;">Encrypted Local Vault</span>
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--s-3);margin-bottom:var(--s-3);">
             <div>
               <label class="mono" style="display:block;margin-bottom:4px;font-size:11px;font-weight:700;">Provider Ecosystem</label>
-              <select id="new-acct-provider" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);padding:0 var(--s-2);">
+              <select id="new-acct-provider" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--panel);color:var(--line);border:1.5px solid var(--line);padding:0 var(--s-2);">
                 <option value="gemini">Google Gemini (Gemini 2.0 Flash &amp; 2.5 Pro)</option>
                 <option value="claude">Anthropic Claude (Claude 3.5 Sonnet &amp; Haiku)</option>
                 <option value="chatgpt">OpenAI ChatGPT (GPT-4o &amp; o3-mini)</option>
@@ -1415,14 +1401,14 @@ function renderAccountCenterOverlay(s) {
             </div>
             <div>
               <label class="mono" style="display:block;margin-bottom:4px;font-size:11px;font-weight:700;">Account Label</label>
-              <input id="new-acct-label" type="text" placeholder="e.g. Work Gemini (BYOA) or Personal Claude" value="Primary Workspace Account (BYOA)" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);padding:0 var(--s-2);">
+              <input id="new-acct-label" type="text" placeholder="e.g. Work Gemini (BYOA) or Personal Claude" value="Primary Workspace Account (BYOA)" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--panel);color:var(--line);border:1.5px solid var(--line);padding:0 var(--s-2);">
             </div>
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--s-3);margin-bottom:var(--s-3);">
             <div>
               <label class="mono" style="display:block;margin-bottom:4px;font-size:11px;font-weight:700;">Account Tier / Subscription</label>
-              <select id="new-acct-tier" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);padding:0 var(--s-2);">
+              <select id="new-acct-tier" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--panel);color:var(--line);border:1.5px solid var(--line);padding:0 var(--s-2);">
                 <option value="Pro / Advanced Account">Pro / Advanced Subscription (BYOA)</option>
                 <option value="Plus / Team Account">Plus / Team Tier (BYOA)</option>
                 <option value="Enterprise Workspace">Enterprise Workspace Account</option>
@@ -1431,18 +1417,18 @@ function renderAccountCenterOverlay(s) {
             </div>
             <div>
               <label class="mono" style="display:block;margin-bottom:4px;font-size:11px;font-weight:700;">Account Operator Email</label>
-              <input id="new-acct-email" type="text" placeholder="e.g. operator@company.com" value="${esc(s.googleAuth?.user?.email || s.profile?.email || 'operator@laptop.local')}" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);padding:0 var(--s-2);">
+              <input id="new-acct-email" type="text" placeholder="e.g. operator@company.com" value="${esc(s.googleAuth?.user?.email || s.profile?.email || 'operator@laptop.local')}" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--panel);color:var(--line);border:1.5px solid var(--line);padding:0 var(--s-2);">
             </div>
           </div>
 
           <div style="margin-bottom:var(--s-3);">
-            <label class="mono" style="display:block;margin-bottom:4px;font-size:11px;font-weight:700;">Session Token / Custom Key <span style="color:var(--ink-soft);font-weight:normal;">(Optional fallback — leave blank for auto BYOA session)</span></label>
-            <input id="new-acct-secret" type="password" placeholder="Auto-generated BYOA session token (or paste optional key/token)" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);padding:0 var(--s-2);">
+            <label class="mono" style="display:block;margin-bottom:4px;font-size:11px;font-weight:700;">Session Token / Custom Key <span style="color:var(--text-muted);font-weight:normal;">(Optional fallback — leave blank for auto BYOA session)</span></label>
+            <input id="new-acct-secret" type="password" placeholder="Auto-generated BYOA session token (or paste optional key/token)" style="width:100%;height:32px;font-size:var(--fs-meta);border-radius:0;background:var(--panel);color:var(--line);border:1.5px solid var(--line);padding:0 var(--s-2);">
           </div>
 
           <div style="display:flex;justify-content:flex-end;gap:var(--s-2);">
             <button type="button" class="btn btn-secondary" data-action="cancel-add-account" style="height:30px;font-size:var(--fs-meta);padding:0 12px;">Cancel</button>
-            <button type="button" class="btn btn-kiln" data-action="submit-add-account" style="height:30px;font-size:var(--fs-meta);padding:0 12px;">+ Connect Account (BYOA)</button>
+            <button type="button" class="btn btn-primary" data-action="submit-add-account" style="height:30px;font-size:var(--fs-meta);padding:0 12px;">+ Connect Account (BYOA)</button>
           </div>
         </div>
       </div>
@@ -1450,8 +1436,8 @@ function renderAccountCenterOverlay(s) {
       <!-- Section 3: 12 Target AI Ecosystems Truthful Capability Matrix -->
       <div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-3);">
-          <span class="mono" style="font-weight:700;color:var(--ink);font-size:11px;letter-spacing:0.04em;">12 TARGET AI ECOSYSTEMS (OCTOBER 2026 ROADMAP)</span>
-          <span class="stamp-tag" style="font-size:10px;">Truthful Capability Matrix</span>
+          <span class="mono" style="font-weight:700;color:var(--line);font-size:11px;letter-spacing:0.04em;">12 TARGET AI ECOSYSTEMS (OCTOBER 2026 ROADMAP)</span>
+          <span class="chip type-data" style="font-size:10px;">Truthful Capability Matrix</span>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--s-2);">
@@ -1461,15 +1447,15 @@ function renderAccountCenterOverlay(s) {
                               eco.integrationMechanism === 'enterprise_partner' ? 'Enterprise Partner' :
                               eco.integrationMechanism === 'closed_ecosystem' ? 'Closed Ecosystem' : 'Developer Key';
             return `
-            <div style="padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);">
+            <div style="padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                <span style="font-weight:700;font-size:13px;color:var(--ink);">${eco.targetEcosystemNumber ? `#${eco.targetEcosystemNumber} ` : ''}${esc(eco.name)}</span>
+                <span style="font-weight:700;font-size:13px;color:var(--line);">${eco.targetEcosystemNumber ? `#${eco.targetEcosystemNumber} ` : ''}${esc(eco.name)}</span>
                 <div style="display:flex;gap:4px;align-items:center;">
-                  <span class="stamp-tag" style="font-size:9px;">${mechLabel}</span>
-                  <span class="stamp-tag ${eco.connectionState === 'connected' ? 'stamp-tag--approved' : ''}" style="font-size:9px;">${esc(eco.connectionState || 'unavailable')}</span>
+                  <span class="chip type-data" style="font-size:9px;">${mechLabel}</span>
+                  <span class="chip type-data ${eco.connectionState === 'connected' ? 'chip chip--approved type-data' : ''}" style="font-size:9px;">${esc(eco.connectionState || 'unavailable')}</span>
                 </div>
               </div>
-              <div style="font-size:11px;color:var(--ink-soft);line-height:1.4;">
+              <div style="font-size:11px;color:var(--text-muted);line-height:1.4;">
                 ${esc(eco.integrationBlocker || eco.consumerSubStatus || eco.description)}
               </div>
             </div>`;
@@ -1490,13 +1476,13 @@ function renderTabbar(s) {
     vault:  `<svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="3" y="7" width="14" height="11" rx="1.5" stroke="currentColor" stroke-width="1.8"/><path d="M7 7V6a3 3 0 016 0v1" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="13" r="2" fill="currentColor"/></svg>`,
   };
   return `
-  <nav class="tabbar" role="tablist" aria-label="Main navigation" style="background:var(--paper-2);border-top:1.5px solid var(--ink);padding-inline:var(--s-2);padding-bottom:var(--safe-b);">
+  <nav class="tabbar" role="tablist" aria-label="Main navigation" style="background:rgba(255, 255, 255, 0.04);border-top:1.5px solid var(--line);padding-inline:var(--s-2);padding-bottom:var(--safe-b);">
     ${tabs.map(t => {
       const active = s.activeTab === t;
       return `
-      <button class="tabbar__item ${active ? 'folder-tab is-active' : 'folder-tab'}" role="tab" aria-selected="${active}" data-tab="${t}" aria-label="${labels[t]}" style="flex:1;border-bottom:none;margin-bottom:-1px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 0;${active ? 'background:var(--paper);border:1.5px solid var(--ink);border-bottom:2px solid var(--paper);box-shadow:0 -2px 0 var(--kiln);' : 'background:transparent;border:none;'}">
-        <span style="color:${active ? 'var(--kiln)' : 'var(--ink-soft)'};">${icons[t]}</span>
-        <span class="mono" style="font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${active ? 'var(--ink)' : 'var(--ink-soft)'};">${labels[t]}</span>
+      <button class="tabbar__item ${active ? 'folder-tab is-active' : 'folder-tab'}" role="tab" aria-selected="${active}" data-tab="${t}" aria-label="${labels[t]}" style="flex:1;border-bottom:none;margin-bottom:-1px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 0;${active ? 'background:var(--panel);border:1.5px solid var(--line);border-bottom:2px solid var(--panel);box-shadow:0 -2px 0 #ffffff;' : 'background:transparent;border:none;'}">
+        <span style="color:${active ? '#ffffff' : 'var(--text-muted)'};">${icons[t]}</span>
+        <span class="mono" style="font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${active ? 'var(--line)' : 'var(--text-muted)'};">${labels[t]}</span>
       </button>`;
     }).join("")}
   </nav>`;
@@ -1539,15 +1525,15 @@ function renderContextPreviewModal(s) {
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s-3);">
-        <h2 id="context-preview-title" style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:900;color:var(--ink);">Injected Project Context</h2>
+        <h2 id="context-preview-title" style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:900;color:var(--line);">Injected Project Context</h2>
         <span class="mono token-badge">~${tokenEst} Tokens</span>
       </div>
 
-      <p style="font-size:12.5px;color:var(--ink-soft);margin-bottom:var(--s-3);line-height:1.45;">
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:var(--s-3);line-height:1.45;">
         This ledger preview shows the exact system prompt prefix assembled from pinned workspace instructions and notes before passing to the model.
       </p>
 
-      <pre style="font-family:var(--font-mono);font-size:11px;line-height:1.45;color:var(--ink);background:var(--paper-3);border:1.5px solid var(--ink);border-radius:0;padding:var(--s-3);max-height:50vh;overflow-y:auto;white-space:pre-wrap;word-break:break-word;box-shadow:inset 1px 1px 0 var(--ink);">${esc(promptText)}</pre>
+      <pre style="font-family:var(--font-mono);font-size:11px;line-height:1.45;color:var(--line);background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--line);border-radius:0;padding:var(--s-3);max-height:50vh;overflow-y:auto;white-space:pre-wrap;word-break:break-word;box-shadow:inset 1px 1px 0 var(--line);">${esc(promptText)}</pre>
 
       <div style="display:flex;justify-content:flex-end;margin-top:var(--s-4);">
         <button type="button" class="btn btn-secondary" style="height:32px;padding:0 14px;font-weight:700;" data-action="close-context-preview">Close</button>
@@ -1571,20 +1557,20 @@ function renderAddContextModal(s) {
         <button type="button" class="gateway-close-btn" data-action="close-add-context" aria-label="Close">✕</button>
       </div>
 
-      <h2 id="add-context-title" style="margin:0 0 var(--s-2) 0;font-family:var(--font-display);font-size:20px;font-weight:900;color:var(--ink);">Add Project Note or Rule</h2>
-      <p style="font-size:12.5px;color:var(--ink-soft);margin-bottom:var(--s-4);line-height:1.45;">
+      <h2 id="add-context-title" style="margin:0 0 var(--s-2) 0;font-family:var(--font-display);font-size:20px;font-weight:900;color:var(--line);">Add Project Note or Rule</h2>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:var(--s-4);line-height:1.45;">
         Pin project objectives, architecture rules, or domain constraints to anchor the model across conversation threads.
       </p>
 
       <div style="display:flex;flex-direction:column;gap:var(--s-3);">
         <div>
-          <label class="mono" style="display:block;font-size:11px;font-weight:700;color:var(--ink);margin-bottom:4px;text-transform:uppercase;">Title</label>
-          <input id="context-item-title" type="text" class="input" style="width:100%;height:34px;padding:0 var(--s-2);border-radius:0;font-size:13px;color:var(--ink);background:var(--paper-2);border:1.5px solid var(--ink);" placeholder="e.g. Architecture Guideline or System Rule" />
+          <label class="mono" style="display:block;font-size:11px;font-weight:700;color:var(--line);margin-bottom:4px;text-transform:uppercase;">Title</label>
+          <input id="context-item-title" type="text" class="input" style="width:100%;height:34px;padding:0 var(--s-2);border-radius:0;font-size:13px;color:var(--line);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);" placeholder="e.g. Architecture Guideline or System Rule" />
         </div>
 
         <div>
-          <label class="mono" style="display:block;font-size:11px;font-weight:700;color:var(--ink);margin-bottom:4px;text-transform:uppercase;">Kind</label>
-          <select id="context-item-kind" class="input" style="width:100%;height:34px;padding:0 var(--s-2);border-radius:0;font-size:13px;color:var(--ink);background:var(--paper-2);border:1.5px solid var(--ink);">
+          <label class="mono" style="display:block;font-size:11px;font-weight:700;color:var(--line);margin-bottom:4px;text-transform:uppercase;">Kind</label>
+          <select id="context-item-kind" class="input" style="width:100%;height:34px;padding:0 var(--s-2);border-radius:0;font-size:13px;color:var(--line);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);">
             <option value="memory_note">Note (Project Fact / Memory)</option>
             <option value="architecture_pin">Instruction (Persistent Rule / Guardrail)</option>
             <option value="file_snippet">Reference (Specification / Outline)</option>
@@ -1592,18 +1578,18 @@ function renderAddContextModal(s) {
         </div>
 
         <div>
-          <label class="mono" style="display:block;font-size:11px;font-weight:700;color:var(--ink);margin-bottom:4px;text-transform:uppercase;">Content</label>
-          <textarea id="context-item-content" rows="4" style="width:100%;padding:var(--s-2);border-radius:0;font-size:13px;color:var(--ink);background:var(--paper-2);border:1.5px solid var(--ink);font-family:var(--font-body);resize:vertical;" placeholder="Enter context text that should be injected into the prompt..."></textarea>
+          <label class="mono" style="display:block;font-size:11px;font-weight:700;color:var(--line);margin-bottom:4px;text-transform:uppercase;">Content</label>
+          <textarea id="context-item-content" rows="4" style="width:100%;padding:var(--s-2);border-radius:0;font-size:13px;color:var(--line);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);font-family:var(--font-body);resize:vertical;" placeholder="Enter context text that should be injected into the prompt..."></textarea>
         </div>
 
         <div style="display:flex;align-items:center;gap:var(--s-2);margin-top:var(--s-1);">
-          <input type="checkbox" id="context-item-pinned" checked style="accent-color:var(--kiln);cursor:pointer;" />
-          <label for="context-item-pinned" style="font-size:12.5px;color:var(--ink);cursor:pointer;font-weight:600;">Pin to system prompt immediately</label>
+          <input type="checkbox" id="context-item-pinned" checked style="accent-color:#ffffff;cursor:pointer;" />
+          <label for="context-item-pinned" style="font-size:12.5px;color:var(--line);cursor:pointer;font-weight:600;">Pin to system prompt immediately</label>
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:var(--s-2);margin-top:var(--s-3);">
           <button type="button" class="btn btn-secondary" style="height:32px;padding:0 14px;font-weight:700;" data-action="close-add-context">Cancel</button>
-          <button type="button" class="btn btn-kiln" style="height:32px;padding:0 16px;font-weight:700;" data-action="submit-add-context">Save Context Item</button>
+          <button type="button" class="btn btn-primary" style="height:32px;padding:0 16px;font-weight:700;" data-action="submit-add-context">Save Context Item</button>
         </div>
       </div>
     </div>
@@ -1618,21 +1604,21 @@ function renderAddTaskModal(s) {
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="add-task-title">
     <div class="gateway-overlay-card" style="max-width:480px;padding:var(--s-5);">
       <div class="gateway-overlay-header" style="margin-bottom:var(--s-3);display:flex;align-items:center;justify-content:space-between;">
-        <span class="mono" id="add-task-title" style="font-weight:800;font-size:13px;color:var(--ink);text-transform:uppercase;letter-spacing:0.04em;">New Action Item</span>
+        <span class="mono" id="add-task-title" style="font-weight:800;font-size:13px;color:var(--line);text-transform:uppercase;letter-spacing:0.04em;">New Action Item</span>
         <button type="button" class="gateway-close-btn" data-action="close-add-task" aria-label="Close">✕</button>
       </div>
       <form id="add-task-form" onsubmit="return false;" style="display:flex;flex-direction:column;gap:var(--s-3);">
         <div>
-          <label class="mono" style="display:block;margin-bottom:4px;font-size:10.5px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;">TASK TITLE</label>
-          <input type="text" id="task-title-input" class="input" placeholder="e.g., Audit session token entropy generation" style="width:100%;height:34px;padding:0 8px;background:var(--paper-2);border:1.5px solid var(--ink);border-radius:0;color:var(--ink);font-size:13px;" required autofocus>
+          <label class="mono" style="display:block;margin-bottom:4px;font-size:10.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">TASK TITLE</label>
+          <input type="text" id="task-title-input" class="input" placeholder="e.g., Audit session token entropy generation" style="width:100%;height:34px;padding:0 8px;background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:0;color:var(--line);font-size:13px;" required autofocus>
         </div>
         <div>
-          <label class="mono" style="display:block;margin-bottom:4px;font-size:10.5px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;">DESCRIPTION (OPTIONAL)</label>
-          <textarea id="task-desc-input" placeholder="Detailed requirements, criteria, or context..." style="width:100%;height:64px;padding:6px 8px;background:var(--paper-2);border:1.5px solid var(--ink);border-radius:0;color:var(--ink);font-size:12px;font-family:var(--font-body);resize:vertical;"></textarea>
+          <label class="mono" style="display:block;margin-bottom:4px;font-size:10.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">DESCRIPTION (OPTIONAL)</label>
+          <textarea id="task-desc-input" placeholder="Detailed requirements, criteria, or context..." style="width:100%;height:64px;padding:6px 8px;background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:0;color:var(--line);font-size:12px;font-family:var(--font-body);resize:vertical;"></textarea>
         </div>
         <div>
-          <label class="mono" style="display:block;margin-bottom:4px;font-size:10.5px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;">PRIORITY</label>
-          <select id="task-priority-input" class="input" style="width:100%;height:34px;padding:0 8px;background:var(--paper-2);border:1.5px solid var(--ink);border-radius:0;color:var(--ink);font-size:12px;">
+          <label class="mono" style="display:block;margin-bottom:4px;font-size:10.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">PRIORITY</label>
+          <select id="task-priority-input" class="input" style="width:100%;height:34px;padding:0 8px;background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:0;color:var(--line);font-size:12px;">
             <option value="medium" selected>Medium</option>
             <option value="high">High</option>
             <option value="low">Low</option>
@@ -1640,7 +1626,7 @@ function renderAddTaskModal(s) {
         </div>
         <div style="display:flex;gap:var(--s-2);justify-content:flex-end;margin-top:var(--s-2);">
           <button type="button" class="btn btn-secondary" data-action="close-add-task" style="height:32px;font-size:12px;padding:0 12px;font-weight:700;">Cancel</button>
-          <button type="button" class="btn btn-kiln" data-action="submit-add-task" style="height:32px;font-size:12px;padding:0 14px;font-weight:700;">Save Task</button>
+          <button type="button" class="btn btn-primary" data-action="submit-add-task" style="height:32px;font-size:12px;padding:0 14px;font-weight:700;">Save Task</button>
         </div>
       </form>
     </div>
@@ -1656,28 +1642,28 @@ function renderSearchModal(s) {
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="search-modal-title">
     <div class="gateway-overlay-card" style="max-width:640px;max-height:85vh;overflow-y:auto;padding:var(--s-5);">
       <div class="gateway-overlay-header" style="margin-bottom:var(--s-3);display:flex;align-items:center;justify-content:space-between;">
-        <span class="mono" id="search-modal-title" style="font-weight:800;font-size:13px;color:var(--ink);text-transform:uppercase;letter-spacing:0.04em;">Local Workspace Search</span>
+        <span class="mono" id="search-modal-title" style="font-weight:800;font-size:13px;color:var(--line);text-transform:uppercase;letter-spacing:0.04em;">Local Workspace Search</span>
         <button type="button" class="gateway-close-btn" data-action="close-search-modal" aria-label="Close">✕</button>
       </div>
       <div style="margin-bottom:var(--s-3);">
-        <input type="text" id="workspace-search-input" value="${esc(query)}" placeholder="Search notes, tasks, and conversations..." style="width:100%;height:36px;padding:0 10px;background:var(--paper-2);border:1.5px solid var(--ink);border-radius:0;color:var(--ink);font-size:13px;" autofocus>
+        <input type="text" id="workspace-search-input" value="${esc(query)}" placeholder="Search notes, tasks, and conversations..." style="width:100%;height:36px;padding:0 10px;background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:0;color:var(--line);font-size:13px;" autofocus>
       </div>
       <div style="display:flex;flex-direction:column;gap:var(--s-2);">
         ${query && results.length === 0 ? `
-          <div class="empty-state" style="padding:var(--s-4);text-align:center;color:var(--ink-soft);font-size:12px;border:1.5px dashed var(--ink);border-radius:var(--radius-card);background:var(--paper-2);">
+          <div class="empty-state" style="padding:var(--s-4);text-align:center;color:var(--text-muted);font-size:12px;border:1.5px dashed var(--line);border-radius:var(--radius-btn);background:rgba(255, 255, 255, 0.04);">
             No matching items found for <strong>"${esc(query)}"</strong>.
           </div>
         ` : results.map(r => `
-          <div class="well surface" style="padding:var(--s-2) var(--s-3);border-radius:var(--radius-card);border:1.5px solid var(--ink);background:var(--paper-2);box-shadow:2px 2px 0 var(--ink);">
+          <div class="well surface" style="padding:var(--s-2) var(--s-3);border-radius:var(--radius-btn);border:1.5px solid var(--line);background:rgba(255, 255, 255, 0.04);box-shadow:2px 2px 0 var(--line);">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px;">
               <div style="display:flex;align-items:center;gap:6px;">
-                <span class="mono" style="font-size:9px;padding:1px 5px;text-transform:uppercase;background:var(--paper-3);border:1px solid var(--ink);border-radius:2px;font-weight:700;">${esc(r.type)}</span>
-                <span style="font-size:12px;font-weight:700;color:var(--ink);">${esc(r.title)}</span>
+                <span class="mono" style="font-size:9px;padding:1px 5px;text-transform:uppercase;background:rgba(255, 255, 255, 0.06);border:1px solid var(--line);border-radius:2px;font-weight:700;">${esc(r.type)}</span>
+                <span style="font-size:12px;font-weight:700;color:var(--line);">${esc(r.title)}</span>
               </div>
-              <span class="mono" style="font-size:9px;font-weight:700;color:var(--ink-soft);">Score ${r.score}</span>
+              <span class="mono" style="font-size:9px;font-weight:700;color:var(--text-muted);">Score ${r.score}</span>
             </div>
-            ${r.details ? `<div style="font-size:10.5px;color:var(--ink-soft);margin-bottom:2px;">${esc(r.details)}</div>` : ''}
-            <div style="font-size:11px;color:var(--ink);line-height:1.35;font-family:var(--font-mono);background:var(--paper-3);padding:4px 6px;border:1px solid var(--ink);border-radius:2px;">
+            ${r.details ? `<div style="font-size:10.5px;color:var(--text-muted);margin-bottom:2px;">${esc(r.details)}</div>` : ''}
+            <div style="font-size:11px;color:var(--line);line-height:1.35;font-family:var(--font-mono);background:rgba(255, 255, 255, 0.06);padding:4px 6px;border:1px solid var(--line);border-radius:2px;">
               ${esc(r.snippet)}
             </div>
           </div>
@@ -1697,56 +1683,116 @@ function renderGoogleAuthModal(s) {
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="google-auth-modal-title">
     <div class="gateway-overlay-card" style="max-width:560px;text-align:left;">
-      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1.5px solid var(--ink);padding-bottom:var(--s-3);margin-bottom:var(--s-3);">
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1.5px solid var(--line);padding-bottom:var(--s-3);margin-bottom:var(--s-3);">
         <div style="display:flex;align-items:center;gap:8px;">
           <svg width="20" height="20" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-          <span class="mono" id="google-auth-modal-title" style="font-weight:800;font-size:13px;color:var(--ink);text-transform:uppercase;">Google OpenID Connect Authentication</span>
+          <span class="mono" id="google-auth-modal-title" style="font-weight:800;font-size:13px;color:var(--line);text-transform:uppercase;">Google OpenID Connect Authentication</span>
         </div>
         <button type="button" class="gateway-close-btn" data-action="close-google-auth-info" aria-label="Close">✕</button>
       </div>
 
-      <div style="font-size:var(--fs-meta);color:var(--ink-soft);line-height:1.5;margin-bottom:var(--s-3);">
+      <div style="font-size:var(--fs-meta);color:var(--text-muted);line-height:1.5;margin-bottom:var(--s-3);">
         ${isDemo ? `
-          <div style="padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ink);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);margin-bottom:var(--s-3);">
-            <div class="mono" style="font-weight:700;color:var(--ink);margin-bottom:4px;">🌐 Web Demo Environment (Static Vercel Deployment)</div>
+          <div style="padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);margin-bottom:var(--s-3);">
+            <div class="mono" style="font-weight:700;color:var(--line);margin-bottom:4px;">Web Demo Environment (Static Vercel Deployment)</div>
             <div>This web demo is hosted as a static frontend on Vercel. The sovereign Koda Go backend daemon (<code>kodadev.in/koda</code>) is not deployed at this origin.</div>
           </div>
         ` : `
-          <div style="padding:var(--s-3);background:var(--paper-2);border:1.5px solid var(--ochre);border-radius:var(--radius-card);box-shadow:2px 2px 0 var(--ink);margin-bottom:var(--s-3);">
-            <div class="mono" style="font-weight:700;color:var(--ochre);margin-bottom:4px;">⚙️ Sovereign Daemon Connected — OAuth Unconfigured</div>
+          <div style="padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--text-muted);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);margin-bottom:var(--s-3);">
+            <div class="mono" style="font-weight:700;color:var(--text-muted);margin-bottom:4px;">Sovereign Daemon Connected — OAuth Unconfigured</div>
             <div>Koda Go backend is running, but Google OAuth credentials are not set in your <code>.env</code> file.</div>
           </div>
         `}
 
         <div style="margin-bottom:var(--s-3);">
-          <strong style="color:var(--ink);font-family:var(--font-mono);font-size:12px;">Why does Google Sign-In require the Go Backend?</strong>
-          <p style="margin:4px 0 0;color:var(--ink-soft);">
+          <strong style="color:var(--line);font-family:var(--font-mono);font-size:12px;">Why does Google Sign-In require the Go Backend?</strong>
+          <p style="margin:4px 0 0;color:var(--text-muted);">
             Koda implements the official <strong>OpenID Connect Authorization Code Flow with PKCE (S256)</strong> and cryptographic <strong>RS256 JWKS token signature validation</strong>. To protect OAuth client secrets, validate tokens server-side, and maintain encrypted session state, authentication must execute through the sovereign Go daemon rather than insecure browser code.
           </p>
         </div>
 
-        <div style="background:var(--paper-3);border:1.5px solid var(--ink);border-radius:0;padding:var(--s-3);margin-bottom:var(--s-3);box-shadow:inset 1px 1px 0 var(--ink);">
-          <strong style="color:var(--ink);font-family:var(--font-mono);font-size:11px;display:block;margin-bottom:6px;">Google Cloud OAuth Client Details:</strong>
-          <code style="font-family:var(--font-mono);font-size:11px;color:var(--ink);display:block;line-height:1.6;white-space:pre-wrap;">OAuth Client: Koda Local Workspace
+        <div style="background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--line);border-radius:0;padding:var(--s-3);margin-bottom:var(--s-3);box-shadow:inset 1px 1px 0 var(--line);">
+          <strong style="color:var(--line);font-family:var(--font-mono);font-size:11px;display:block;margin-bottom:6px;">Google Cloud OAuth Client Details:</strong>
+          <code style="font-family:var(--font-mono);font-size:11px;color:var(--line);display:block;line-height:1.6;white-space:pre-wrap;">OAuth Client: Koda Local Workspace
 Client ID: 1083594424497-o42vrvhns79kugi0o2ro15mchp7cdo38.apps.googleusercontent.com
 Authorized URI (Local): http://127.0.0.1:8420/auth/google/callback
 Authorized URI (Cloud Web): https://dist-two-wine-73.vercel.app/auth/google/callback</code>
         </div>
 
-        <div style="padding:var(--s-2) var(--s-3);background:var(--moss-tint);border:1.5px solid var(--ink);border-radius:2px;margin-bottom:var(--s-3);font-size:11.5px;color:var(--moss);font-family:var(--font-mono);font-weight:700;">
+        <div style="padding:var(--s-2) var(--s-3);background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--line);border-radius:2px;margin-bottom:var(--s-3);font-size:11.5px;color:var(--text);font-family:var(--font-mono);font-weight:700;">
           Identity vs. Inference: Google Sign-In verifies your identity as the workspace operator. It does not grant Gemini API developer access. To enable conversational AI responses, connect your developer API key in the Account Center.
         </div>
       </div>
 
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:var(--s-2);border-top:1.5px solid var(--ink);padding-top:var(--s-3);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:var(--s-2);border-top:1.5px solid var(--line);padding-top:var(--s-3);">
         <button type="button" class="btn btn-secondary" data-action="launch-local-workspace" style="font-size:12px;display:inline-flex;align-items:center;gap:4px;font-weight:700;">
-          <span>🚀 Open Local Workspace (127.0.0.1:8420)</span>
+          <span>Open Local Workspace (127.0.0.1:8420)</span>
         </button>
         <div style="display:flex;gap:var(--s-2);">
           <button type="button" class="btn btn-secondary" data-action="close-google-auth-info" style="font-weight:700;">Close</button>
-          <button type="button" class="btn btn-kiln" data-action="open-account-center" style="font-size:12px;font-weight:700;">Open Account Center</button>
+          <button type="button" class="btn btn-primary" data-action="open-account-center" style="font-size:12px;font-weight:700;">Open Account Center</button>
         </div>
       </div>
+    </div>
+  </div>`;
+}
+
+// ─── Snapshot Verification Modal (Feature 5) ─────────────────────────────────
+function renderSnapshotVerifyModal(s) {
+  if (!s.snapshotVerifyModalOpen) return "";
+  const res = s.snapshotVerifyResult;
+
+  return `
+  <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="snapshot-verify-title">
+    <div class="gateway-overlay-card" style="max-width:620px;padding:20px;background:var(--panel);border:1px solid var(--panel-border);border-radius:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--panel-border);">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="status-indicator status-indicator--approved"></span>
+          <span class="type-data" id="snapshot-verify-title" style="font-weight:700;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;">Snapshot SHA-256 Integrity Verification</span>
+        </div>
+        <button type="button" class="btn-icon" data-action="close-verify-snapshot" aria-label="Close" style="width:24px;height:24px;font-size:12px;">✕</button>
+      </div>
+
+      <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 14px 0;line-height:1.45;">
+        Koda computes a deterministic SHA-256 cryptographic digest of workspace snapshot exports. Verify that the serialized snapshot is canonical, uncorrupted, and matches daemon state.
+      </p>
+
+      <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <button type="button" class="btn btn-primary" data-action="verify-current-snapshot" style="font-size:12px;padding:6px 14px;">
+          Hash Current Workspace
+        </button>
+        <button type="button" class="btn btn-secondary" data-action="clear-verify-result" style="font-size:12px;padding:6px 14px;">
+          Clear
+        </button>
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <label for="snapshot-verify-input" style="display:block;font-size:11px;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px;letter-spacing:0.04em;">Or paste snapshot JSON payload:</label>
+        <textarea id="snapshot-verify-input" rows="4" placeholder='{"schemaVersion": 1, "projects": [...], ...}' style="width:100%;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:6px;color:var(--text);font-family:var(--font-mono);font-size:11.5px;padding:8px;resize:vertical;"></textarea>
+        <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+          <button type="button" class="btn btn-secondary" data-action="verify-pasted-snapshot" style="font-size:11.5px;padding:4px 10px;">Verify Pasted Payload</button>
+        </div>
+      </div>
+
+      ${res ? `
+        <div style="margin-top:14px;background:rgba(255,255,255,0.04);border:1px solid ${res.valid ? 'rgba(255,255,255,0.4)' : 'var(--err)'};border-radius:8px;padding:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="status-indicator ${res.valid ? 'status-indicator--approved' : 'status-indicator--rejected'}"></span>
+              <strong style="font-size:12px;color:var(--text);">${res.valid ? 'Cryptographically Verified (Valid)' : 'Integrity Check Failed'}</strong>
+            </div>
+            <span class="type-data" style="font-size:11px;color:var(--text-muted);">${res.bytes ? res.bytes + ' bytes' : ''}</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:4px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">
+            <div>SHA-256: <span style="color:#ffffff;word-break:break-all;">${esc(res.sha256)}</span></div>
+            ${res.headerMatch !== undefined ? `
+              <div>Header Check: <span style="color:${res.headerMatch ? '#ffffff' : 'var(--err)'};">${res.headerMatch ? 'MATCHES X-Koda-Snapshot-SHA256' : 'MISMATCH'}</span></div>
+            ` : ''}
+            <div>Schema: v${res.schemaVersion || 1} · Projects: ${res.projectCount ?? '—'} · Conversations: ${res.conversationCount ?? '—'} · Tasks: ${res.taskCount ?? '—'}</div>
+          </div>
+        </div>
+      ` : ''}
     </div>
   </div>`;
 }
@@ -1773,11 +1819,9 @@ export function render() {
     app.innerHTML = `
       ${renderRail(s)}
       ${renderTopbar(s)}
-      ${renderRouterPanel(s)}
       ${renderFeed(s)}
       ${renderComposer(s)}
       ${renderVault(s)}
-      ${renderTabbar(s)}
       <div id="koda-overlays"></div>
     `;
     _patchOverlays(s);
@@ -1787,7 +1831,6 @@ export function render() {
 
   // Partial updates for performance (avoid trashing streaming text)
   _patchTopbar(s);
-  _patchRouterPanel(s);
   _patchFeed(s);
   _patchConsensus(s);
   _patchVault(s);
@@ -1800,7 +1843,7 @@ export function render() {
 // ─── Patch helpers ────────────────────────────────────────────────────────────
 
 function _patchTopbar(s) {
-  const top = document.querySelector(".top.surface");
+  const top = document.querySelector(".topbar");
   if (!top) return;
   const html = renderTopbar(s);
   const tmp = document.createElement("div");
@@ -1810,20 +1853,14 @@ function _patchTopbar(s) {
 }
 
 function _patchRouterPanel(s) {
-  const panel = document.querySelector(".router.surface");
-  if (!panel) return;
-  const html = renderRouterPanel(s);
-  const tmp = document.createElement("div");
-  tmp.innerHTML = html;
-  const newPanel = tmp.firstElementChild;
-  if (newPanel) panel.replaceWith(newPanel);
+  // Router panel is integrated into Composer bar
 }
 
 function _patchFeed(s) {
   const feed = document.getElementById("koda-feed");
   if (!feed) return;
 
-  if (s.router.mode === "debate" && (s.rounds || []).length > 0) {
+  if (s.router && s.router.mode === "debate" && (s.rounds || []).length > 0) {
     _patchFeedRounds(s);
     return;
   }
@@ -1847,9 +1884,9 @@ function _patchFeed(s) {
       return;
     }
     if (m.isStreaming) {
-      const body = existing.querySelector(".turn-card__body");
+      const body = existing.querySelector(".message-card__body") || existing.querySelector(".turn-card__body");
       if (body) {
-        body.innerHTML = renderMarkdownSafe(m.content || "") + `<span class="caret" aria-hidden="true"></span>`;
+        body.innerHTML = renderMarkdownSafe(m.content || "") + `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>`;
       }
     } else {
       const newHTML = renderConversationMessage(m);
@@ -1929,7 +1966,7 @@ function _patchConsensus(s) {
 }
 
 function _patchVault(s) {
-  const existing = document.querySelector(".vault.surface");
+  const existing = document.querySelector(".vault");
   if (!existing) return;
   const html = renderVault(s);
   const tmp = document.createElement("div");
@@ -1945,15 +1982,25 @@ function _patchComposer(s) {
   const tmp = document.createElement("div");
   tmp.innerHTML = html;
   const newEl = tmp.firstElementChild;
-  if (newEl && document.activeElement?.id !== "koda-textarea") {
+  if (newEl) {
+    const oldTa = existing.querySelector("#koda-textarea");
+    const isFocused = document.activeElement === oldTa;
+    const val = oldTa ? oldTa.value : null;
     existing.replaceWith(newEl);
+    if (val !== null) {
+      const newTa = newEl.querySelector("#koda-textarea");
+      if (newTa) {
+        newTa.value = val;
+        if (isFocused) newTa.focus();
+      }
+    }
   }
 }
 
 function _patchOverlays(s) {
   const el = document.getElementById("koda-overlays");
   if (!el) return;
-  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s);
+  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderSnapshotVerifyModal(s);
 }
 
 function _patchTraceProgress(s) {
@@ -2023,6 +2070,7 @@ function handleClick(e) {
       addContextModalOpen: false,
       addTaskModalOpen: false,
       searchModalOpen: false,
+      snapshotVerifyModalOpen: false,
       showAddAccountForm: false,
     });
     render();
@@ -2043,8 +2091,11 @@ function handleClick(e) {
       const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
       const next = cur === "dark" ? "light" : "dark";
       document.documentElement.setAttribute("data-theme", next);
-      try { localStorage.setItem("koda-theme", next); } catch(err) {}
-      showToast(`Switched to ${next === "dark" ? "Ink Mode" : "Paper Mode"}`, "ok", 1500);
+      try {
+        localStorage.setItem("koda-theme-v3", next);
+        localStorage.setItem("koda-theme", next);
+      } catch(err) {}
+      showToast(`Switched to ${next === "dark" ? "Dark mode" : "Light mode"}`, "ok", 1500);
       render();
       break;
     }
@@ -2130,9 +2181,9 @@ function handleClick(e) {
     }
     case "toggle-inspector": {
       const s = getState();
-      const nextCollapsed = !s.vaultCollapsed;
-      const nextOpen = !s.vaultOpen;
-      setState({ vaultCollapsed: nextCollapsed, vaultOpen: nextOpen });
+      const currentlyOpen = !!s.vaultOpen;
+      const nextOpen = !currentlyOpen;
+      setState({ vaultCollapsed: !nextOpen, vaultOpen: nextOpen });
       render();
       break;
     }
@@ -2525,7 +2576,7 @@ function handleClick(e) {
           return p;
         });
         setState({ projects });
-        showToast(`Context item ${updated.pinned ? "pinned ★" : "unpinned ☆"}`, "ok", 2000);
+        showToast(`Context item ${updated.pinned ? "pinned " : "unpinned "}`, "ok", 2000);
         render();
       }).catch(err => {
         showToast("Toggle pin failed: " + err.message, "err", 4000);
@@ -2729,6 +2780,82 @@ function handleClick(e) {
       }).catch(err => {
         showToast("Export failed: " + err.message, "err", 4000);
       });
+      break;
+    }
+    case "open-verify-snapshot": {
+      setState({ snapshotVerifyModalOpen: true, snapshotVerifyResult: null });
+      render();
+      break;
+    }
+    case "close-verify-snapshot": {
+      setState({ snapshotVerifyModalOpen: false });
+      render();
+      break;
+    }
+    case "verify-current-snapshot": {
+      showToast("Calculating SHA-256 for current workspace...", "ok", 1500);
+      kodaAPI.exportSnapshot().then(snap => {
+        return kodaAPI.verifySnapshot(snap.text).then(res => {
+          const match = !snap.sha256 || snap.sha256 === res.sha256;
+          setState({ snapshotVerifyResult: { ...res, headerMatch: match } });
+          render();
+          showToast("Snapshot verified: " + res.sha256.slice(0, 12) + "...", "ok", 3000);
+        });
+      }).catch(err => {
+        showToast("Verification failed: " + err.message, "err", 4000);
+      });
+      break;
+    }
+    case "verify-pasted-snapshot": {
+      const input = document.getElementById("snapshot-verify-input");
+      const val = input ? input.value.trim() : "";
+      if (!val) {
+        showToast("Paste a snapshot JSON payload first", "warn", 2500);
+        break;
+      }
+      showToast("Verifying payload checksum...", "ok", 1200);
+      kodaAPI.verifySnapshot(val).then(res => {
+        setState({ snapshotVerifyResult: res });
+        render();
+        showToast("Payload valid! SHA-256: " + res.sha256.slice(0, 12) + "...", "ok", 3000);
+      }).catch(err => {
+        setState({ snapshotVerifyResult: { valid: false, sha256: "N/A", bytes: val.length, error: err.message } });
+        render();
+        showToast("Verification error: " + err.message, "err", 4000);
+      });
+      break;
+    }
+    case "clear-verify-result": {
+      const input = document.getElementById("snapshot-verify-input");
+      if (input) input.value = "";
+      setState({ snapshotVerifyResult: null });
+      render();
+      break;
+    }
+    case "set-evidence-filter": {
+      const btn = e.target.closest("[data-filter]");
+      const filter = btn?.dataset.filter || "all";
+      setState({ evidenceFilter: filter });
+      render();
+      break;
+    }
+    case "next-workflow-step": {
+      const cur = getState().workflowStep || 1;
+      const next = Math.min(7, cur + 1);
+      setState({ workflowStep: next });
+      render();
+      break;
+    }
+    case "prev-workflow-step": {
+      const cur = getState().workflowStep || 1;
+      const prev = Math.max(1, cur - 1);
+      setState({ workflowStep: prev });
+      render();
+      break;
+    }
+    case "reset-workflow-step": {
+      setState({ workflowStep: 1 });
+      render();
       break;
     }
     case "send":

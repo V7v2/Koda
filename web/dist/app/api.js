@@ -1307,4 +1307,46 @@ To connect live frontier models (Gemini 2.5 Pro, Claude 3.5 Sonnet, GPT-4o) with
     window.location.href = `/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
     return true;
   },
+
+  getEvidence() {
+    return requestJSON("/api/v1/evidence");
+  },
+
+  async verifySnapshot(payload) {
+    if (_isWebDemo) {
+      const str = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+      const encoder = new TextEncoder();
+      const data = encoder.encode(str);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      const hashHex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+      let parsed = {};
+      try { parsed = JSON.parse(str); } catch (_) {}
+      return {
+        valid: true,
+        sha256: hashHex,
+        bytes: data.length,
+        schemaVersion: parsed.schemaVersion || 1,
+        projectCount: (parsed.projects || []).length,
+        conversationCount: (parsed.conversations || []).length,
+        taskCount: (parsed.tasks || []).length
+      };
+    }
+    const bodyStr = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+    return requestJSON("/api/v1/workspace/verify-snapshot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: bodyStr
+    });
+  },
+
+  async exportSnapshot() {
+    const resp = await fetch("/api/v1/workspace/snapshot", {
+      headers: { "X-Koda-Session-Token": sessionToken }
+    });
+    const sha256 = resp.headers.get("X-Koda-Snapshot-SHA256") || "";
+    const bytes = resp.headers.get("X-Koda-Snapshot-Bytes") || "";
+    const text = await resp.text();
+    return { text, sha256, bytes };
+  },
 };

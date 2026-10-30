@@ -1,502 +1,177 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>KODA — Shared Component System Test Page</title>
+  <title>Koda Component System â€” Visual Spec Test</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  
-  <!-- Typography -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Familjen+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=Fraunces:ital,opsz,wght@0,9..144,600..900;1,9..144,400;1,9..144,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  
-  <!-- Design System Tokens & Logbook Stylesheet -->
-  <link rel="stylesheet" href="/styles/tokens.css" />
-  <link rel="stylesheet" href="/styles/logbook.css" />
-
-  <!-- Instant Theme Initializer (prevents flash) -->
+  <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
   <script>
     (function() {
       try {
-        const theme = localStorage.getItem('koda-theme');
-        if (theme === 'dark') {
-          document.documentElement.setAttribute('data-theme', 'dark');
-        } else {
-          document.documentElement.setAttribute('data-theme', 'light');
-        }
+        const theme = localStorage.getItem('koda-theme-v3') || 'dark';
+        document.documentElement.setAttribute('data-theme', theme);
       } catch(e) {}
     })();
   </script>
 </head>
 <body>
 
-  <!-- Subtle Paper Grain Noise Overlay -->
-  <svg class="paper-grain" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <filter id="test-paper-noise">
-      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="3" stitchTiles="stitch" />
-      <feColorMatrix type="matrix" values="0.1 0 0 0 0  0 0.1 0 0 0  0 0 0.1 0 0  0 0 0 0.8 0" />
-    </filter>
-    <rect width="100%" height="100%" filter="url(#test-paper-noise)" />
-  </svg>
+  <!-- Background Video Layer & Fallback -->
+  <div class="bg-fallback" aria-hidden="true"></div>
+  <div class="video-layer" aria-hidden="true"></div>
+  <div class="video-shade" aria-hidden="true"></div>
 
   <!-- Shared Navigation -->
-  <header class="log-nav" id="site-nav">
-    <div class="log-nav__inner">
-      <a href="/" class="log-brand" aria-label="Koda Home">
-        <span class="log-brand__name">koda</span>
-        <span class="log-brand__dot">•</span>
-        <span class="log-brand__origin">kodadev.in · India</span>
-      </a>
-
-      <nav aria-label="Primary navigation">
-        <ul class="log-nav__menu">
-          <li><a href="/" class="log-nav__link">[01 Home]</a></li>
-          <li><a href="/components-test.html" class="log-nav__link is-active" aria-current="page">[02 Component Test]</a></li>
-          <li><a href="#buttons" class="log-nav__link">[03 Buttons]</a></li>
-          <li><a href="#tabs" class="log-nav__link">[04 Tabs]</a></li>
-          <li><a href="#forms" class="log-nav__link">[05 Inputs]</a></li>
-          <li><a href="#overlays" class="log-nav__link">[06 Overlays]</a></li>
-        </ul>
+  <header class="site-nav" id="site-nav">
+    <div class="site-nav__inner">
+      <a href="/" class="site-nav__brand">koda</a>
+      
+      <nav class="site-nav__menu" id="site-menu" aria-label="Main navigation">
+        <a href="/capabilities.html" class="site-nav__link">Capabilities</a>
+        <a href="/byoa.html" class="site-nav__link">Providers</a>
+        <a href="/architecture.html" class="site-nav__link">Architecture</a>
+        <a href="/pricing.html" class="site-nav__link">Pricing</a>
+        <a href="/quickstart.html" class="site-nav__link">Quickstart</a>
       </nav>
 
-      <div class="log-nav__actions">
-        <!-- Persistent Theme Toggle -->
-        <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle paper and ink color theme">
-          <span id="theme-icon" aria-hidden="true">🌒</span>
-          <span id="theme-text">Ink Mode</span>
+      <div class="site-nav__actions">
+        <button type="button" class="btn-icon" id="theme-toggle" aria-label="Toggle theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-
-        <a href="#download" class="link-text">Download for Windows (.exe)</a>
-        
-        <a href="/app.html" class="btn-kiln">
-          <span>Open the demo</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-        </a>
+        <a href="/app.html" class="btn btn-primary nav-cta">Open the demo</a>
+        <button type="button" class="btn-icon nav-mobile-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
       </div>
     </div>
-    <div class="reading-progress-bar" id="scroll-progress" aria-hidden="true"></div>
   </header>
 
-  <main>
-    <!-- Page Header -->
-    <section class="page-header">
-      <div class="container">
-        <div class="page-header__label">Core Architecture &middot; Phase 2 Shared System</div>
-        <h1 class="page-header__title">Component Specification Ledger</h1>
-        <p class="page-header__desc">
-          Single source of truth for buttons, tabs, tables, inputs, modal dialogs, stamped toasts, and loading states.
-        </p>
-        <div class="page-header__annotation" aria-hidden="true">
-          <span class="handwritten">tested under physical ink constraints</span>
-        </div>
-      </div>
-    </section>
+  <!-- Main Content -->
+  <main class="section">
+    <div class="section-head">
+      <h1 class="type-h2">Component system</h1>
+      <p class="type-body text-muted">Core monochrome interface tokens, status indicators, and interactive patterns.</p>
+    </div>
 
-    <!-- Component Demo Grid -->
-    <div class="container" style="padding-top: 48px; padding-bottom: 96px;">
+    <!-- Grid of Component Panels -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; margin-bottom: 48px;">
       
-      <!-- 1. Buttons & Links -->
-      <section id="buttons" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          1. Buttons &amp; Action States
-        </h2>
-        <div style="display: flex; gap: 24px; align-items: center; flex-wrap: wrap;">
+      <!-- Type Scale Panel -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="type-small">Typography</span>
+          <span class="type-data text-muted">Bricolage + Mono</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 16px;">
           <div>
-            <div class="mono" style="font-size: 11px; color: var(--ink-faint); margin-bottom: 6px;">PRIMARY (.btn-kiln)</div>
-            <button type="button" class="btn-kiln">
-              <span>Execute Action</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </button>
+            <div class="type-h2">Heading 28-36px</div>
+            <span class="type-data text-muted">font-weight 700</span>
           </div>
-
           <div>
-            <div class="mono" style="font-size: 11px; color: var(--ink-faint); margin-bottom: 6px;">SECONDARY (.link-text)</div>
-            <a href="#buttons" class="link-text">Underlined action link</a>
+            <p class="type-body">Body text rendered at 16.5px with comfortable line height.</p>
+            <span class="type-data text-muted">font-weight 400</span>
           </div>
-
           <div>
-            <div class="mono" style="font-size: 11px; color: var(--ink-faint); margin-bottom: 6px;">DESTRUCTIVE (.btn-destructive)</div>
-            <button type="button" class="btn-destructive">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-              <span>Purge Workspace</span>
-            </button>
+            <span class="type-small">Small label 13px</span>
+            <span class="type-data text-muted" style="margin-left: 8px;">font-weight 500</span>
           </div>
-
           <div>
-            <div class="mono" style="font-size: 11px; color: var(--ink-faint); margin-bottom: 6px;">DISABLED ACTION</div>
-            <button type="button" class="btn-kiln" disabled>
-              <span>Halted Action</span>
-            </button>
+            <span class="type-data">Data mono 12px: /usr/local/koda/vault.key</span>
           </div>
         </div>
       </section>
 
-      <!-- 2. Physical Folder Tabs -->
-      <section id="tabs" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          2. Physical Raised Folder Tabs
-        </h2>
-        
-        <div class="folder-tabs-wrapper">
-          <div class="folder-tabs" role="tablist">
-            <button type="button" class="folder-tab is-active" role="tab" aria-selected="true" data-tab-target="panel-memory">
-              [§01 Project Memory]
-            </button>
-            <button type="button" class="folder-tab" role="tab" aria-selected="false" data-tab-target="panel-approval">
-              [§02 Approval Gate]
-            </button>
-            <button type="button" class="folder-tab" role="tab" aria-selected="false" data-tab-target="panel-providers">
-              [§03 Provider Registry]
+      <!-- Buttons & Actions Panel -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="type-small">Buttons and controls</span>
+          <span class="type-data text-muted">Radii: 10px / 12px</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+          <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+            <button type="button" class="btn btn-primary">Primary action</button>
+            <button type="button" class="btn btn-secondary">Secondary</button>
+            <button type="button" class="btn-icon" aria-label="Search">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             </button>
           </div>
-
-          <div class="tab-content-panel" id="panel-memory" role="tabpanel">
-            <h3 style="margin-top:0;font-size:20px;">Pinned Workspace Memory (252 tok)</h3>
-            <p style="color:var(--ink-soft);line-height:1.6;margin:0 0 16px;">
-              Folder tabs mimic physical ledger dividers: raised, ink-bordered, and flush with the active workspace ledger sheet.
-            </p>
-            <span class="token-badge">120 tok</span> Arch adapters rule active &bull; <span class="token-badge">132 tok</span> Loop guard bounded
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <span class="chip">Default chip</span>
+            <span class="chip chip--filter is-active">Active filter</span>
+            <span class="chip chip--filter">Inactive filter</span>
           </div>
-
-          <div class="tab-content-panel" id="panel-approval" role="tabpanel" style="display:none;">
-            <h3 style="margin-top:0;font-size:20px;">Operator Approval Gate</h3>
-            <p style="color:var(--ink-soft);line-height:1.6;margin:0 0 16px;">
-              Destructive tool executions (file writes, database migrations, shell commands) pause until verified.
-            </p>
-            <span class="stamp-tag stamp-tag--pending">1 Pending Sign-off</span>
-          </div>
-
-          <div class="tab-content-panel" id="panel-providers" role="tabpanel" style="display:none;">
-            <h3 style="margin-top:0;font-size:20px;">Configured Provider Adapters</h3>
-            <p style="color:var(--ink-soft);line-height:1.6;margin:0 0 16px;">
-              Google Gemini, Anthropic Claude, OpenAI, DeepSeek, and Koda Diagnostic Sandbox.
-            </p>
-            <span class="stamp-tag stamp-tag--approved">Sandbox Verified</span>
+          <div>
+            <a href="#" class="link-text">Download for Windows (.exe)</a>
           </div>
         </div>
       </section>
 
-      <!-- 3. Form Controls & Inputs -->
-      <section id="forms" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          3. Form Controls &amp; Inputs (0px Radius, Thick Bottom Border)
-        </h2>
-
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 32px;">
-          <div class="card-logbook">
-            <div class="form-group-logbook">
-              <label for="demo-input-text" class="form-label-logbook">Project Identifier</label>
-              <input type="text" id="demo-input-text" class="form-input-logbook" value="koda-genesis-001" />
-            </div>
-
-            <div class="form-group-logbook">
-              <label for="demo-select" class="form-label-logbook">Execution Target</label>
-              <select id="demo-select" class="form-select-logbook">
-                <option>Local Diagnostic Sandbox (Offline)</option>
-                <option>Google Gemini 2.0 Flash</option>
-                <option>Anthropic Claude 3.5 Sonnet</option>
-              </select>
-            </div>
-
-            <div class="form-group-logbook">
-              <label for="demo-textarea" class="form-label-logbook">Context Note Formulation</label>
-              <textarea id="demo-textarea" class="form-textarea-logbook" rows="3">Always enforce atomic write-locking on state.json.</textarea>
-            </div>
+      <!-- Status Indicators & Approvals -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="type-small">Status and approvals</span>
+          <span class="type-data text-muted">Dot shapes only</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+          <div style="display: flex; gap: 20px; align-items: center;">
+            <span class="status-indicator">
+              <span class="status-dot status-dot--pending"></span>
+              <span>Pending</span>
+            </span>
+            <span class="status-indicator">
+              <span class="status-dot status-dot--approved"></span>
+              <span>Approved</span>
+            </span>
+            <span class="status-indicator">
+              <span class="status-dot status-dot--rejected"></span>
+              <span>Rejected</span>
+            </span>
           </div>
-
-          <div class="card-logbook">
-            <div style="margin-bottom: 24px;">
-              <div class="mono" style="font-size: 11px; font-weight: 700; margin-bottom: 12px;">PHYSICAL PAPER TOGGLES</div>
-              <label class="switch-logbook">
-                <input type="checkbox" checked />
-                <span class="switch-slider"></span>
-                <span class="mono" style="font-size: 13px;">Auto-Redact Private Keys</span>
-              </label>
-              <div style="margin-top: 14px;">
-                <label class="switch-logbook">
-                  <input type="checkbox" />
-                  <span class="switch-slider"></span>
-                  <span class="mono" style="font-size: 13px;">Allow Read-Only Subprocesses</span>
-                </label>
-              </div>
-            </div>
-
+          <div class="approval-row">
             <div>
-              <div class="mono" style="font-size: 11px; font-weight: 700; margin-bottom: 8px;">
-                RANGE SLIDER: <span id="slider-val-readout" style="color:var(--kiln);">512 tok</span>
-              </div>
-              <input type="range" class="range-slider-logbook" id="test-slider" min="100" max="2048" value="512" />
+              <div style="font-weight: 600; font-size: 14px;">workspace.pin_note</div>
+              <span class="type-data text-muted">Operator approval required</span>
+            </div>
+            <div class="approval-actions">
+              <button type="button" class="btn btn-secondary" style="padding: 6px 12px; min-height: 32px; font-size: 13px;">Reject</button>
+              <button type="button" class="btn btn-primary" style="padding: 6px 14px; min-height: 32px; font-size: 13px;">Approve</button>
             </div>
           </div>
-        </div>
-      </section>
-
-      <!-- 4. Surfaces: Card, Recessed Well, Sticky Note -->
-      <section id="sec-surfaces" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          4. Surfaces: Document Card, Well, and Pinned Note
-        </h2>
-
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 28px; align-items: start;">
-          <div class="card-logbook">
-            <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:6px;">.card-logbook (2px radius)</div>
-            <h3 style="margin: 0 0 8px; font-size: 18px;">Physical Document Card</h3>
-            <p style="font-size: 14px; color: var(--ink-soft); line-height: 1.5; margin: 0;">
-              1.5px solid ink border with 6px hard offset shadow. Lifts on hover with shadow expansion.
-            </p>
-          </div>
-
-          <div class="panel-well">
-            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink);margin-bottom:6px;">.panel-well (Recessed)</div>
-            <h3 style="margin: 0 0 8px; font-size: 18px;">Recessed Ledger Well</h3>
-            <p style="font-size: 14px; color: var(--ink-soft); line-height: 1.5; margin: 0;">
-              Deeper paper-3 background with dashed ink outline for input wells and queues.
-            </p>
-          </div>
-
-          <div class="sticky-note">
-            <div class="sticky-note__pin" aria-hidden="true"></div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <h3 style="margin:0;font-size:17px;">Pinned Context Note</h3>
-              <span class="token-badge">85 tok</span>
-            </div>
-            <p style="font-size: 13.5px; color: var(--ink-soft); line-height: 1.45; margin: 0;">
-              Rotated paper note pinned with a brass dot and token count attribution.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- 5. Rubber Stamps & Ledger Table -->
-      <section id="sec-stamps" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          5. Stamps, Badges &amp; Ledger Table
-        </h2>
-
-        <div style="display:flex;gap:18px;align-items:center;margin-bottom:24px;flex-wrap:wrap;">
-          <div class="rubber-stamp rubber-stamp--approved">APPROVED</div>
-          <div class="rubber-stamp rubber-stamp--pending">PENDING</div>
-          <div class="rubber-stamp rubber-stamp--rejected">REJECTED</div>
-          <span class="stamp-tag stamp-tag--approved">Approved (3)</span>
-          <span class="stamp-tag stamp-tag--pending">Pending (1)</span>
-          <span class="stamp-tag stamp-tag--rejected">Rejected (1)</span>
-        </div>
-
-        <div class="ledger-table-wrap">
-          <table class="ledger-table">
-            <thead>
-              <tr>
-                <th>Timestamp</th>
-                <th>Operation</th>
-                <th>Target Resource</th>
-                <th>Risk Status</th>
-                <th>Action Stamp</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="mono">12:20:04</td>
-                <td><code class="mono">write_file</code></td>
-                <td><code>/src/auth/jwt.rs</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--ochre);">HIGH</span></td>
-                <td><span class="stamp-tag stamp-tag--pending">Pending Sign-off</span></td>
-              </tr>
-              <tr>
-                <td class="mono">12:15:33</td>
-                <td><code class="mono">delete_cache</code></td>
-                <td><code>~/.koda/tmp/</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--moss);">LOW</span></td>
-                <td><span class="stamp-tag stamp-tag--approved">Approved</span></td>
-              </tr>
-              <tr>
-                <td class="mono">12:10:12</td>
-                <td><code class="mono">git_push</code></td>
-                <td><code>origin/main --force</code></td>
-                <td><span class="mono" style="font-weight:700;color:var(--kiln);">CRITICAL</span></td>
-                <td><span class="stamp-tag stamp-tag--rejected">Rejected</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- 6. Code Block with Working Micro-Interaction -->
-      <section id="sec-code" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          6. Code Block with Checkmark Micro-Interaction
-        </h2>
-
-        <div class="code-block-logbook">
-          <div class="code-block__header">
-            <span class="code-block__lang">POWERSHELL / BASH</span>
-            <button type="button" class="code-copy-btn">
-              <svg class="checkmark-svg" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              <span class="copy-btn-label">Copy snippet</span>
-            </button>
-          </div>
-          <pre class="code-block__content"><code># Single standalone Go binary execution
-curl -LO https://github.com/aaran/koda-genesis/releases/latest/download/koda.exe
-.\koda.exe -host 127.0.0.1 -port 8420</code></pre>
-        </div>
-      </section>
-
-      <!-- 7. Overlays: Modals, Toasts, Tooltips -->
-      <section id="overlays" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          7. Modals, Toasts &amp; Tooltips
-        </h2>
-
-        <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn-kiln" onclick="openKodaModal('demo-modal')">
-            <span>Open Verification Modal</span>
-          </button>
-
-          <button type="button" class="btn btn--primary" onclick="kodaToast('Action stamped by operator', 'approved')">
-            <span>Trigger Approved Toast</span>
-          </button>
-
-          <button type="button" class="btn btn--danger" onclick="kodaToast('Root modification rejected', 'rejected')">
-            <span>Trigger Rejected Toast</span>
-          </button>
-
-          <span class="has-tooltip" tabindex="0">
-            <span class="link-text" style="font-size:13px;">Hover for Tooltip</span>
-            <span class="tooltip-box">Stored in ~/.koda/data/ (AES-256)</span>
-          </span>
-        </div>
-      </section>
-
-      <!-- 8. States: Empty, Error, Loading -->
-      <section id="sec-states" style="margin-bottom: 64px;">
-        <h2 style="font-size: 26px; border-bottom: 1.5px solid var(--ink); padding-bottom: 8px; margin-bottom: 24px;">
-          8. States: Empty, Error &amp; Skeleton Loading
-        </h2>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:24px;">
-          <div class="empty-state-logbook">
-            <div class="empty-state__icon">
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-            </div>
-            <h3 class="empty-state__title">Nothing waiting on you.</h3>
-            <p class="empty-state__desc">
-              Suspicious, but fine. The approval queue is completely clear.
-            </p>
-            <button type="button" class="link-text" style="background:none;border:none;">Refresh Queue Status</button>
-          </div>
-
-          <div class="error-state-logbook">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--kiln)" stroke-width="2.2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            <div>
-              <div class="error-state__title">Execution Boundary Halting</div>
-              <p class="error-state__desc">
-                Subprocess attempted to access path outside workspace root (<code>/etc/hosts</code>). Operation was intercepted and rejected.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <div class="mono" style="font-size:11px;font-weight:700;margin-bottom:6px;">SKELETON / LOADING HATCHING PATTERN</div>
-          <div class="skeleton-hatching" style="height:48px;width:100%;"></div>
         </div>
       </section>
 
     </div>
   </main>
 
-  <!-- Demo Modal Dialog -->
-  <div class="modal-backdrop-logbook" id="demo-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <div class="modal-sheet-logbook">
-      <button type="button" class="modal-close-btn" onclick="closeKodaModal('demo-modal')" aria-label="Close dialog">✕</button>
-      <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:6px;">OPERATOR CONFIRMATION GATE</div>
-      <h3 id="modal-title" style="margin:0 0 12px;font-size:22px;">Authorize File Modification?</h3>
-      <p style="font-size:14.5px;color:var(--ink-soft);line-height:1.55;margin:0 0 20px;">
-        Tool <code>write_file</code> is requesting to rewrite <code>/src/auth/jwt.rs</code> (+42 / -12 lines). This action will modify project state on your local filesystem.
-      </p>
-      <div style="display:flex;justify-content:flex-end;gap:12px;">
-        <button type="button" class="link-text" style="background:none;border:none;margin-right:12px;" onclick="closeKodaModal('demo-modal')">Cancel</button>
-        <button type="button" class="btn-kiln" onclick="closeKodaModal('demo-modal'); kodaToast('Changes signed off and written to disk', 'approved');">
-          <span>Stamp Approval</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
   <!-- Shared Footer -->
   <footer class="site-footer">
-    <div class="container">
-      <div class="footer-top-grid">
-        <div class="contact-card">
-          <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:6px;">DIRECT INQUIRY</div>
-          <h3>Send a note to the creator.</h3>
-          <p style="font-size:14px;color:var(--ink-soft);margin:0;">
-            Questions about architecture or deployment? Send a direct note:
-          </p>
-          <form class="contact-form" id="contact-form">
-            <div class="form-group-logbook">
-              <label for="contact-name" class="form-label-logbook">Your Name</label>
-              <input type="text" id="contact-name" class="form-input-logbook" placeholder="Aaran" required />
-            </div>
-            <div class="form-group-logbook">
-              <label for="contact-email" class="form-label-logbook">Email Address</label>
-              <input type="email" id="contact-email" class="form-input-logbook" placeholder="aaran@example.com" required />
-            </div>
-            <div class="form-group-logbook">
-              <label for="contact-message" class="form-label-logbook">Note / Message</label>
-              <textarea id="contact-message" class="form-textarea-logbook" placeholder="Describe your workflow..." required></textarea>
-            </div>
-            <button type="submit" class="btn-kiln" style="align-self:flex-start;padding:10px 20px;font-size:14px;">
-              <span>Send note</span>
-            </button>
-            <div id="contact-feedback" class="mono" style="font-size:12px;color:var(--moss);display:none;margin-top:6px;"></div>
-          </form>
-        </div>
-
-        <div class="footer-links-column">
-          <div>
-            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:12px;">NAVIGATION DIRECTORY</div>
-            <ul class="footer-nav-list">
-              <li><a href="/app.html" class="footer-nav-link">Web Workspace Demo (/app.html)</a></li>
-              <li><a href="/components-test.html" class="footer-nav-link">Component Specification Ledger</a></li>
-              <li><a href="/states.html" class="footer-nav-link">Developer States Harness</a></li>
-            </ul>
-          </div>
-          <div>
-            <div class="handwritten" style="font-size:22px;color:var(--ink-soft);margin-bottom:8px;">
-              hand-built with care in Bengaluru, India.
-            </div>
-            <div class="footer-status-badge">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              <span>100% Local Boundary Enforced · AES-256 Storage</span>
-            </div>
-          </div>
-        </div>
+    <div class="site-footer__inner">
+      <div class="site-footer__brand-wrap">
+        <div class="site-footer__huge-wordmark" aria-hidden="true">koda</div>
       </div>
-    </div>
-
-    <!-- Cropped Giant Wordmark -->
-    <div class="cropped-wordmark-container" aria-hidden="true">
-      <div class="cropped-wordmark">koda</div>
-    </div>
-
-    <div class="footer-bottom-bar">
-      <div>&copy; <span id="current-year">2026</span> Koda Genesis (kodadev.in). All rights reserved.</div>
-      <div>Single binary architecture · Zero third-party analytics</div>
+      <div class="site-footer__content">
+        <div class="site-footer__links">
+          <a href="/capabilities.html">Capabilities</a>
+          <a href="/byoa.html">Providers</a>
+          <a href="/architecture.html">Architecture</a>
+          <a href="/pricing.html">Pricing</a>
+          <a href="/quickstart.html">Quickstart</a>
+          <a href="/koda.exe">Download</a>
+        </div>
+        <form class="site-footer__form" id="contact-form">
+          <label for="contact-email" class="visually-hidden">Email address</label>
+          <input type="email" id="contact-email" class="input" placeholder="Get updates on Koda" required />
+          <button type="submit" class="btn btn-primary">Subscribe</button>
+        </form>
+      </div>
+      <div class="site-footer__bottom">
+        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
+        <span class="type-data text-muted">Local sovereign runtime</span>
+      </div>
     </div>
   </footer>
 
-  <!-- Shared Logbook Script -->
-  <script src="/app/logbook-shared.js"></script>
-  <script>
-    // Hook up range slider demo
-    const testSlider = document.getElementById('test-slider');
-    const sliderReadout = document.getElementById('slider-val-readout');
-    if (testSlider && sliderReadout) {
-      testSlider.addEventListener('input', function() {
-        sliderReadout.textContent = this.value + ' tok';
-      });
-    }
-  </script>
+  <script type="module" src="/scripts/koda-shared.js?v=20261030"></script>
 </body>
 </html>

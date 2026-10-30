@@ -47,6 +47,27 @@ type Capabilities struct {
 	MaxOutputTokens  int    `json:"maxOutputTokens"`
 }
 
+// EvidenceStatus indicates the verified implementation and runtime state of an architectural feature.
+type EvidenceStatus string
+
+const (
+	EvidenceStatusProposed        EvidenceStatus = "Proposed"
+	EvidenceStatusImplemented     EvidenceStatus = "Implemented"
+	EvidenceStatusRuntimeVerified EvidenceStatus = "Runtime-verified"
+	EvidenceStatusMockedSimulated EvidenceStatus = "Mocked/Simulated"
+)
+
+// EvidenceRecord documents an audited capability, verification milestone, or security mechanism.
+type EvidenceRecord struct {
+	ID                   string         `json:"id"`
+	Title                string         `json:"title"`
+	Category             string         `json:"category"` // Security, Architecture, Verification, Runtime
+	Status               EvidenceStatus `json:"status"`   // Proposed | Implemented | Runtime-verified | Mocked/Simulated
+	Summary              string         `json:"summary"`
+	VerificationArtifact string         `json:"verificationArtifact"`
+	VerifiedAt           string         `json:"verifiedAt"`
+}
+
 // ModelSpec defines a specific model exposed by a provider adapter.
 type ModelSpec struct {
 	ID           string       `json:"id"`

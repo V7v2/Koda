@@ -1,201 +1,163 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Workspace Sign-In & Identity Federation — KODA Logbook</title>
-  <meta name="description" content="Sign in to your sovereign Koda workspace using local profile mode or transparent Google OpenID Connect PKCE federation." />
+  <title>Authentication & Security â€” Koda (kodadev.in)</title>
+  <meta name="description" content="Sovereign security and authentication model in Koda: local session tokens, optional Google OAuth PKCE, AES-256 vault, and DNS rebinding protections." />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Familjen+Grotesk:ital,wght@0,400;0,600;0,700;1,400&family=Fraunces:ital,opsz,wght@0,9..144,600..900;1,9..144,400;1,9..144,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles/tokens.css" />
-  <link rel="stylesheet" href="/styles/logbook.css" />
+  <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
+  <script>
+    (function() {
+      try {
+        const theme = localStorage.getItem('koda-theme-v3') || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch(e) {}
+    })();
+  </script>
 </head>
 <body>
-  <div class="paper-grain" aria-hidden="true"></div>
 
-  <!-- Sticky Logbook Navigation -->
-  <header class="log-nav" id="site-nav">
-    <div class="log-nav__inner">
-      <a href="/" class="log-brand" aria-label="Koda Home">
-        <span class="log-brand__name">koda</span>
-        <span class="log-brand__dot">•</span>
-        <span class="log-brand__origin">kodadev.in · India</span>
-      </a>
+  <!-- Background Video Layer & Fallback -->
+  <div class="bg-fallback" aria-hidden="true"></div>
+  <div class="video-layer" aria-hidden="true"></div>
+  <div class="video-shade" aria-hidden="true"></div>
 
-      <nav aria-label="Primary navigation">
-        <ul class="log-nav__menu">
-          <li><a href="/capabilities" class="log-nav__link">[01 Capabilities]</a></li>
-          <li><a href="/byoa" class="log-nav__link">[02 BYOA Reality]</a></li>
-          <li><a href="/architecture" class="log-nav__link">[03 Architecture]</a></li>
-          <li><a href="/pricing" class="log-nav__link">[04 Pricing]</a></li>
-          <li><a href="/quickstart" class="log-nav__link">[05 Quickstart]</a></li>
-        </ul>
+  <!-- Shared Navigation -->
+  <header class="site-nav" id="site-nav">
+    <div class="site-nav__inner">
+      <a href="/" class="site-nav__brand">koda</a>
+      
+      <nav class="site-nav__menu" id="site-menu" aria-label="Main navigation">
+        <a href="/capabilities.html" class="site-nav__link">Capabilities</a>
+        <a href="/byoa.html" class="site-nav__link">Providers</a>
+        <a href="/architecture.html" class="site-nav__link">Architecture</a>
+        <a href="/pricing.html" class="site-nav__link">Pricing</a>
+        <a href="/download.html" class="site-nav__link">Download</a>
       </nav>
 
-      <div class="log-nav__actions">
-        <button type="button" class="theme-toggle-btn" id="theme-toggle" aria-label="Toggle paper and ink color theme">
-          <span id="theme-icon" aria-hidden="true">🌒</span>
-          <span id="theme-text">Ink Mode</span>
+      <div class="site-nav__actions">
+        <button type="button" class="btn-icon" id="theme-toggle" aria-label="Toggle theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
-        <a href="/quickstart" class="link-text">Download (.exe)</a>
-        <a href="/app.html" class="btn-kiln">
-          <span>Open Workspace</span>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-        </a>
+        <a href="/app.html" class="btn btn-primary nav-cta">Open workspace</a>
+        <button type="button" class="btn-icon nav-mobile-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
       </div>
     </div>
-    <div class="reading-progress-bar" id="scroll-progress" aria-hidden="true"></div>
   </header>
 
-  <main class="container" style="padding-top: 32px; padding-bottom: 96px;">
-    
-    <!-- Auth Ledger Card -->
-    <div class="auth-page-wrap">
+  <!-- Page Header -->
+  <section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-4);">
+    <div class="section-head">
+      <span class="type-data text-muted">SOVEREIGN IDENTITY &amp; ACCESS CONTROL Â· REV 001.2</span>
+      <h1 class="type-display" style="font-size: clamp(2.4rem, 5vw, 4rem); margin-top: 10px;">Local session authority. Zero lock-in.</h1>
+      <p class="type-body text-muted" style="max-width: 720px; margin-top: 14px;">Koda operates on a zero-trust local boundary. Every daemon launch creates a cryptographically unique session token that guards mutating REST operations and prevents unauthorized web scripts from probing local data.</p>
+    </div>
+  </section>
+
+  <!-- Key Auth Modules Grid -->
+  <section class="section">
+    <div class="grid-3">
       
-      <div style="border-bottom: var(--border-ink); padding-bottom: 20px; margin-bottom: 28px;">
-        <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--kiln); letter-spacing: 0.05em; margin-bottom: 4px;">
-          AUTHENTICATION GATE · ENTRY REGISTER
+      <!-- Module 1 -->
+      <div class="panel feature-card">
+        <div class="status-indicator">
+          <span class="status-dot status-dot--approved"></span>
+          <span class="type-data">PER_BOOT_TOKEN</span>
         </div>
-        <h1 style="font-family: var(--font-display); font-size: 34px; margin: 0 0 8px; color: var(--ink);">
-          Workspace <span class="serif-italic">Access Ledger</span>.
-        </h1>
-        <p style="font-size: 15px; color: var(--ink-soft); line-height: 1.5; margin: 0;">
-          Select how you wish to sign off on workspace sessions. No account creation required for sovereign local development.
-        </p>
+        <h2 class="type-h2" style="font-size: 20px; margin-top: 14px;">High-entropy session token</h2>
+        <p class="type-body text-muted" style="margin-top: 8px;">A 256-bit cryptographically secure token is generated at boot. All mutating endpoints (<span class="type-data">POST /api/v1/*</span>) reject requests lacking the <span class="type-data">X-Koda-Session-Token</span> header.</p>
       </div>
 
-      <!-- Mode 1: Sovereign Local Profile (Default) -->
-      <div style="background-color: var(--paper); border: var(--border-ink); padding: 24px; margin-bottom: 24px;">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
-          <div>
-            <div class="mono" style="font-size: 12px; font-weight: 700; color: var(--moss);">PRIMARY / SOVEREIGN MODE</div>
-            <h2 style="font-family: var(--font-display); font-size: 22px; margin: 4px 0 6px;">Local Developer Profile</h2>
-          </div>
-          <span class="stamp-tag stamp-tag--approved">100% PRIVATE</span>
+      <!-- Module 2 -->
+      <div class="panel feature-card">
+        <div class="status-indicator">
+          <span class="status-dot status-dot--approved"></span>
+          <span class="type-data">OAUTH2_PKCE</span>
         </div>
-        <p style="font-size: 14px; line-height: 1.55; color: var(--ink-soft); margin-bottom: 18px;">
-          Zero network sign-in. Your session identity is stored locally in <code>~/.koda/data/workspace_state.json</code>. Ideal for solo engineering, offline flights, and air-gapped security requirements.
-        </p>
-        <a href="/app.html" class="btn-kiln" style="display: inline-flex; width: 100%; justify-content: center; padding: 12px 24px; font-size: 15px;">
-          <span>Enter Workspace as Local Developer &rarr;</span>
-        </a>
+        <h2 class="type-h2" style="font-size: 20px; margin-top: 14px;">Optional Google OAuth</h2>
+        <p class="type-body text-muted" style="margin-top: 8px;">Connect Google authentication when verified operator identity attribution is desired. Uses secure PKCE code verification. Cloud synchronization is not implemented; all workspace data remains strictly local on your workstation.</p>
       </div>
 
-      <!-- Mode 2: Google OpenID Connect PKCE -->
-      <div style="background-color: var(--paper); border: var(--border-ink); padding: 24px; margin-bottom: 24px;">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
-          <div>
-            <div class="mono" style="font-size: 12px; font-weight: 700; color: var(--ink-soft);">OPTIONAL FEDERATION</div>
-            <h2 style="font-family: var(--font-display); font-size: 22px; margin: 4px 0 6px;">Google OpenID Connect (PKCE)</h2>
-          </div>
-          <span class="stamp-tag stamp-tag--pending">PKCE VERIFIED</span>
+      <!-- Module 3 -->
+      <div class="panel feature-card">
+        <div class="status-indicator">
+          <span class="status-dot status-dot--approved"></span>
+          <span class="type-data">ANTI_REBINDING</span>
         </div>
-        <p style="font-size: 14px; line-height: 1.55; color: var(--ink-soft); margin-bottom: 18px;">
-          Federate your identity using Google OAuth 2.0 with Proof Key for Code Exchange (RFC 7636). Connect multiple work and personal Google accounts to synchronize workspace authorizations.
-        </p>
-        <a href="/auth/google/login" class="btn-secondary" style="display: inline-flex; width: 100%; justify-content: center; padding: 11px 24px; font-size: 14px; text-decoration: none;">
-          <!-- Simple Ink Google Icon -->
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px;"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
-          <span>Sign In with Google (Federated PKCE)</span>
-        </a>
-      </div>
-
-      <!-- Technical Transparency Note: How PKCE Works in Koda -->
-      <div class="panel-well" style="padding: 20px;">
-        <div class="mono" style="font-size: 11px; font-weight: 700; color: var(--ink); margin-bottom: 6px;">
-          TECHNICAL INTEGRITY DISCLOSURE (RFC 7636):
-        </div>
-        <p style="font-size: 12.5px; line-height: 1.55; color: var(--ink-soft); margin: 0;">
-          The authorization code exchange happens strictly inside your local Go runtime (<code>internal/auth/google.go</code>). The code challenge is generated in local RAM and redirected back to <code>http://127.0.0.1:8420/auth/google/callback</code>. No intermediary cloud service ever touches your auth tokens.
-        </p>
+        <h2 class="type-h2" style="font-size: 20px; margin-top: 14px;">DNS rebinding defense</h2>
+        <p class="type-body text-muted" style="margin-top: 8px;">Requests with unrecognized <span class="type-data">Host</span> or untrusted <span class="type-data">Origin</span> headers are instantly rejected with HTTP 403 Forbidden before reaching application routing.</p>
       </div>
 
     </div>
+  </section>
 
-  </main>
+  <!-- API Authentication Example -->
+  <section class="section">
+    <div class="panel" style="max-width: 800px; margin: 0 auto; padding: var(--space-6);">
+      <h2 class="type-h2" style="font-size: 20px;">Authenticated request contract</h2>
+      <p class="type-body text-muted" style="margin-top: 6px;">How external tools or local scripts communicate with the Koda daemon securely:</p>
 
-  <!-- Shared Global Logbook Footer -->
+      <div class="panel" style="background: #000; font-family: var(--font-mono); font-size: 13px; line-height: 1.8; padding: 16px; margin-top: 16px;">
+        <div style="color: var(--text-muted);"># POST request requiring session token</div>
+        <div>curl -X POST http://127.0.0.1:8420/api/v1/workspace/context \</div>
+        <div style="padding-left: 20px;">-H "Content-Type: application/json" \</div>
+        <div style="padding-left: 20px;">-H "X-Koda-Session-Token: $KODA_SESSION_TOKEN" \</div>
+        <div style="padding-left: 20px;">-d '{"title":"API Security","content":"Verified","pinned":true}'</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Security Audit Changelog & Finding A-1 Resolution -->
+  <section class="section">
+    <div class="panel" style="max-width: 800px; margin: 0 auto; padding: var(--space-6);">
+      <div class="status-indicator" style="margin-bottom: 8px;">
+        <span class="status-dot status-dot--approved"></span>
+        <span class="type-data">VERIFIED_SECURITY_FIX Â· FINDING_A1</span>
+      </div>
+      <h2 class="type-h2" style="font-size: 20px;">Audited context-preview authorization</h2>
+      <p class="type-body text-muted" style="margin-top: 6px;">
+        As verified in the exhibition security review (Finding A-1), read-only inspection of prompt assembly via <span class="type-data">GET /api/v1/projects/:id/context-preview</span> is strictly bound to the local session authorization layer.
+      </p>
+
+      <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--panel-border); border-radius: 8px; padding: 14px; margin-top: 14px; font-size: 13px; line-height: 1.6;">
+        <div style="font-weight: 700; color: #fff; margin-bottom: 4px;">Zero-Trust Loopback Policy</div>
+        <div>Unauthenticated requests from malicious local browser scripts or unauthorized local loopback callers are rejected with <span class="type-data">HTTP 401 Unauthorized</span> and logged to the persistent security audit ledger. Verified by automated regression suite <span class="type-data">TestContextPreviewRequiresSessionAuthorization</span>.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Shared Footer -->
   <footer class="site-footer">
-    <div class="container">
-      <div class="footer-top-grid">
-        
-        <div class="contact-card">
-          <div class="mono" style="font-size:11px;font-weight:700;color:var(--kiln);margin-bottom:8px;">DIRECT CORRESPONDENCE</div>
-          <h3 style="font-family:var(--font-display);font-size:24px;margin:0 0 8px;">Send a note to the creator.</h3>
-          <p style="font-size:14px;color:var(--ink-soft);margin:0 0 16px;">
-            Questions about enterprise SSO, OIDC federation, or multi-tenant corporate deployments? Reach out:
-          </p>
-
-          <form class="contact-form" id="contact-form">
-            <div class="form-group-logbook">
-              <label for="contact-name" class="form-label-logbook">Your Name</label>
-              <input type="text" id="contact-name" class="form-input-logbook" placeholder="Aaran" required />
-            </div>
-
-            <div class="form-group-logbook">
-              <label for="contact-email" class="form-label-logbook">Email Address</label>
-              <input type="email" id="contact-email" class="form-input-logbook" placeholder="aaran@example.com" required />
-            </div>
-
-            <div class="form-group-logbook">
-              <label for="contact-message" class="form-label-logbook">Message</label>
-              <textarea id="contact-message" class="form-textarea-logbook" placeholder="Inquiry about auth federation or enterprise setup..." required></textarea>
-            </div>
-
-            <button type="submit" class="btn-kiln" style="align-self:flex-start;padding:10px 20px;font-size:14px;margin-top:6px;">
-              <span>Send note</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            </button>
-            <div id="contact-feedback" class="mono" style="font-size:12px;color:var(--moss);display:none;margin-top:8px;"></div>
-          </form>
-        </div>
-
-        <div class="footer-links-column">
-          <div>
-            <div class="mono" style="font-size:11px;font-weight:700;color:var(--ink-soft);margin-bottom:12px;">SITE DIRECTORY</div>
-            <ul class="footer-nav-list">
-              <li><a href="/capabilities" class="footer-nav-link">01 Capabilities &amp; Runtime</a></li>
-              <li><a href="/byoa" class="footer-nav-link">02 BYOA Provider Matrix</a></li>
-              <li><a href="/architecture" class="footer-nav-link">03 Architecture Diagram</a></li>
-              <li><a href="/pricing" class="footer-nav-link">04 Pricing &amp; Token Math</a></li>
-              <li><a href="/quickstart" class="footer-nav-link">05 Windows Quickstart (.exe)</a></li>
-              <li><a href="/auth" class="footer-nav-link">06 Workspace Auth &amp; Sign-In</a></li>
-              <li><a href="/app.html" class="footer-nav-link">07 Web Demo (/app)</a></li>
-            </ul>
-          </div>
-
-          <div>
-            <div class="handwritten" style="font-size:22px;color:var(--ink-soft);margin-bottom:8px;">
-              hand-built with care in Bengaluru, India.
-            </div>
-
-            <div class="footer-status-badge">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-              </svg>
-              <span>100% Local Boundary Enforced · AES-256 Storage</span>
-            </div>
-          </div>
-        </div>
-
+    <div class="site-footer__inner">
+      <div class="site-footer__brand-wrap">
+        <div class="site-footer__huge-wordmark" aria-hidden="true">koda</div>
       </div>
-    </div>
-
-    <!-- Cropped Giant Wordmark -->
-    <div class="cropped-wordmark-container" aria-hidden="true">
-      <div class="cropped-wordmark">koda</div>
-    </div>
-
-    <!-- Bottom utility copyright strip -->
-    <div class="footer-bottom-bar">
-      <div>&copy; 2026 KODA WORKSPACE · KODADEV.IN · SOVEREIGN LOCAL RUNTIME</div>
-      <div>BENGALURU, INDIA · ZERO TELEMETRY RUNTIME</div>
+      <div class="site-footer__content">
+        <div class="site-footer__links">
+          <a href="/capabilities.html">Capabilities</a>
+          <a href="/byoa.html">Providers</a>
+          <a href="/architecture.html">Architecture</a>
+          <a href="/pricing.html">Pricing</a>
+          <a href="/download.html">Download</a>
+          <a href="/docs.html">Docs</a>
+          <a href="/legal.html">Legal</a>
+        </div>
+        <form class="site-footer__form" id="contact-form">
+          <label for="contact-email" class="visually-hidden">Email address</label>
+          <input type="email" id="contact-email" class="input" placeholder="Get updates on Koda" required />
+          <button type="submit" class="btn btn-primary">Subscribe</button>
+        </form>
+      </div>
+      <div class="site-footer__bottom">
+        <span class="type-small text-muted">&copy; <span id="current-year">2026</span> Koda Â· kodadev.in</span>
+        <span class="type-data text-muted">Local sovereign runtime</span>
+      </div>
     </div>
   </footer>
 
-  <script src="/scripts/logbook.js"></script>
+  <script type="module" src="/scripts/koda-shared.js?v=20261030"></script>
 </body>
 </html>

@@ -97,7 +97,12 @@ let _state = {
   },
 
   // ── Inspector & Bounded Agent Runtime ───────────────────────────────────
-  inspectorTab: "context",  // "context" | "tools" | "vault"
+  inspectorTab: "context",  // "context" | "tasks" | "tools" | "evidence" | "vault"
+  evidenceLedger: [],
+  evidenceFilter: "all",
+  workflowStep: 1,
+  snapshotVerifyModalOpen: false,
+  snapshotVerifyResult: null,
   tools: [],
   toolApprovals: [],
   auditLog: [],

@@ -11,6 +11,7 @@ import {
 } from "./koda-store.js";
 import { dispatch } from "./koda-dispatch.js";
 import { render, autoScroll } from "./koda-render.js";
+import { initVideoBackground } from "../scripts/koda-shared.js";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 async function bootstrap() {
@@ -143,6 +144,7 @@ try {
     tools: data.tools || [],
     toolApprovals: data.toolApprovals || [],
     auditLog: data.auditLog || [],
+    evidenceLedger: data.evidenceLedger || [],
     activeProjectId: (projects && projects[0]?.id) || "proj_genesis01",
     activeConversationId: initialConv ? initialConv.id : null,
     selectedProviderId: initialConv?.providerId || "gemini",
@@ -225,6 +227,7 @@ try {
 
   // Initial render
   render();
+  try { initVideoBackground(); } catch (_) {}
 
   // Wire re-render on every state change
   subscribe(() => {
