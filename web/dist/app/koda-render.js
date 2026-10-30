@@ -124,25 +124,63 @@ function renderTopbar(s) {
 
 // ─── Rail (Icon-Only) ─────────────────────────────────────────────────────────
 function renderRail(s) {
+  const isExpanded = !!s.sidebarExpanded;
+  const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
+  const convs = s.conversations || [];
+  const activeConvId = s.activeConversationId || (convs[0] && convs[0].id) || "";
+
   return `
-  <nav class="rail" aria-label="Navigation">
-    <a href="/" class="rail__brand" title="Koda Home" aria-label="Koda Home">
-      <svg width="22" height="22" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M160 120 v272 M160 256 l192 -136 M208 224 l144 168"/>
-      </svg>
-    </a>
+  <nav class="rail ${isExpanded ? 'is-expanded' : ''}" aria-label="Navigation">
+    <div class="rail__header">
+      <a href="/" class="rail__brand" title="Koda Home" aria-label="Koda Home">
+        <svg width="22" height="22" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M160 120 v272 M160 256 l192 -136 M208 224 l144 168"/>
+        </svg>
+        <span class="rail__brand-text">koda</span>
+      </a>
+      <button type="button" class="rail__collapse-toggle" data-action="toggle-sidebar" title="${isExpanded ? 'Collapse sidebar' : 'Expand sidebar'}" aria-label="${isExpanded ? 'Collapse sidebar' : 'Expand sidebar'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          ${isExpanded 
+            ? `<path d="m15 18-6-6 6-6"/>` 
+            : `<path d="m9 18 6-6-6-6"/>`}
+        </svg>
+      </button>
+    </div>
+
     <div class="rail__items">
-      <button class="btn-icon rail__btn is-active" type="button" data-tab="feed" title="Feed" aria-label="Feed">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <button class="rail__btn" type="button" data-action="new-conversation" title="New Thread" aria-label="New Thread">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="rail__btn-label">New Thread</span>
       </button>
-      <button class="btn-icon rail__btn" type="button" data-action="new-conversation" title="New Thread" aria-label="New Thread">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <button class="rail__btn" type="button" data-action="open-search-modal" title="Search" aria-label="Search">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span class="rail__btn-label">Search</span>
       </button>
-      <button class="btn-icon rail__btn" type="button" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+      <button class="rail__btn ${s.vaultOpen ? 'is-active' : ''}" type="button" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+        <span class="rail__btn-label">Inspector</span>
       </button>
-      <button class="btn-icon rail__btn" type="button" data-action="open-account-center" title="Account Center" aria-label="Account Center">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+    </div>
+
+    <div class="rail__section-title">Recent Conversations</div>
+    <div class="rail__threads">
+      ${convs.map(c => `
+        <button type="button" class="rail__thread-item ${c.id === activeConvId ? 'is-active' : ''}" data-action="select-conversation" data-id="${esc(c.id)}" title="${esc(c.title || 'Untitled Session')}">
+          ${esc(c.title || 'Untitled Session')}
+        </button>
+      `).join("")}
+    </div>
+
+    <div class="rail__footer">
+      <button class="rail__btn" type="button" data-action="toggle-theme" title="Toggle Theme" aria-label="Toggle Theme">
+        ${isDark
+          ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`
+          : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
+        <span class="rail__btn-label">${isDark ? 'Light Mode' : 'Dark Mode'}</span>
+      </button>
+      <button class="rail__btn" type="button" data-action="open-account-center" title="Settings &amp; Account" aria-label="Settings &amp; Account">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span class="rail__btn-label">Settings &amp; Account</span>
       </button>
     </div>
   </nav>`;
@@ -150,19 +188,8 @@ function renderRail(s) {
 
 // ─── Model options helper ───────────────────────────────────────────────────
 function getModelOptionsHTML(s) {
-  let activeProv = s.selectedProviderId;
-  let activeMod = s.selectedModelId;
-
-  if (!activeProv) {
-    const readyProv = (s.providers || []).find(p => (p.authConfigured || p.connectionState === "connected" || p.connectionState === "connected_validated") && p.id !== "koda-sandbox");
-    if (readyProv) {
-      activeProv = readyProv.id;
-      activeMod = (readyProv.models && readyProv.models[0]?.id) || "";
-    } else {
-      activeProv = "koda-sandbox";
-      activeMod = "koda-diagnostic-v1";
-    }
-  }
+  let activeProv = s.selectedProviderId || "auto";
+  let activeMod = s.selectedModelId || "auto";
 
   let cloudOptionsHTML = "";
   let diagOptionsHTML = "";
@@ -178,7 +205,8 @@ function getModelOptionsHTML(s) {
           if (m.id.includes("synthesizer")) shortLabel = "Sandbox (Synthesizer)";
           diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(m.displayName || m.id)}">${shortLabel}</option>`;
         } else {
-          const shortName = m.displayName || m.name || m.id;
+          let shortName = m.displayName || m.name || m.id;
+          if (shortName.length > 20) shortName = shortName.slice(0, 18) + "…";
           const suffix = isProvConnected ? "" : " (Key req)";
           cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}${suffix}</option>`;
         }
@@ -186,17 +214,19 @@ function getModelOptionsHTML(s) {
     }
   }
 
-  let modelOptionsHTML = "";
+  const isAutoSelected = (!activeProv || activeProv === "auto" || activeMod === "auto");
+  let modelOptionsHTML = `<option value="auto:auto" ${isAutoSelected ? "selected" : ""}>Auto: Koda chooses</option>`;
+
   if (diagOptionsHTML) {
     modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
   }
   if (cloudOptionsHTML) {
     modelOptionsHTML += `<optgroup label="Cloud AI Models">${cloudOptionsHTML}</optgroup>`;
   }
-  if (!modelOptionsHTML) {
-    modelOptionsHTML = `
+  if (!diagOptionsHTML && !cloudOptionsHTML) {
+    modelOptionsHTML += `
       <optgroup label="Local Diagnostics">
-        <option value="koda-sandbox:koda-diagnostic-v1" selected title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
+        <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
       </optgroup>
       <optgroup label="Cloud AI Models">
         <option value="gemini:gemini-2.0-flash" title="Google Gemini 2.0 Flash">Gemini 2.0 Flash (Key req)</option>
@@ -395,9 +425,9 @@ function renderConversationMessage(m) {
   if (m.role === "user") {
     const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
     return `
-    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}" style="background:#141416;border-color:rgba(255,255,255,0.2);">
+    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}">
       <div class="message-card__head">
-        <span style="font-weight:600;color:#ffffff;">You</span>
+        <span style="font-weight:600;color:var(--text);">You</span>
         ${timeStr ? `<span class="type-data">${esc(timeStr)}</span>` : ""}
       </div>
       <div class="message-card__body">${renderMarkdownSafe(m.content)}</div>
@@ -520,18 +550,58 @@ function renderFeed(s) {
   // Standard Conversation Thread Feed
   const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
   const messages = conv?.messages || [];
+  const realMessages = messages.filter(m => m.role === "user" || (m.role === "assistant" && m.providerId !== "koda" && m.modelId !== "koda-system" && m.id !== "msg_welcome01" && m.id !== "msg_demo_1"));
 
   let contentHTML = "";
-  if (messages.length === 0) {
+  if (realMessages.length === 0) {
+    let greetingName = "";
+    if (s.googleAuth && s.googleAuth.authenticated && s.googleAuth.user && s.googleAuth.user.name) {
+      const name = s.googleAuth.user.name.trim();
+      if (name && !name.includes("@")) {
+        greetingName = name;
+      }
+    } else if (s.profile && s.profile.displayName && !s.profile.displayName.includes("@")) {
+      greetingName = s.profile.displayName.trim();
+    }
+    const greeting = greetingName ? `What are we working on, ${esc(greetingName)}?` : "What are we working on?";
+
     contentHTML = `
-    <div class="empty-feed" style="text-align:center;padding:64px 20px;display:flex;flex-direction:column;align-items:center;gap:12px;">
-      <h2 style="font-family:var(--font-display);font-size:28px;font-weight:800;letter-spacing:-0.03em;margin:0;color:var(--text);">Unified Workspace</h2>
-      <p style="color:var(--text-muted);font-size:15px;max-width:440px;margin:0;line-height:1.5;">
-        Local context, isolated tools, encrypted keys. Ask a question or run a workflow.
-      </p>
+    <div class="home-hero">
+      <h1 class="home-hero__title">${greeting}</h1>
+      <p class="home-hero__sub">Select a verified capability below or enter a prompt to begin an autonomous session.</p>
+      <div class="home-suggestions">
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Analyze workspace security & tool boundaries and report verification status.">
+          <div class="home-suggestion-card__title">
+            <span>Analyze workspace security</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </div>
+          <div class="home-suggestion-card__desc">Inspect active tool permissions, read/write gates, and sandbox verification.</div>
+        </button>
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Compare connected AI models on code architecture tradeoffs.">
+          <div class="home-suggestion-card__title">
+            <span>Explore multi-model debate</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </div>
+          <div class="home-suggestion-card__desc">Run a parallel comparison across connected AI models with auto-routing.</div>
+        </button>
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Audit local memory tokens and pinned context budget.">
+          <div class="home-suggestion-card__title">
+            <span>Audit memory tokens</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </div>
+          <div class="home-suggestion-card__desc">Review pinned memory items, active task slots, and token limits.</div>
+        </button>
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Test offline deterministic diagnostic sandbox.">
+          <div class="home-suggestion-card__title">
+            <span>Test diagnostic sandbox</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </div>
+          <div class="home-suggestion-card__desc">Run a deterministic diagnostic turn with mock execution verification.</div>
+        </button>
+      </div>
     </div>`;
   } else {
-    contentHTML = messages.map(renderConversationMessage).join("");
+    contentHTML = realMessages.map(renderConversationMessage).join("");
   }
 
   return `
@@ -978,8 +1048,16 @@ function renderInspector(s) {
   return `
   <aside class="vault ${open ? 'is-open' : ''}" data-open="${open}" role="complementary" aria-label="Project Inspector">
     <div class="vault__header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--panel-border);">
-      <span style="font-size:13px;font-weight:700;flex-shrink:0;">Inspector</span>
-      <span class="type-data" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;display:inline-block;text-align:right;" title="${esc(activeProject.name || "Workspace")}">${esc(activeProject.name || "Workspace")}</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:13.5px;font-weight:700;flex-shrink:0;">Inspector</span>
+        <span class="vault__badge" style="font-size:10px;">RUNTIME</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="type-data" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;display:inline-block;text-align:right;" title="${esc(activeProject.name || "Workspace")}">${esc(activeProject.name || "Workspace")}</span>
+        <button type="button" class="btn-icon" data-action="toggle-inspector" title="Close Inspector" aria-label="Close Inspector" style="width:26px;height:26px;padding:0;border-radius:6px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="vault__tabs" role="tablist">
@@ -1019,10 +1097,6 @@ function renderComposer(s) {
   return `
   <section class="comp" id="koda-composer" aria-label="Composer">
     <div class="composer-bar">
-      <button class="btn-icon" type="button" data-action="attach" title="Attach context" aria-label="Attach context">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-      </button>
-
       <div class="segmented-control" role="radiogroup" aria-label="Routing mode">
         <button type="button" class="segmented-control__item ${mode === 'auto' ? 'is-active' : ''}" data-action="set-mode" data-mode="auto" title="Auto routing">Auto</button>
         <button type="button" class="segmented-control__item ${mode === 'single' ? 'is-active' : ''}" data-action="set-mode" data-mode="single" title="Single model">Single</button>
@@ -1037,20 +1111,20 @@ function renderComposer(s) {
         id="koda-textarea"
         name="koda-textarea"
         class="composer-textarea"
-        placeholder="Ask anything"
+        placeholder="Ask anything (Enter to send, Shift+Enter for newline)"
         rows="1"
         aria-label="Message input"
       >${esc(c.draft || "")}</textarea>
 
       <button
-        class="btn-icon"
+        class="btn-icon composer-send-btn"
         type="button"
         id="koda-send"
         data-action="${isSending ? 'stop-stream' : 'send'}"
         ${sendDisabled && !isSending ? 'disabled' : ''}
         title="${isSending ? 'Stop stream' : 'Send message (Enter)'}"
         aria-label="${isSending ? 'Stop stream' : 'Send message'}"
-        style="background:#ffffff;color:#000000;border-radius:10px;width:34px;height:34px;flex-shrink:0;"
+        style="border-radius:10px;width:34px;height:34px;flex-shrink:0;"
       >
         ${isSending
           ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
@@ -1156,11 +1230,11 @@ function renderAccountCenterOverlay(s) {
     tabContentHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;">
         <!-- Identity Status Card -->
-        <div style="padding:16px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);">
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
             <div style="display:flex;align-items:center;gap:10px;">
               <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-              <strong style="font-size:14px;color:#ffffff;">Google OpenID Connect</strong>
+              <strong style="font-size:14px;color:var(--text);">Google OpenID Connect</strong>
             </div>
             ${isGoogleAuthed 
               ? `<span class="chip type-data" style="font-size:10px;"><span class="status-indicator status-indicator--approved" style="display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px;"></span>Connected</span>` 
@@ -1168,11 +1242,11 @@ function renderAccountCenterOverlay(s) {
           </div>
 
           ${isGoogleAuthed ? `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#0a0a0a;padding:12px;border:1px solid var(--panel-border);border-radius:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--panel);padding:12px;border:1px solid var(--panel-border);border-radius:8px;">
               <div style="display:flex;align-items:center;gap:12px;">
-                ${user.picture ? `<img src="${esc(user.picture)}" alt="Google Avatar" style="width:36px;height:36px;border-radius:50%;border:1px solid rgba(255,255,255,0.2);">` : `<div style="width:36px;height:36px;border-radius:50%;background:#222;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;">G</div>`}
+                ${user.picture ? `<img src="${esc(user.picture)}" alt="Google Avatar" style="width:36px;height:36px;border-radius:50%;border:1px solid var(--panel-border);">` : `<div style="width:36px;height:36px;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;color:var(--text);font-weight:700;">G</div>`}
                 <div>
-                  <div style="font-weight:600;font-size:13px;color:#ffffff;">${esc(user.name || 'Google User')}</div>
+                  <div style="font-weight:600;font-size:13px;color:var(--text);">${esc(user.name || 'Google User')}</div>
                   <div class="type-data" style="font-size:11.5px;color:var(--text-muted);">${esc(user.email)}</div>
                 </div>
               </div>
@@ -1185,20 +1259,23 @@ function renderAccountCenterOverlay(s) {
               </p>
               <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-primary" data-action="google-sign-in" style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;font-size:13px;">
-                  <svg width="14" height="14" viewBox="0 0 24 24"><path fill="#000000" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#000000" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#000000" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#000000" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24"><path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
                   <span>Continue with Google</span>
                 </button>
+                <button type="button" class="btn btn-secondary" data-action="copy-google-login-url" style="font-size:12px;padding:8px 14px;">
+                  Copy Sign-In Link
+                </button>
               </div>
-              <div style="padding:10px 12px;background:rgba(255, 255, 255, 0.04);border:1px solid var(--panel-border);border-radius:8px;font-size:12px;color:var(--text-muted);line-height:1.45;">
-                <strong style="color:#ffffff;">Automated Browser Notice:</strong> Google blocked this browser. Open Koda in your normal Chrome window and try again.
+              <div style="padding:10px 12px;background:var(--user-msg-bg);border:1px solid var(--panel-border);border-radius:8px;font-size:12px;color:var(--text-muted);line-height:1.45;">
+                <strong style="color:var(--text);">Browser Notice:</strong> Google blocks automated browser environments. To sign in, click "Copy Sign-In Link" and open it in your normal browser.
               </div>
             </div>
           `}
         </div>
 
         <!-- Local Workspace Profile -->
-        <div style="padding:16px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);">
-          <div style="font-weight:700;font-size:14px;color:#ffffff;margin-bottom:8px;">Local Workspace Profile</div>
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:8px;">Local Workspace Profile</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div>
               <span class="type-data" style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:4px;">Operator Identity</span>
@@ -1215,13 +1292,13 @@ function renderAccountCenterOverlay(s) {
   } else if (activeTab === "routing") {
     tabContentHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;">
-        <div style="padding:16px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);">
-          <div style="font-weight:700;font-size:14px;color:#ffffff;margin-bottom:6px;">Coding Selection Policy</div>
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Coding Selection Policy</div>
           <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 12px;line-height:1.45;">
             Choose how Koda handles code generation turns when multiple frontier providers are configured.
           </p>
           <div style="display:flex;flex-direction:column;gap:10px;">
-            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:#ffffff;">
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
               <input type="radio" class="koda-radio" name="coding-policy" value="ask_each_time" ${codingPolicy === 'ask_each_time' ? 'checked' : ''} data-action="set-coding-policy">
               <span><strong>Ask each time (Default Gate)</strong> — Displays provider confirmation prompt before executing</span>
             </label>
@@ -1232,12 +1309,12 @@ function renderAccountCenterOverlay(s) {
           </div>
         </div>
 
-        <div style="padding:16px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);">
-          <div style="font-weight:700;font-size:14px;color:#ffffff;margin-bottom:6px;">Multi-Model Collaboration</div>
+        <div style="padding:16px;border-radius:10px;background:var(--user-msg-bg);border:1px solid var(--panel-border);">
+          <div style="font-weight:700;font-size:14px;color:var(--text);margin-bottom:6px;">Multi-Model Collaboration</div>
           <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 12px;line-height:1.45;">
             Concurrent multi-agent dispatch queries two or more models in parallel for debate and peer consensus.
           </p>
-          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:#ffffff;">
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;color:var(--text);">
             <input type="checkbox" class="koda-checkbox" id="multi-model-toggle" name="multi-model-toggle" ${multiModel ? 'checked' : ''} data-action="toggle-multi-model-policy">
             <span><strong>Enable Multi-Model Collaboration</strong> (Requires explicit opt-in; single model default)</span>
           </label>
@@ -1260,8 +1337,8 @@ function renderAccountCenterOverlay(s) {
 
         <!-- Add Provider Key Form (toggled) -->
         ${isAdding ? `
-          <div style="padding:16px;background:#101012;border:1px solid var(--panel-border);border-radius:10px;display:flex;flex-direction:column;gap:12px;">
-            <div style="font-weight:700;font-size:13.5px;color:#ffffff;">Add Provider API Key</div>
+          <div style="padding:16px;background:var(--user-msg-bg);border:1px solid var(--panel-border);border-radius:10px;display:flex;flex-direction:column;gap:12px;">
+            <div style="font-weight:700;font-size:13.5px;color:var(--text);">Add Provider API Key</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
               <div>
                 <label style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);display:block;margin-bottom:4px;">Provider</label>
@@ -1335,7 +1412,7 @@ function renderAccountCenterOverlay(s) {
               return `
               <tr>
                 <td>
-                  <strong style="font-size:13px;color:#ffffff;display:block;">${esc(dp.name)}</strong>
+                  <strong style="font-size:13px;color:var(--text);display:block;">${esc(dp.name)}</strong>
                   <span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(dp.category)}</span>
                 </td>
                 <td>
@@ -1354,12 +1431,12 @@ function renderAccountCenterOverlay(s) {
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="acct-center-title">
-    <div class="gateway-overlay-card" style="max-width:660px;max-height:88vh;overflow-y:auto;padding:24px;background:#0a0a0a;border:1px solid rgba(255,255,255,0.35);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,0.85);display:flex;flex-direction:column;gap:16px;">
+    <div class="gateway-overlay-card" style="max-width:660px;max-height:88vh;overflow-y:auto;padding:24px;background:var(--panel);border:1px solid var(--panel-border);border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,0.85);display:flex;flex-direction:column;gap:16px;">
       
       <!-- Modal Header (No duplicate title) -->
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <h2 id="acct-center-title" style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:700;color:#ffffff;">Account Center</h2>
+          <h2 id="acct-center-title" style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:700;color:var(--text);">Account Center</h2>
           <span class="chip type-data" style="font-size:10px;">${isGoogleAuthed ? 'Google: ' + esc(user.email) : 'Local Profile'}</span>
         </div>
         <button type="button" class="btn-icon" data-action="close-account-center" aria-label="Close Account Center" style="width:28px;height:28px;padding:0;">✕</button>
@@ -1729,7 +1806,7 @@ export function render() {
   // First render: build the full shell
   if (!app.dataset.rendered) {
     app.dataset.rendered = "1";
-    app.className = "app";
+    app.className = s.sidebarExpanded ? "app is-sidebar-expanded" : "app";
     app.dataset.vault = s.vaultCollapsed ? "collapsed" : "open";
     app.innerHTML = `
       ${renderRail(s)}
@@ -1745,6 +1822,7 @@ export function render() {
   }
 
   // Partial updates for performance (avoid trashing streaming text)
+  _patchRail(s);
   _patchTopbar(s);
   _patchFeed(s);
   _patchConsensus(s);
@@ -1753,9 +1831,26 @@ export function render() {
   _patchOverlays(s);
   _patchTraceProgress(s);
   app.dataset.vault = s.vaultCollapsed ? "collapsed" : "open";
+  if (s.sidebarExpanded) {
+    app.classList.add("is-sidebar-expanded");
+  } else {
+    app.classList.remove("is-sidebar-expanded");
+  }
 }
 
 // ─── Patch helpers ────────────────────────────────────────────────────────────
+
+function _patchRail(s) {
+  const rail = document.querySelector(".rail");
+  if (!rail) return;
+  const html = renderRail(s);
+  const tmp = document.createElement("div");
+  tmp.innerHTML = html;
+  const newRail = tmp.firstElementChild;
+  if (newRail && rail.outerHTML !== newRail.outerHTML) {
+    rail.replaceWith(newRail);
+  }
+}
 
 function _patchTopbar(s) {
   const top = document.querySelector(".topbar");
@@ -2100,6 +2195,34 @@ function handleClick(e) {
       const nextOpen = !currentlyOpen;
       setState({ vaultCollapsed: !nextOpen, vaultOpen: nextOpen });
       render();
+      break;
+    }
+    case "toggle-sidebar": {
+      const s = getState();
+      setState({ sidebarExpanded: !s.sidebarExpanded });
+      render();
+      break;
+    }
+    case "select-conversation": {
+      const btn = e.target.closest("[data-action='select-conversation']");
+      const id = btn?.dataset.id;
+      if (id) {
+        setState({ activeConversationId: id });
+        render();
+      }
+      break;
+    }
+    case "copy-google-login-url": {
+      const url = kodaAPI.getGoogleLoginURL ? kodaAPI.getGoogleLoginURL("/app.html") : window.location.origin + "/auth/google/login";
+      if (url && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          showToast("Copied Google sign-in link to clipboard! Paste into your regular browser window.", "ok", 4000);
+        }).catch(() => {
+          prompt("Copy this URL into your normal browser:", url);
+        });
+      } else {
+        prompt("Copy this URL into your normal browser:", url);
+      }
       break;
     }
     case "quick-prompt": {

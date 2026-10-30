@@ -27,13 +27,14 @@ let _state = {
   activeConversationId: null, // string | null
   providers: [],            // domain.ProviderInfo[]
   projects: [],             // domain.Project[]
-  selectedProviderId: "gemini",
-  selectedModelId: "gemini-2.0-flash",
+  selectedProviderId: "auto",
+  selectedModelId: "auto",
 
   // ── Vault ─────────────────────────────────────────────────────────────────
   accounts: [],             // domain.Account[]
-  vaultOpen: false,         // bottom-sheet on mobile
-  vaultCollapsed: false,    // side-panel collapsed on desktop
+  vaultOpen: false,         // slide-over drawer
+  vaultCollapsed: true,     // closed by default
+  sidebarExpanded: false,   // collapsed compact rail by default
 
   // ── Debate / Feed ─────────────────────────────────────────────────────────
   debateId: null,

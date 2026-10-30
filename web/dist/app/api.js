@@ -133,20 +133,10 @@ function initDemoState() {
       {
         id: "conv_genesis01",
         projectId: "proj_genesis01",
-        title: "Koda OS Architecture & Live Diagnostic Showcase",
+        title: "Workspace Session",
         providerId: "koda-sandbox",
         modelId: "koda-diagnostic-v1",
-        messages: [
-          {
-            id: "msg_demo_1",
-            conversationId: "conv_genesis01",
-            role: "assistant",
-            providerId: "koda",
-            modelId: "koda-system",
-            content: "### Welcome to Koda\n\nA desktop workspace that attaches persistent memory and human tool approvals to any external AI provider.\n\n- **Workspace Memory**: Pinned context items are injected into model turns automatically.\n- **Tool Approval Gate**: File writes and terminal executions require operator sign-off.\n- **Multi-Provider Engine**: Connect your own API keys or explore with the Diagnostic Sandbox.",
-            createdAt: new Date().toISOString(),
-          }
-        ],
+        messages: [],
         createdAt: new Date().toISOString(),
       }
     ],
@@ -1309,6 +1299,12 @@ To connect live frontier models (Gemini 2.5 Pro, Claude 3.5 Sonnet, GPT-4o) with
     }
     window.location.href = `/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
     return true;
+  },
+
+  getGoogleLoginURL(returnTo) {
+    const returnDest = returnTo || window.location.href;
+    const base = getBackendBase() || window.location.origin;
+    return `${base}/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
   },
 
   getEvidence() {
