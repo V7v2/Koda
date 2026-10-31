@@ -423,14 +423,26 @@ button, input, select, textarea {
 }
 
 .btn-secondary {
-  background-color: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.18);
+  background-color: var(--button-secondary-bg, rgba(255, 255, 255, 0.08));
+  color: var(--button-secondary-text, #ffffff);
+  border-color: var(--button-secondary-border, rgba(255, 255, 255, 0.18));
 }
 
 .btn-secondary:hover {
   background-color: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.35);
+}
+
+[data-theme="light"] .btn-secondary {
+  background-color: #f2f3f5 !important;
+  color: #111113 !important;
+  border-color: rgba(0, 0, 0, 0.15) !important;
+}
+
+[data-theme="light"] .btn-secondary:hover {
+  background-color: #e5e6e9 !important;
+  color: #000000 !important;
+  border-color: rgba(0, 0, 0, 0.25) !important;
 }
 
 .btn-icon {
@@ -1419,11 +1431,11 @@ button, input, select, textarea {
   border: 1px solid var(--line);
   color: var(--text);
   border-radius: var(--radius-btn);
-  padding: 4px 10px;
+  padding: 4px 28px 4px 10px;
   font-size: 12px;
   font-weight: 500;
-  min-width: 170px;
-  max-width: 280px;
+  min-width: 180px;
+  max-width: 380px;
   outline: none;
   cursor: pointer;
   flex-shrink: 0;
@@ -1833,11 +1845,25 @@ optgroup {
 }
 
 [data-theme="light"] select option,
-[data-theme="light"] optgroup,
-:root[data-theme="system"] select option,
-:root[data-theme="system"] optgroup {
+[data-theme="light"] optgroup {
   background-color: #ffffff;
   color: #111113;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] select option,
+  :root[data-theme="system"] optgroup {
+    background-color: #ffffff;
+    color: #111113;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] select option,
+  :root[data-theme="system"] optgroup {
+    background-color: #161618;
+    color: #ffffff;
+  }
 }
 
 .toast {

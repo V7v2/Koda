@@ -1,6 +1,8 @@
 {
   "cleanUrls": true,
   "rewrites": [
+    { "source": "/auth/google/login", "destination": "/api/auth/google/login" },
+    { "source": "/auth/google/callback", "destination": "/api/auth/google/callback" },
     { "source": "/app", "destination": "/app.html" },
     { "source": "/workspace", "destination": "/app.html" },
     { "source": "/states", "destination": "/states.html" },
