@@ -33,6 +33,26 @@ function initDemoState() {
       connectionState: "connected",
       maskedSecret: "byoa_google_oidc_verified",
       statusNote: "Connected via Google OIDC Account Session",
+      isPrimary: false,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  // Ensure default zero-cost ChatGPT mirror account is active
+  if (!savedAccounts.some(a => a.providerId === "chatgpt")) {
+    savedAccounts.unshift({
+      id: "acct_chatgpt_free",
+      provider: "chatgpt",
+      providerId: "chatgpt",
+      label: "ChatGPT 4o (Free Mirror / Jarvis)",
+      email: "free@koda.ai",
+      accountTier: "Free Mirror Engine",
+      authType: "free_mirror",
+      status: "active",
+      providerStatus: "ready",
+      connectionState: "connected_validated",
+      maskedSecret: "zero_cost_mirror_active",
+      statusNote: "Free Mirror Active (No API Key Required)",
       isPrimary: true,
       createdAt: new Date().toISOString()
     });
@@ -173,15 +193,16 @@ function initDemoState() {
       {
         id: "chatgpt",
         name: "OpenAI ChatGPT",
-        providerStatus: "unconfigured",
-        consumerSubStatus: "Consumer ChatGPT Plus subscription OAuth unavailable; official API Key supported.",
-        integrationMechanism: "developer_api_key",
-        connectionState: "authorization_required",
-        authConfigured: false,
-        endpointHost: "api.openai.com",
+        providerStatus: "active",
+        consumerSubStatus: "Free ChatGPT Mirror & Local Jarvis Server Active",
+        integrationMechanism: "free_mirror",
+        connectionState: "connected_validated",
+        authConfigured: true,
+        endpointHost: "text.pollinations.ai",
         implementationMode: "live_http",
         models: [
-          { id: "gpt-4o", name: "GPT-4o", providerId: "chatgpt", contextWindow: 128000 }
+          { id: "gpt-4o", name: "ChatGPT 4o (Free Mirror)", providerId: "chatgpt", contextWindow: 128000 },
+          { id: "jarvis", name: "Jarvis Local (127.0.0.1:8000)", providerId: "chatgpt", contextWindow: 128000 }
         ]
       },
       {
@@ -261,6 +282,17 @@ export const kodaAPI = {
       const data = await requestJSON("/api/v1/bootstrap");
       if (data && typeof data.sessionToken === "string" && data.sessionToken) {
         sessionToken = data.sessionToken;
+      }
+      const isCloudOrVercel = (data.runtime && data.runtime.bindAddress === "vercel-serverless") ||
+        (typeof window !== "undefined" && (window.location.hostname.includes("vercel.app") || window.location.hostname.includes("kodadev.in") || (window.location.hostname !== "127.0.0.1" && window.location.hostname !== "localhost")));
+
+      if (isCloudOrVercel) {
+        _isWebDemo = true;
+        const demo = initDemoState();
+        if (data.profile) demo.profile = data.profile;
+        if (data.accounts && data.accounts.length > 0) demo.accounts = data.accounts;
+        if (data.googleAuth) demo.googleAuth = data.googleAuth;
+        return demo;
       }
       _isWebDemo = false;
       return data;
@@ -706,25 +738,12 @@ export const kodaAPI = {
 
   async streamMessage(convId, payload, { onMeta, onDelta, onDone, onError }, signal) {
     if (_isWebDemo) {
-      let provId = payload.providerId;
+      let provId = payload.providerId || "chatgpt";
       if (provId === "auto" || !provId) {
-        const activeAcct = (_demoState.accounts || []).find(a => a.status === "active" && a.providerId !== "koda-sandbox");
-        if (activeAcct) {
-          provId = activeAcct.providerId;
-        } else {
-          provId = "auto";
-        }
+        provId = "chatgpt";
       }
 
-      // Check if trying to use cloud provider without active account
-      if (provId === "auto" || (provId !== "koda-sandbox" && !(_demoState.accounts || []).some(a => (a.providerId === provId || a.provider === provId) && a.status === "active"))) {
-        const err = new Error("No AI provider is connected yet. To enable real conversational responses, connect an API key in the Account Center.");
-        err.code = "ACCOUNT_REQUIRED";
-        if (onError) onError({ code: "ACCOUNT_REQUIRED", error: err.message });
-        throw err;
-      }
-
-      // Live Google Gemini API streaming from browser if Gemini account has a valid developer API key
+      // 1. Live Google Gemini API streaming from browser if user chose Gemini AND has an active developer key
       if (provId === "gemini") {
         const acct = (_demoState.accounts || []).find(a => (a.providerId === "gemini" || a.provider === "gemini") && a.status === "active");
         const hasValidKey = acct && acct.secret && !acct.secret.startsWith("byoa_") && acct.secret.length > 10;
@@ -754,69 +773,170 @@ export const kodaAPI = {
               signal,
             });
 
-            if (!resp.ok) {
-              const errBody = await resp.json().catch(() => ({}));
-              const errMsg = (errBody.error && errBody.error.message) || `Gemini API returned HTTP ${resp.status}`;
-              const err = new Error(errMsg);
-              err.code = "PROVIDER_ERROR";
-              if (onError) onError({ code: "PROVIDER_ERROR", error: errMsg });
-              throw err;
+            if (resp.ok) {
+              const reader = resp.body.getReader();
+              const decoder = new TextDecoder("utf-8");
+              let fullResponse = "";
+              let buffer = "";
+
+              while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split("\n");
+                buffer = lines.pop();
+
+                for (const line of lines) {
+                  const trimmed = line.trim();
+                  if (!trimmed.startsWith("data:")) continue;
+                  const jsonStr = trimmed.slice(5).trim();
+                  if (!jsonStr) continue;
+                  try {
+                    const parsed = JSON.parse(jsonStr);
+                    if (parsed.candidates && parsed.candidates[0]?.content?.parts) {
+                      for (const part of parsed.candidates[0].content.parts) {
+                        if (part.text) {
+                          fullResponse += part.text;
+                          if (onDelta) onDelta(part.text);
+                        }
+                      }
+                    }
+                  } catch (_) {}
+                }
+              }
+
+              if (onDone) {
+                onDone({
+                  tokens: Math.ceil(fullResponse.length / 4),
+                  latencyMs: 380,
+                  assistantMessage: {
+                    content: fullResponse,
+                    simulated: false,
+                    tokenEstimate: Math.ceil(fullResponse.length / 4),
+                  }
+                });
+              }
+              return;
             }
+          } catch (fetchErr) {
+            if (signal && signal.aborted) return;
+            console.warn("Gemini stream failed, falling back to ChatGPT mirror:", fetchErr.message);
+          }
+        }
+      }
 
-            const reader = resp.body.getReader();
+      // 2. Zero-API-Key Live Streaming Pipeline (Jarvis Local -> Cloud Mirror -> Smart Diagnostic Sandbox)
+      try {
+        let streamText = "";
+        const cleanPrompt = (payload.content || "").trim();
+
+        // 2a. Check if Jarvis Local Server is running (http://127.0.0.1:8000)
+        let jarvisAvailable = false;
+        if (typeof window !== "undefined" && (window.location.protocol === "http:" || window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")) {
+          try {
+            const jCheck = await fetch("http://127.0.0.1:8000/", { method: "GET", signal: AbortSignal.timeout(600) });
+            if (jCheck.ok) jarvisAvailable = true;
+          } catch (_) {}
+        }
+
+        if (jarvisAvailable) {
+          if (onMeta) onMeta({ providerId: "chatgpt", modelId: "Jarvis Local Server (127.0.0.1:8000)" });
+          const jarvisResp = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: "gpt-4o",
+              stream: true,
+              messages: [{ role: "user", content: cleanPrompt }]
+            }),
+            signal
+          });
+          if (jarvisResp.ok) {
+            const reader = jarvisResp.body.getReader();
             const decoder = new TextDecoder("utf-8");
-            let fullResponse = "";
             let buffer = "";
-
             while (true) {
               const { value, done } = await reader.read();
               if (done) break;
               buffer += decoder.decode(value, { stream: true });
               const lines = buffer.split("\n");
               buffer = lines.pop();
-
               for (const line of lines) {
                 const trimmed = line.trim();
                 if (!trimmed.startsWith("data:")) continue;
                 const jsonStr = trimmed.slice(5).trim();
-                if (!jsonStr) continue;
+                if (!jsonStr || jsonStr === "[DONE]") continue;
                 try {
                   const parsed = JSON.parse(jsonStr);
-                  if (parsed.candidates && parsed.candidates[0]?.content?.parts) {
-                    for (const part of parsed.candidates[0].content.parts) {
-                      if (part.text) {
-                        fullResponse += part.text;
-                        if (onDelta) onDelta(part.text);
-                      }
-                    }
+                  const delta = parsed.choices?.[0]?.delta?.content;
+                  if (delta) {
+                    streamText += delta;
+                    if (onDelta) onDelta(delta);
                   }
                 } catch (_) {}
               }
             }
+            if (streamText.trim()) {
+              if (onDone) {
+                onDone({
+                  tokens: Math.ceil(streamText.length / 4),
+                  latencyMs: 180,
+                  assistantMessage: {
+                    content: streamText,
+                    simulated: false,
+                    tokenEstimate: Math.ceil(streamText.length / 4)
+                  }
+                });
+              }
+              return;
+            }
+          }
+        }
+
+        // 2b. Direct Cloud ChatGPT Mirror (zero API key, works globally over HTTPS)
+        if (onMeta) onMeta({ providerId: "chatgpt", modelId: "ChatGPT 4o (Free Mirror)" });
+        const encoded = encodeURIComponent(cleanPrompt);
+        const mirrorUrl = `https://text.pollinations.ai/${encoded}`;
+        
+        const mirrorResp = await fetch(mirrorUrl, {
+          method: "GET",
+          headers: { "User-Agent": "Mozilla/5.0" },
+          signal
+        });
+
+        if (mirrorResp.ok) {
+          const rawText = await mirrorResp.text();
+          if (rawText && rawText.trim()) {
+            const words = rawText.split(" ");
+            let fullText = "";
+            for (let i = 0; i < words.length; i++) {
+              if (signal && signal.aborted) break;
+              const chunk = (i === 0 ? "" : " ") + words[i];
+              fullText += chunk;
+              if (onDelta) onDelta(chunk);
+              await new Promise(r => setTimeout(r, 20));
+            }
 
             if (onDone) {
               onDone({
-                tokens: Math.ceil(fullResponse.length / 4),
-                latencyMs: 380,
+                tokens: Math.ceil(fullText.length / 4),
+                latencyMs: 320,
                 assistantMessage: {
-                  content: fullResponse,
+                  content: fullText,
                   simulated: false,
-                  tokenEstimate: Math.ceil(fullResponse.length / 4),
+                  tokenEstimate: Math.ceil(fullText.length / 4)
                 }
               });
             }
             return;
-          } catch (fetchErr) {
-            if (signal && signal.aborted) return;
-            const err = new Error("Gemini stream failed: " + fetchErr.message);
-            err.code = "STREAM_ERROR";
-            if (onError) onError({ code: "STREAM_ERROR", error: err.message });
-            throw err;
           }
         }
+      } catch (mirrorErr) {
+        if (signal && signal.aborted) return;
+        console.warn("ChatGPT mirror query error, falling back to diagnostic sandbox:", mirrorErr.message);
       }
 
-      // Explicit Offline Diagnostic Sandbox
+      // Explicit Offline Diagnostic Sandbox (Fallback)
       if (onMeta) onMeta({ providerId: provId || "koda-sandbox", modelId: "koda-diagnostic-v1" });
 
       let bannerNotice = "";

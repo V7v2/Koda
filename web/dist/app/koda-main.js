@@ -147,8 +147,8 @@ try {
     evidenceLedger: data.evidenceLedger || [],
     activeProjectId: (projects && projects[0]?.id) || "proj_genesis01",
     activeConversationId: initialConv ? initialConv.id : null,
-    selectedProviderId: initialConv?.providerId || "gemini",
-    selectedModelId: initialConv?.modelId || "gemini-2.0-flash",
+    selectedProviderId: initialConv?.providerId || "chatgpt",
+    selectedModelId: initialConv?.modelId || "gpt-4o",
     composer: { draft: "", state: "empty", queued: 0 },
     conn: "closed",
   });
@@ -255,7 +255,7 @@ function attachGlobalHandlers(tok) {
 
     const s = getState();
     const activeAccounts = (s.accounts || []).filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
-    const requestedProv = e.detail?.providerId || s.selectedProviderId || "gemini";
+    const requestedProv = e.detail?.providerId || s.selectedProviderId || "chatgpt";
 
     // Clear draft from textarea
     const ta = document.getElementById("koda-textarea");

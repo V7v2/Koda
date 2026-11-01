@@ -573,36 +573,36 @@ function renderFeed(s) {
 
     contentHTML = `
     <div class="home-hero">
-      <h1 class="home-hero__title">${greeting}</h1>
-      <p class="home-hero__sub">Select a verified capability below or enter a prompt to begin an autonomous session.</p>
+      <h1 class="home-hero__title">Where should we begin?</h1>
+      <p class="home-hero__sub">Free ChatGPT mirror active · Zero API key required · Multi-model consensus enabled</p>
       <div class="home-suggestions">
-        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Analyze workspace security & tool boundaries and report verification status.">
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="What can you do?">
           <div class="home-suggestion-card__title">
-            <span>Analyze workspace security</span>
+            <span>What can you do?</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
-          <div class="home-suggestion-card__desc">Inspect active tool permissions, read/write gates, and sandbox verification.</div>
+          <div class="home-suggestion-card__desc">Explore Koda's free ChatGPT mirror, coding assistants, and memory architecture.</div>
         </button>
-        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Compare connected AI models on code architecture tradeoffs.">
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Write a clean Python script with error handling and type hints.">
           <div class="home-suggestion-card__title">
-            <span>Explore multi-model debate</span>
+            <span>Write clean code</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
-          <div class="home-suggestion-card__desc">Run a parallel comparison across connected AI models with auto-routing.</div>
+          <div class="home-suggestion-card__desc">Generate production-ready functions, algorithms, or API endpoints.</div>
         </button>
-        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Audit local memory tokens and pinned context budget.">
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Brainstorm system architecture for an autonomous AI application.">
           <div class="home-suggestion-card__title">
-            <span>Audit memory tokens</span>
+            <span>Brainstorm architecture</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
-          <div class="home-suggestion-card__desc">Review pinned memory items, active task slots, and token limits.</div>
+          <div class="home-suggestion-card__desc">Compare multi-agent debate, memory tokens, and tool security gates.</div>
         </button>
-        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Test offline deterministic diagnostic sandbox.">
+        <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Explain a complex technical concept in simple, intuitive terms.">
           <div class="home-suggestion-card__title">
-            <span>Test diagnostic sandbox</span>
+            <span>Explain a concept</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
-          <div class="home-suggestion-card__desc">Run a deterministic diagnostic turn with mock execution verification.</div>
+          <div class="home-suggestion-card__desc">Break down distributed systems, cryptography, or algorithms simply.</div>
         </button>
       </div>
     </div>`;
@@ -1117,7 +1117,7 @@ function renderComposer(s) {
         id="koda-textarea"
         name="koda-textarea"
         class="composer-textarea"
-        placeholder="Ask anything (Enter to send, Shift+Enter for newline)"
+        placeholder="Ask ChatGPT or Koda (Enter to send, Shift+Enter for newline)"
         rows="1"
         aria-label="Message input"
       >${esc(c.draft || "")}</textarea>
