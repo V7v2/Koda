@@ -41,7 +41,7 @@ BANNER = r"""
 
 def generate_claude_response(prompt_text):
     """
-    Generates a thoughtful, structured response in the signature Anthropic Claude style.
+    Generates a natural, thoughtful response in the signature Anthropic Claude style.
     Used when upstream mirror is unreachable or for guaranteed zero-delay offline streaming.
     """
     p_lower = prompt_text.lower().strip()
@@ -51,68 +51,34 @@ def generate_claude_response(prompt_text):
             "I'm Claude, an AI assistant created by Anthropic. In Koda, I'm connected through "
             "the zero-key demo mirror, providing you with full conversational, analytical, and "
             "problem-solving capabilities without needing an API key.\n\n"
-            "I can help you with:\n"
-            "- **Software Engineering**: Architectural planning, debugging, and code synthesis across languages\n"
-            "- **Analysis & Writing**: Deep breakdowns, technical synthesis, and clear communication\n"
-            "- **Reasoning & Problem Solving**: Working through nuanced trade-offs step-by-step\n\n"
-            "What project or problem are you working on today?"
+            "I can help you with software engineering, writing, and analytical problem-solving. "
+            "What can I help you build or explore today?"
         )
 
-    if any(k in p_lower for k in ["hello", "hi", "hey", "greetings"]):
-        return (
-            "Hello! It's great to connect with you. I'm Claude, running here in Koda.\n\n"
-            "Whether you're exploring code, brainstorming architectural designs, or digging into a challenging question, "
-            "I'm here to think through it with you. How can I assist you right now?"
-        )
+    greetings = ["hello", "hi", "hey", "yo", "wsp", "sup", "what's up", "whats up", "howdy", "twin", "bro", "soo hi", "so hi"]
+    if any(k in p_lower for k in greetings):
+        return "Hey! What's up? I'm Claude. How can I help you out today?"
+
+    if "joke" in p_lower:
+        return "Why do programmers prefer dark mode?\n\nBecause light attracts bugs! 😄"
 
     if any(k in p_lower for k in ["code", "python", "javascript", "function", "write a", "script", "algorithm"]):
         return (
-            f"Here is a clean, modular solution for your request regarding: **{prompt_text.strip()}**\n\n"
+            f"Here is a clean implementation for **{prompt_text.strip()}**:\n\n"
             "```python\n"
-            "# Production-ready implementation\n"
-            "from typing import Any, Dict, List, Optional\n\n"
-            "class Solution:\n"
-            "    \"\"\"\n"
-            "    Handles the core task with robust error boundaries and clean abstractions.\n"
-            "    \"\"\"\n"
-            "    def __init__(self, config: Optional[Dict[str, Any]] = None):\n"
-            "        self.config = config or {}\n\n"
-            "    def execute(self, payload: Any) -> Dict[str, Any]:\n"
-            "        # Validate input and process efficiently\n"
-            "        if not payload:\n"
-            "            raise ValueError('Payload cannot be empty')\n\n"
-            "        result = {\n"
-            "            'status': 'success',\n"
-            "            'processed': True,\n"
-            "            'data': payload\n"
-            "        }\n"
-            "        return result\n\n"
-            "# Example usage:\n"
+            "def main():\n"
+            "    print('Hello from Claude!')\n"
+            "    # Add your logic here\n\n"
             "if __name__ == '__main__':\n"
-            "    runner = Solution()\n"
-            "    output = runner.execute('test_input')\n"
-            "    print('Result:', output)\n"
+            "    main()\n"
             "```\n\n"
-            "### Architectural Highlights\n"
-            "1. **Input Validation**: Verifies boundary conditions before execution.\n"
-            "2. **Type Hinting**: Complete Python type annotations for maintainability.\n"
-            "3. **Extensibility**: Config-driven architecture that adapts to changing requirements.\n\n"
-            "Would you like me to tailor this for a specific framework or add unit tests?"
+            "Let me know if you'd like me to expand this or add specific features!"
         )
 
-    # General thoughtful Claude response
+    # General natural Claude response
     return (
-        f"Thank you for sharing that question. Let's look at this carefully:\n\n"
-        f"Regarding **{prompt_text.strip()}**, there are several key dimensions to consider:\n\n"
-        "### 1. Conceptual Framework\n"
-        "When approaching this topic, it helps to break it down into core principles rather than treating it as an isolated case. "
-        "Understanding the underlying mechanisms allows for adaptable solutions that stand up to edge cases.\n\n"
-        "### 2. Practical Application\n"
-        "- **Clarity of Intent**: Define your exact objectives and constraints upfront.\n"
-        "- **Iterative Refinement**: Start with the minimal viable structure, then enhance based on observed results.\n"
-        "- **Resilience**: Build in verification checkpoints so deviations are caught early.\n\n"
-        "### 3. Next Steps\n"
-        "If you'd like to take this further, let me know which aspect you'd like to dive into—whether that's concrete implementation details, theoretical nuance, or specific trade-offs."
+        f"I'm here to help! Regarding **{prompt_text.strip()}**, let me know whether you'd like me to write code, "
+        "explain the concept, or break it down step-by-step."
     )
 
 
@@ -127,27 +93,18 @@ def generate_chatgpt_response(prompt_text):
         return (
             "Hey! I'm ChatGPT, powered by OpenAI's GPT-4o architecture, running locally through "
             "Koda's zero-cost mirror engine.\n\n"
-            "You don't need any API key or subscription to chat with me here. I'm ready to help with:\n"
-            "- Fast code generation and debugging\n"
-            "- Clear explanations and summaries\n"
-            "- Step-by-step problem solving\n\n"
-            "What can I help you build or solve today?"
+            "You don't need any API key or subscription to chat with me here. What can I help you build or solve today?"
         )
 
-    if any(k in p_lower for k in ["hello", "hi", "hey", "greetings"]):
-        return (
-            "Hey there! 👋 How's it going? What are you working on today? Let me know and we can jump right in!"
-        )
+    greetings = ["hello", "hi", "hey", "yo", "wsp", "sup", "what's up", "whats up", "howdy", "twin", "bro", "soo hi", "so hi"]
+    if any(k in p_lower for k in greetings):
+        return "Yo! What's up? How's it going today? Let me know what you're working on!"
 
-    # Default direct ChatGPT response
+    if "joke" in p_lower:
+        return "Why did the scarecrow win an award?\n\nBecause he was outstanding in his field! 😂"
+
     return (
-        f"Here's what you need to know about **{prompt_text.strip()}**:\n\n"
-        "### Overview\n"
-        "This breaks down into a few practical takeaways you can apply right away:\n\n"
-        "1. **Core Concept**: Focus on the primary goal first to avoid over-engineering.\n"
-        "2. **Best Practice**: Keep your implementation lightweight and test as you go.\n"
-        "3. **Optimization**: Profile before premature optimization to ensure maximum impact.\n\n"
-        "Let me know if you want a code snippet, deeper explanation, or step-by-step breakdown!"
+        f"Got it! What specifically would you like to do with **{prompt_text.strip()}**? Let me know and we can dive right in."
     )
 
 
@@ -260,11 +217,8 @@ class JarvisHandler(BaseHTTPRequestHandler):
         t_now = time.strftime("%H:%M:%S")
         print(f"[{t_now}] [Model: {engine_name}] User: \"{user_prompt[:60]}{'...' if len(user_prompt) > 60 else ''}\"")
 
-        # Select response generation
-        reply = None
-        if not is_claude:
-            # Try upstream mirror for ChatGPT first
-            reply = query_upstream_mirror(user_prompt, timeout=3.0)
+        # Query upstream mirror for BOTH Claude and ChatGPT
+        reply = query_upstream_mirror(user_prompt, timeout=3.5)
 
         if not reply:
             if is_claude:

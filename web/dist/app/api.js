@@ -924,44 +924,44 @@ export const kodaAPI = {
         if (onMeta) onMeta({ providerId: activeProviderId, modelId: activeModelName });
         let mirrorText = "";
 
-        if (!isClaude) {
-          // Attempt fast cloud query for ChatGPT
-          try {
-            const encoded = encodeURIComponent(cleanPrompt);
-            const mirrorUrl = `https://text.pollinations.ai/${encoded}`;
-            const mirrorResp = await fetch(mirrorUrl, {
-              method: "GET",
-              headers: { "User-Agent": "Mozilla/5.0" },
-              signal: AbortSignal.timeout(3500)
-            });
-            if (mirrorResp.ok) {
-              const raw = await mirrorResp.text();
-              if (raw && raw.trim() && !raw.startsWith("<!DOCTYPE")) {
-                mirrorText = raw.trim();
-              }
+        // Attempt fast cloud query for BOTH ChatGPT and Claude!
+        try {
+          const encoded = encodeURIComponent(cleanPrompt);
+          const mirrorUrl = `https://text.pollinations.ai/${encoded}`;
+          const mirrorResp = await fetch(mirrorUrl, {
+            method: "GET",
+            headers: { "User-Agent": "Mozilla/5.0" },
+            signal: AbortSignal.timeout(3500)
+          });
+          if (mirrorResp.ok) {
+            const raw = await mirrorResp.text();
+            if (raw && raw.trim() && !raw.startsWith("<!DOCTYPE")) {
+              mirrorText = raw.trim();
             }
-          } catch (_) {}
-        }
+          }
+        } catch (_) {}
 
         if (!mirrorText) {
-          if (isClaude) {
-            const pLower = cleanPrompt.toLowerCase();
-            if (pLower.includes("who are you") || pLower.includes("what are you") || pLower.includes("introduce yourself")) {
-              mirrorText = "I'm Claude, an AI assistant created by Anthropic. In Koda, I'm connected through the zero-key demo mirror, providing you with full conversational, analytical, and problem-solving capabilities without needing an API key.\n\nI can help you with:\n- **Software Engineering**: Architectural planning, debugging, and code synthesis across languages\n- **Analysis & Writing**: Deep breakdowns, technical synthesis, and clear communication\n- **Reasoning & Problem Solving**: Working through nuanced trade-offs step-by-step\n\nWhat project or problem are you working on today?";
-            } else if (pLower === "hello" || pLower === "hi" || pLower === "hey" || pLower.startsWith("hello") || pLower.startsWith("hi ") || pLower.startsWith("hey ")) {
-              mirrorText = "Hello! It's great to connect with you. I'm Claude, running here in Koda.\n\nWhether you're exploring code, brainstorming architectural designs, or digging into a challenging question, I'm here to think through it with you. How can I assist you right now?";
-            } else {
-              mirrorText = `Thank you for sharing that question. Let's look at this carefully:\n\nRegarding **${cleanPrompt}**, there are several key dimensions to consider:\n\n### 1. Conceptual Framework\nWhen approaching this topic, it helps to break it down into core principles rather than treating it as an isolated case. Understanding the underlying mechanisms allows for adaptable solutions that stand up to edge cases.\n\n### 2. Practical Application\n- **Clarity of Intent**: Define your exact objectives and constraints upfront.\n- **Iterative Refinement**: Start with the minimal viable structure, then enhance based on observed results.\n- **Resilience**: Build in verification checkpoints so deviations are caught early.\n\n### 3. Next Steps\nIf you'd like to take this further, let me know which aspect you'd like to dive into—whether that's concrete implementation details, theoretical nuance, or specific trade-offs.`;
-            }
+          const pLower = cleanPrompt.toLowerCase();
+          const greetings = ["hello", "hi", "hey", "yo", "wsp", "sup", "what's up", "whats up", "howdy", "twin", "bro", "soo hi", "so hi"];
+          const isGreeting = greetings.some(w => pLower === w || pLower.startsWith(w + " ") || pLower.endsWith(" " + w) || pLower.includes(w));
+
+          if (pLower.includes("who are you") || pLower.includes("what are you") || pLower.includes("introduce yourself")) {
+            mirrorText = isClaude
+              ? "I'm Claude, an AI assistant created by Anthropic. In Koda, I'm connected through the zero-key demo mirror, providing you with full conversational, analytical, and problem-solving capabilities without needing an API key.\n\nWhat can I help you build or explore today?"
+              : "Hey! I'm ChatGPT, powered by OpenAI's GPT-4o architecture, running locally through Koda's zero-cost mirror engine. What can I help you build or solve today?";
+          } else if (pLower.includes("joke")) {
+            mirrorText = isClaude
+              ? "Why do programmers prefer dark mode?\n\nBecause light attracts bugs! 😄"
+              : "Why did the scarecrow win an award?\n\nBecause he was outstanding in his field! 😂";
+          } else if (isGreeting) {
+            mirrorText = isClaude
+              ? "Hey! What's up? I'm Claude. How can I help you out today?"
+              : "Yo! What's up? How's it going today? Let me know what you're working on!";
           } else {
-            const pLower = cleanPrompt.toLowerCase();
-            if (pLower.includes("who are you") || pLower.includes("what are you") || pLower.includes("introduce yourself")) {
-              mirrorText = "Hey! I'm ChatGPT, powered by OpenAI's GPT-4o architecture, running locally through Koda's zero-cost mirror engine.\n\nYou don't need any API key or subscription to chat with me here. I'm ready to help with:\n- Fast code generation and debugging\n- Clear explanations and summaries\n- Step-by-step problem solving\n\nWhat can I help you build or solve today?";
-            } else if (pLower === "hello" || pLower === "hi" || pLower === "hey" || pLower.startsWith("hello") || pLower.startsWith("hi ") || pLower.startsWith("hey ")) {
-              mirrorText = "Hey there! 👋 How's it going? What are you working on today? Let me know and we can jump right in!";
-            } else {
-              mirrorText = `Here's what you need to know about **${cleanPrompt}**:\n\n### Overview\nThis breaks down into a few practical takeaways you can apply right away:\n\n1. **Core Concept**: Focus on the primary goal first to avoid over-engineering.\n2. **Best Practice**: Keep your implementation lightweight and test as you go.\n3. **Optimization**: Profile before premature optimization to ensure maximum impact.\n\nLet me know if you want a code snippet, deeper explanation, or step-by-step breakdown!`;
-            }
+            mirrorText = isClaude
+              ? `I'm here to help! Regarding **${cleanPrompt}**, let me know whether you'd like me to write code, explain the concept, or break it down step-by-step.`
+              : `Got it! What specifically would you like to do with **${cleanPrompt}**? Let me know and we can dive right in.`;
           }
         }
 
