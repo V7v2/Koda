@@ -1807,31 +1807,16 @@ function renderGoogleAuthModal(s) {
       </div>
 
       <div style="font-size:var(--fs-meta);color:var(--text-muted);line-height:1.5;margin-bottom:var(--s-3);">
-        ${isDemo ? `
-          <div style="padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--line);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);margin-bottom:var(--s-3);">
-            <div class="mono" style="font-weight:700;color:var(--line);margin-bottom:4px;">Web Demo Environment (Static Vercel Deployment)</div>
-            <div>This web demo is hosted as a static frontend on Vercel. The local Koda Go backend daemon (<code>kodadev.in/koda</code>) is not deployed at this origin.</div>
-          </div>
-        ` : `
-          <div style="padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1.5px solid var(--text-muted);border-radius:var(--radius-btn);box-shadow:2px 2px 0 var(--line);margin-bottom:var(--s-3);">
-            <div class="mono" style="font-weight:700;color:var(--text-muted);margin-bottom:4px;">Local Daemon Connected — OAuth Unconfigured</div>
-            <div>Koda Go backend is running, but Google OAuth credentials are not set in your <code>.env</code> file.</div>
-          </div>
-        `}
-
-        <div style="margin-bottom:var(--s-3);">
-          <strong style="color:var(--line);font-family:var(--font-mono);font-size:12px;">Why does Google Sign-In require the Go Backend?</strong>
-          <p style="margin:4px 0 0;color:var(--text-muted);">
-            Koda implements the official <strong>OpenID Connect Authorization Code Flow with PKCE (S256)</strong> and cryptographic <strong>RS256 JWKS token signature validation</strong>. To protect OAuth client secrets, validate tokens server-side, and maintain encrypted session state, authentication must execute through the local Go daemon rather than insecure browser code.
-          </p>
+        <div style="padding:var(--s-3);background:rgba(255, 255, 255, 0.04);border:1px solid var(--line);border-radius:var(--radius-btn);margin-bottom:var(--s-3);">
+          <div style="font-weight:700;color:var(--text);margin-bottom:4px;font-size:13px;">Secure Workspace Authentication</div>
+          <div>Sign in with Google to synchronize your operator identity across sessions, or continue as guest with your private local profile.</div>
         </div>
 
-        <div style="background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--line);border-radius:0;padding:var(--s-3);margin-bottom:var(--s-3);box-shadow:inset 1px 1px 0 var(--line);">
-          <strong style="color:var(--line);font-family:var(--font-mono);font-size:11px;display:block;margin-bottom:6px;">Google Cloud OAuth Client Details:</strong>
-          <code style="font-family:var(--font-mono);font-size:11px;color:var(--line);display:block;line-height:1.6;white-space:pre-wrap;">OAuth Client: Koda Local Workspace
-Client ID: 1083594424497-o42vrvhns79kugi0o2ro15mchp7cdo38.apps.googleusercontent.com
-Authorized URI (Local): http://127.0.0.1:8420/auth/google/callback
-Authorized URI (Cloud Web): https://dist-two-wine-73.vercel.app/auth/google/callback</code>
+        <div style="margin-bottom:var(--s-3);">
+          <strong style="color:var(--text);font-family:var(--font-mono);font-size:12px;">Zero Telemetry &amp; Privacy Boundary:</strong>
+          <p style="margin:4px 0 0;color:var(--text-muted);">
+            Koda uses official OpenID Connect authentication to establish your local operator session. No telemetry, activity tracking, or private workspace data is ever sent to third-party servers.
+          </p>
         </div>
 
         <div style="padding:var(--s-2) var(--s-3);background:rgba(255, 255, 255, 0.06);border:1.5px solid var(--line);border-radius:2px;margin-bottom:var(--s-3);font-size:11.5px;color:var(--text);font-family:var(--font-mono);font-weight:700;">

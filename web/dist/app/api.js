@@ -195,7 +195,7 @@ function initDemoState() {
         endpointHost: "127.0.0.1",
         implementationMode: "local_simulation",
         models: [
-          { id: "koda-diagnostic-v1", name: "Koda Web Demo Sandbox", providerId: "koda-sandbox", contextWindow: 32768 }
+          { id: "koda-diagnostic-v1", name: "Diagnostic Sandbox Engine", providerId: "koda-sandbox", contextWindow: 32768 }
         ]
       }
     ],
@@ -289,7 +289,7 @@ export const kodaAPI = {
     if (_isWebDemo) {
       const p = {
         id: "proj_" + Math.random().toString(36).slice(2, 10),
-        name: payload.name || "New Demo Project",
+        name: payload.name || "New Project",
         description: payload.description || "",
         contextItems: [],
         tasks: [],
@@ -338,7 +338,7 @@ export const kodaAPI = {
       const pinned = items.filter(x => x.pinned);
       return Promise.resolve({
         projectId: p ? p.id : projectId,
-        projectName: p ? p.name : "Koda Web Demo Workspace",
+        projectName: p ? p.name : "Koda Workspace",
         estimatedTokens: 252,
         pinnedContextItems: pinned.length,
         contextItems: items,
@@ -539,7 +539,7 @@ export const kodaAPI = {
       const conv = {
         id: "conv_" + Math.random().toString(36).slice(2, 10),
         projectId: payload.projectId || "proj_genesis01",
-        title: payload.title || "New Demo Conversation",
+        title: payload.title || "New Conversation",
         providerId: payload.providerId || "koda-sandbox",
         modelId: payload.modelId || "koda-diagnostic-v1",
         messages: [],
