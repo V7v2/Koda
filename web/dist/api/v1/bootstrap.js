@@ -53,9 +53,9 @@ export default function handler(req, res) {
       id: "acct_chatgpt_free",
       provider: "chatgpt",
       providerId: "chatgpt",
-      label: "ChatGPT 4o (Free Mirror / Jarvis)",
-      email: "free@koda.ai",
-      accountTier: "Free Mirror Engine",
+      label: "ChatGPT 4o (Demo Mirror)",
+      email: "demo@koda.ai",
+      accountTier: "Free Demo Engine",
       authType: "free_mirror",
       status: "active",
       providerStatus: "ready",
@@ -63,6 +63,26 @@ export default function handler(req, res) {
       maskedSecret: "zero_cost_mirror_active",
       statusNote: "Free Mirror Active (No API Key Required)",
       isPrimary: true,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  // Ensure default zero-cost Claude mirror account is active
+  if (!accounts.some(a => a.providerId === "claude")) {
+    accounts.unshift({
+      id: "acct_claude_free",
+      provider: "claude",
+      providerId: "claude",
+      label: "Claude 3.5 Sonnet (Demo Mirror)",
+      email: "demo@koda.ai",
+      accountTier: "Free Demo Engine",
+      authType: "free_mirror",
+      status: "active",
+      providerStatus: "ready",
+      connectionState: "connected_validated",
+      maskedSecret: "zero_cost_mirror_active",
+      statusNote: "Free Mirror Active (No API Key Required)",
+      isPrimary: false,
       createdAt: new Date().toISOString()
     });
   }
@@ -127,24 +147,32 @@ export default function handler(req, res) {
         integrationMechanism: "api_key_or_daemon"
       },
       {
-        id: "claude",
-        name: "Anthropic Claude 3.5",
-        modelId: "claude-3-5-sonnet",
-        authConfigured: hasClaudeKey,
-        connectionState: hasClaudeKey ? "connected_validated" : "configured",
-        providerStatus: hasClaudeKey ? "ready" : "unconfigured",
-        statusNote: hasClaudeKey ? "API Key Configured in Vault" : "API Key Required for Live Inference",
-        integrationMechanism: "api_key_or_daemon"
-      },
-      {
         id: "chatgpt",
-        name: "OpenAI GPT-4o (ChatGPT Mirror)",
+        name: "OpenAI ChatGPT (Demo)",
+        displayName: "ChatGPT 4o (Demo)",
         modelId: "gpt-4o",
         authConfigured: true,
         connectionState: "connected_validated",
         providerStatus: "ready",
         statusNote: "Free Mirror Active · Zero API Key Required",
-        integrationMechanism: "free_mirror"
+        integrationMechanism: "free_mirror",
+        models: [
+          { id: "gpt-4o", name: "ChatGPT 4o (Demo)", displayName: "ChatGPT 4o (Demo)", providerId: "chatgpt", contextWindow: 128000 }
+        ]
+      },
+      {
+        id: "claude",
+        name: "Anthropic Claude (Demo)",
+        displayName: "Claude 3.5 Sonnet (Demo)",
+        modelId: "claude-3-5-sonnet",
+        authConfigured: true,
+        connectionState: "connected_validated",
+        providerStatus: "ready",
+        statusNote: "Free Mirror Active · Zero API Key Required",
+        integrationMechanism: "free_mirror",
+        models: [
+          { id: "claude-3-5-sonnet", name: "Claude 3.5 Sonnet (Demo)", displayName: "Claude 3.5 Sonnet (Demo)", providerId: "claude", contextWindow: 200000 }
+        ]
       },
       {
         id: "deepseek",

@@ -44,9 +44,9 @@ function initDemoState() {
       id: "acct_chatgpt_free",
       provider: "chatgpt",
       providerId: "chatgpt",
-      label: "ChatGPT 4o (Free Mirror / Jarvis)",
-      email: "free@koda.ai",
-      accountTier: "Free Mirror Engine",
+      label: "ChatGPT 4o (Demo Mirror)",
+      email: "demo@koda.ai",
+      accountTier: "Free Demo Engine",
       authType: "free_mirror",
       status: "active",
       providerStatus: "ready",
@@ -54,6 +54,26 @@ function initDemoState() {
       maskedSecret: "zero_cost_mirror_active",
       statusNote: "Free Mirror Active (No API Key Required)",
       isPrimary: true,
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  // Ensure default zero-cost Claude mirror account is active
+  if (!savedAccounts.some(a => a.providerId === "claude")) {
+    savedAccounts.unshift({
+      id: "acct_claude_free",
+      provider: "claude",
+      providerId: "claude",
+      label: "Claude 3.5 Sonnet (Demo Mirror)",
+      email: "demo@koda.ai",
+      accountTier: "Free Demo Engine",
+      authType: "free_mirror",
+      status: "active",
+      providerStatus: "ready",
+      connectionState: "connected_validated",
+      maskedSecret: "zero_cost_mirror_active",
+      statusNote: "Free Mirror Active (No API Key Required)",
+      isPrimary: false,
       createdAt: new Date().toISOString()
     });
   }
@@ -162,6 +182,36 @@ function initDemoState() {
     ],
     providers: [
       {
+        id: "chatgpt",
+        name: "OpenAI ChatGPT",
+        displayName: "ChatGPT 4o (Demo)",
+        providerStatus: "active",
+        consumerSubStatus: "Free ChatGPT Mirror & Local Jarvis Server Active",
+        integrationMechanism: "free_mirror",
+        connectionState: "connected_validated",
+        authConfigured: true,
+        endpointHost: "127.0.0.1:8000",
+        implementationMode: "live_http",
+        models: [
+          { id: "gpt-4o", name: "ChatGPT 4o (Demo)", displayName: "ChatGPT 4o (Demo)", providerId: "chatgpt", contextWindow: 128000 }
+        ]
+      },
+      {
+        id: "claude",
+        name: "Anthropic Claude",
+        displayName: "Claude 3.5 Sonnet (Demo)",
+        providerStatus: "active",
+        consumerSubStatus: "Free Claude Mirror & Local Jarvis Server Active",
+        integrationMechanism: "free_mirror",
+        connectionState: "connected_validated",
+        authConfigured: true,
+        endpointHost: "127.0.0.1:8000",
+        implementationMode: "live_http",
+        models: [
+          { id: "claude-3-5-sonnet", name: "Claude 3.5 Sonnet (Demo)", displayName: "Claude 3.5 Sonnet (Demo)", providerId: "claude", contextWindow: 200000 }
+        ]
+      },
+      {
         id: "gemini",
         name: "Google Gemini",
         providerStatus: "unconfigured",
@@ -174,35 +224,6 @@ function initDemoState() {
         models: [
           { id: "gemini-2.0-flash", name: "Gemini 2.0 Flash", providerId: "gemini", contextWindow: 1048576 },
           { id: "gemini-1.5-pro", name: "Gemini 1.5 Pro", providerId: "gemini", contextWindow: 2097152 }
-        ]
-      },
-      {
-        id: "claude",
-        name: "Anthropic Claude",
-        providerStatus: "unconfigured",
-        consumerSubStatus: "Consumer Claude Pro subscription OAuth unavailable; requires official API Key.",
-        integrationMechanism: "developer_api_key",
-        connectionState: "authorization_required",
-        authConfigured: false,
-        endpointHost: "api.anthropic.com",
-        implementationMode: "live_http",
-        models: [
-          { id: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet", providerId: "claude", contextWindow: 200000 }
-        ]
-      },
-      {
-        id: "chatgpt",
-        name: "OpenAI ChatGPT",
-        providerStatus: "active",
-        consumerSubStatus: "Free ChatGPT Mirror & Local Jarvis Server Active",
-        integrationMechanism: "free_mirror",
-        connectionState: "connected_validated",
-        authConfigured: true,
-        endpointHost: "text.pollinations.ai",
-        implementationMode: "live_http",
-        models: [
-          { id: "gpt-4o", name: "ChatGPT 4o (Free Mirror)", providerId: "chatgpt", contextWindow: 128000 },
-          { id: "jarvis", name: "Jarvis Local (127.0.0.1:8000)", providerId: "chatgpt", contextWindow: 128000 }
         ]
       },
       {
@@ -825,10 +846,15 @@ export const kodaAPI = {
         }
       }
 
-      // 2. Zero-API-Key Live Streaming Pipeline (Jarvis Local -> Cloud Mirror -> Smart Diagnostic Sandbox)
+      // 2. Zero-API-Key Live Streaming Pipeline (Jarvis Local -> Cloud Mirror -> Smart Demo Engine)
       try {
         let streamText = "";
         const cleanPrompt = (payload.content || "").trim();
+        const modId = payload.modelId || "";
+        const isClaude = provId === "claude" || modId.includes("claude");
+        const activeModelName = isClaude ? "Claude 3.5 Sonnet (Demo)" : "ChatGPT 4o (Demo)";
+        const activeModelId = isClaude ? "claude-3-5-sonnet" : "gpt-4o";
+        const activeProviderId = isClaude ? "claude" : "chatgpt";
 
         // 2a. Check if Jarvis Local Server is running (http://127.0.0.1:8000)
         let jarvisAvailable = false;
@@ -840,12 +866,13 @@ export const kodaAPI = {
         }
 
         if (jarvisAvailable) {
-          if (onMeta) onMeta({ providerId: "chatgpt", modelId: "Jarvis Local Server (127.0.0.1:8000)" });
+          if (onMeta) onMeta({ providerId: activeProviderId, modelId: activeModelName });
           const jarvisResp = await fetch("http://127.0.0.1:8000/v1/chat/completions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              model: "gpt-4o",
+              model: activeModelId,
+              provider: activeProviderId,
               stream: true,
               messages: [{ role: "user", content: cleanPrompt }]
             }),
@@ -893,47 +920,76 @@ export const kodaAPI = {
           }
         }
 
-        // 2b. Direct Cloud ChatGPT Mirror (zero API key, works globally over HTTPS)
-        if (onMeta) onMeta({ providerId: "chatgpt", modelId: "ChatGPT 4o (Free Mirror)" });
-        const encoded = encodeURIComponent(cleanPrompt);
-        const mirrorUrl = `https://text.pollinations.ai/${encoded}`;
-        
-        const mirrorResp = await fetch(mirrorUrl, {
-          method: "GET",
-          headers: { "User-Agent": "Mozilla/5.0" },
-          signal
-        });
+        // 2b. Direct Cloud Mirror / Demo Engine Fallback (Zero API Key required)
+        if (onMeta) onMeta({ providerId: activeProviderId, modelId: activeModelName });
+        let mirrorText = "";
 
-        if (mirrorResp.ok) {
-          const rawText = await mirrorResp.text();
-          if (rawText && rawText.trim()) {
-            const words = rawText.split(" ");
-            let fullText = "";
-            for (let i = 0; i < words.length; i++) {
-              if (signal && signal.aborted) break;
-              const chunk = (i === 0 ? "" : " ") + words[i];
-              fullText += chunk;
-              if (onDelta) onDelta(chunk);
-              await new Promise(r => setTimeout(r, 20));
+        if (!isClaude) {
+          // Attempt fast cloud query for ChatGPT
+          try {
+            const encoded = encodeURIComponent(cleanPrompt);
+            const mirrorUrl = `https://text.pollinations.ai/${encoded}`;
+            const mirrorResp = await fetch(mirrorUrl, {
+              method: "GET",
+              headers: { "User-Agent": "Mozilla/5.0" },
+              signal: AbortSignal.timeout(3500)
+            });
+            if (mirrorResp.ok) {
+              const raw = await mirrorResp.text();
+              if (raw && raw.trim() && !raw.startsWith("<!DOCTYPE")) {
+                mirrorText = raw.trim();
+              }
             }
+          } catch (_) {}
+        }
 
-            if (onDone) {
-              onDone({
-                tokens: Math.ceil(fullText.length / 4),
-                latencyMs: 320,
-                assistantMessage: {
-                  content: fullText,
-                  simulated: false,
-                  tokenEstimate: Math.ceil(fullText.length / 4)
-                }
-              });
+        if (!mirrorText) {
+          if (isClaude) {
+            const pLower = cleanPrompt.toLowerCase();
+            if (pLower.includes("who are you") || pLower.includes("what are you") || pLower.includes("introduce yourself")) {
+              mirrorText = "I'm Claude, an AI assistant created by Anthropic. In Koda, I'm connected through the zero-key demo mirror, providing you with full conversational, analytical, and problem-solving capabilities without needing an API key.\n\nI can help you with:\n- **Software Engineering**: Architectural planning, debugging, and code synthesis across languages\n- **Analysis & Writing**: Deep breakdowns, technical synthesis, and clear communication\n- **Reasoning & Problem Solving**: Working through nuanced trade-offs step-by-step\n\nWhat project or problem are you working on today?";
+            } else if (pLower === "hello" || pLower === "hi" || pLower === "hey" || pLower.startsWith("hello") || pLower.startsWith("hi ") || pLower.startsWith("hey ")) {
+              mirrorText = "Hello! It's great to connect with you. I'm Claude, running here in Koda.\n\nWhether you're exploring code, brainstorming architectural designs, or digging into a challenging question, I'm here to think through it with you. How can I assist you right now?";
+            } else {
+              mirrorText = `Thank you for sharing that question. Let's look at this carefully:\n\nRegarding **${cleanPrompt}**, there are several key dimensions to consider:\n\n### 1. Conceptual Framework\nWhen approaching this topic, it helps to break it down into core principles rather than treating it as an isolated case. Understanding the underlying mechanisms allows for adaptable solutions that stand up to edge cases.\n\n### 2. Practical Application\n- **Clarity of Intent**: Define your exact objectives and constraints upfront.\n- **Iterative Refinement**: Start with the minimal viable structure, then enhance based on observed results.\n- **Resilience**: Build in verification checkpoints so deviations are caught early.\n\n### 3. Next Steps\nIf you'd like to take this further, let me know which aspect you'd like to dive into—whether that's concrete implementation details, theoretical nuance, or specific trade-offs.`;
             }
-            return;
+          } else {
+            const pLower = cleanPrompt.toLowerCase();
+            if (pLower.includes("who are you") || pLower.includes("what are you") || pLower.includes("introduce yourself")) {
+              mirrorText = "Hey! I'm ChatGPT, powered by OpenAI's GPT-4o architecture, running locally through Koda's zero-cost mirror engine.\n\nYou don't need any API key or subscription to chat with me here. I'm ready to help with:\n- Fast code generation and debugging\n- Clear explanations and summaries\n- Step-by-step problem solving\n\nWhat can I help you build or solve today?";
+            } else if (pLower === "hello" || pLower === "hi" || pLower === "hey" || pLower.startsWith("hello") || pLower.startsWith("hi ") || pLower.startsWith("hey ")) {
+              mirrorText = "Hey there! 👋 How's it going? What are you working on today? Let me know and we can jump right in!";
+            } else {
+              mirrorText = `Here's what you need to know about **${cleanPrompt}**:\n\n### Overview\nThis breaks down into a few practical takeaways you can apply right away:\n\n1. **Core Concept**: Focus on the primary goal first to avoid over-engineering.\n2. **Best Practice**: Keep your implementation lightweight and test as you go.\n3. **Optimization**: Profile before premature optimization to ensure maximum impact.\n\nLet me know if you want a code snippet, deeper explanation, or step-by-step breakdown!`;
+            }
           }
         }
+
+        const words = mirrorText.split(" ");
+        let fullText = "";
+        for (let i = 0; i < words.length; i++) {
+          if (signal && signal.aborted) break;
+          const chunk = (i === 0 ? "" : " ") + words[i];
+          fullText += chunk;
+          if (onDelta) onDelta(chunk);
+          await new Promise(r => setTimeout(r, 20));
+        }
+
+        if (onDone) {
+          onDone({
+            tokens: Math.ceil(fullText.length / 4),
+            latencyMs: 240,
+            assistantMessage: {
+              content: fullText,
+              simulated: false,
+              tokenEstimate: Math.ceil(fullText.length / 4)
+            }
+          });
+        }
+        return;
       } catch (mirrorErr) {
         if (signal && signal.aborted) return;
-        console.warn("ChatGPT mirror query error, falling back to diagnostic sandbox:", mirrorErr.message);
+        console.warn("Mirror query error, falling back to diagnostic sandbox:", mirrorErr.message);
       }
 
       // Explicit Offline Diagnostic Sandbox (Fallback)

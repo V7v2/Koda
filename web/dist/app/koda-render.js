@@ -227,7 +227,7 @@ function getModelOptionsHTML(s) {
     modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
   }
   if (cloudOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="Cloud AI Models">${cloudOptionsHTML}</optgroup>`;
+    modelOptionsHTML += `<optgroup label="AI Models">${cloudOptionsHTML}</optgroup>`;
   }
 
   if (!diagOptionsHTML && !cloudOptionsHTML) {
@@ -235,10 +235,9 @@ function getModelOptionsHTML(s) {
       <optgroup label="Local Diagnostics">
         <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
       </optgroup>
-      <optgroup label="Cloud AI Models">
-        <option value="gemini:gemini-2.0-flash" title="Google Gemini 2.0 Flash">Gemini 2.0 Flash (Key req)</option>
-        <option value="chatgpt:gpt-4o" title="OpenAI GPT-4o">GPT-4o (Key req)</option>
-        <option value="claude:claude-3-5-sonnet-20241022" title="Anthropic Claude 3.5 Sonnet">Claude 3.5 Sonnet (Key req)</option>
+      <optgroup label="AI Models">
+        <option value="chatgpt:gpt-4o" title="OpenAI ChatGPT 4o (Demo)">ChatGPT 4o (Demo)</option>
+        <option value="claude:claude-3-5-sonnet" title="Anthropic Claude 3.5 Sonnet (Demo)">Claude 3.5 Sonnet (Demo)</option>
       </optgroup>
     `;
   }
@@ -2065,7 +2064,9 @@ function _patchComposer(s) {
   const existing = document.querySelector("#koda-composer");
   if (!existing) return;
   const oldTa = existing.querySelector("#koda-textarea");
+  const oldSelect = existing.querySelector("#model-select");
   const isFocused = document.activeElement === oldTa;
+  const isSelectFocused = document.activeElement === oldSelect;
   const isSending = s.composer?.state === "sending";
   const taVal = oldTa ? oldTa.value : (s.composer?.draft || "");
 
@@ -2082,8 +2083,8 @@ function _patchComposer(s) {
       : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
   }
 
-  // If user is focused on the textarea, NEVER replace the composer DOM!
-  if (isFocused) {
+  // If user is focused on the textarea or model dropdown, NEVER replace the composer DOM!
+  if (isFocused || isSelectFocused) {
     return;
   }
 
