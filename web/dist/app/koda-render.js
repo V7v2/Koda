@@ -2100,20 +2100,55 @@ function _patchVault(s) {
 function _patchComposer(s) {
   const existing = document.querySelector("#koda-composer");
   if (!existing) return;
+  const oldTa = existing.querySelector("#koda-textarea");
+  const isFocused = document.activeElement === oldTa;
+  const isSending = s.composer?.state === "sending";
+  const taVal = oldTa ? oldTa.value : (s.composer?.draft || "");
+
+  // Update send button state without recreating the DOM
+  const sendBtn = existing.querySelector("#koda-send");
+  if (sendBtn) {
+    const isEmpty = !taVal.trim();
+    sendBtn.disabled = isEmpty && !isSending;
+    sendBtn.dataset.action = isSending ? "stop-stream" : "send";
+    sendBtn.title = isSending ? "Stop stream" : "Send message (Enter)";
+    sendBtn.setAttribute("aria-label", isSending ? "Stop stream" : "Send message");
+    sendBtn.innerHTML = isSending
+      ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
+      : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
+  }
+
+  // Update segmented control active states
+  const mode = (s.router && s.router.mode) || "auto";
+  existing.querySelectorAll(".segmented-control__item").forEach(btn => {
+    const btnMode = btn.dataset.mode;
+    if (btnMode === mode) {
+      btn.classList.add("is-active");
+    } else {
+      btn.classList.remove("is-active");
+    }
+  });
+
+  // If user is focused on the textarea, NEVER replace the composer DOM!
+  if (isFocused) {
+    return;
+  }
+
   const html = renderComposer(s);
   const tmp = document.createElement("div");
   tmp.innerHTML = html;
   const newEl = tmp.firstElementChild;
   if (newEl) {
-    const oldTa = existing.querySelector("#koda-textarea");
-    const isFocused = document.activeElement === oldTa;
-    const val = oldTa ? oldTa.value : null;
+    const selStart = oldTa ? oldTa.selectionStart : null;
+    const selEnd = oldTa ? oldTa.selectionEnd : null;
     existing.replaceWith(newEl);
-    if (val !== null) {
+    if (taVal) {
       const newTa = newEl.querySelector("#koda-textarea");
       if (newTa) {
-        newTa.value = val;
-        if (isFocused) newTa.focus();
+        newTa.value = taVal;
+        if (selStart !== null && selEnd !== null) {
+          try { newTa.setSelectionRange(selStart, selEnd); } catch (_) {}
+        }
       }
     }
   }
@@ -2381,13 +2416,19 @@ function handleClick(e) {
       const btn = e.target.closest("[data-action='quick-prompt']");
       const promptText = btn?.dataset.prompt || "";
       if (promptText) {
-        setState({ composer: { ...getState().composer, draft: promptText, state: "ready" } });
-        render();
         const ta = document.getElementById("koda-textarea");
         if (ta) {
           ta.value = promptText;
           ta.focus();
+          ta.setSelectionRange(promptText.length, promptText.length);
         }
+        const s = getState();
+        if (s.composer) {
+          s.composer.draft = promptText;
+          s.composer.state = "ready";
+        }
+        const sendBtn = document.getElementById("koda-send");
+        if (sendBtn) sendBtn.disabled = false;
       }
       break;
     }
@@ -3144,10 +3185,17 @@ function handleInput(e) {
 
   if (e.target.id === "koda-textarea") {
     const val = e.target.value;
-    setState({ composer: { ...getState().composer, draft: val, state: val.trim() ? "ready" : "empty" } });
-    // Don't re-render the whole app; just update send button
+    const s = getState();
+    if (s.composer) {
+      s.composer.draft = val;
+      s.composer.state = val.trim() ? "ready" : "empty";
+    }
     const sendBtn = document.getElementById("koda-send");
-    if (sendBtn) sendBtn.disabled = !val.trim();
+    if (sendBtn) {
+      const isSending = s.composer?.state === "sending";
+      sendBtn.disabled = !val.trim() && !isSending;
+    }
+    return;
   }
 }
 
@@ -3209,9 +3257,19 @@ function handleMouseup(e) {
 }
 
 function handleSend() {
-  const s = getState();
-  const draft = s.composer.draft?.trim();
+  const ta = document.getElementById("koda-textarea");
+  const draft = (ta ? ta.value : getState().composer.draft)?.trim();
   if (!draft) return;
+  const s = getState();
+  if (s.composer) {
+    s.composer.draft = "";
+  }
+  if (ta) {
+    ta.value = "";
+    ta.style.height = "auto";
+  }
+  const sendBtn = document.getElementById("koda-send");
+  if (sendBtn) sendBtn.disabled = true;
   // Dispatch to the application-level send handler (set by main.js)
   document.dispatchEvent(new CustomEvent("koda:send", { detail: { prompt: draft } }));
 }
