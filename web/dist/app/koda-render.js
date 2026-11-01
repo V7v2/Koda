@@ -443,12 +443,6 @@ function renderConversationMessage(m) {
   // Assistant turn
   const isComplete = !m.isStreaming;
   const isErrored = !!m.isError;
-  const isWelcome = m.providerId === "koda" || m.modelId === "koda-system" || m.id === "msg_welcome01" || m.id === "msg_demo_1";
-  const assistantLabel = isWelcome ? "Koda" : (m.modelId || "Koda Assistant");
-
-  const metricsStr = (!isWelcome && (m.tokens || m.latencyMs))
-    ? `${m.tokens ? fmt(m.tokens) + " tok" : ""}${m.latencyMs ? " · " + (m.latencyMs / 1000).toFixed(1) + "s" : ""}`
-    : "";
 
   let errHTML = "";
   if (isErrored) {
@@ -488,38 +482,15 @@ function renderConversationMessage(m) {
   const caret = m.isStreaming ? `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>` : "";
   const bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
 
-  const detailsHTML = (isComplete && !isWelcome && (m.tokens || m.latencyMs || m.providerId)) ? `
-    <details class="turn-details" style="display:inline-block;">
-      <summary style="cursor:pointer;font-size:11px;color:var(--text-muted);display:inline-flex;align-items:center;gap:4px;user-select:none;">
-        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-        <span>Turn details</span>
-      </summary>
-      <div class="turn-details__content type-data" style="margin-top:6px;padding:6px 8px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:6px;font-size:11px;">
-        <div>Model: ${esc(m.modelId || "default")}</div>
-        <div>Provider: ${esc(m.providerId || "koda")}</div>
-        ${m.latencyMs ? `<div>Latency: ${m.latencyMs}ms</div>` : ""}
-        ${m.tokens ? `<div>Tokens: ${m.tokens}</div>` : ""}
-      </div>
-    </details>` : "";
-
   const footerHTML = (isComplete && m.content) ? `
-    <div class="message-card__footer" style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
+    <div class="message-card__footer" style="display:flex;align-items:center;justify-content:flex-end;margin-top:8px;">
       <button type="button" class="btn-icon btn-copy-msg" style="width:26px;height:26px;padding:0;border-radius:6px;" title="Copy message" aria-label="Copy message" data-action="copy-msg" data-msg-id="${esc(m.id)}">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
       </button>
-      ${detailsHTML}
     </div>` : "";
 
   return `
   <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
-    <div class="message-card__head">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span class="status-indicator ${isWelcome ? 'status-indicator--approved' : (m.isError ? 'status-indicator--rejected' : 'status-indicator--approved')}"></span>
-        <span style="font-weight:600;color:var(--text);">${esc(assistantLabel)}</span>
-        ${renderExecutionBadge(m)}
-      </div>
-      ${metricsStr ? `<span class="type-data">${esc(metricsStr)}</span>` : ""}
-    </div>
     ${errHTML}
     ${bodyHTML}
     ${footerHTML}
@@ -574,7 +545,7 @@ function renderFeed(s) {
     contentHTML = `
     <div class="home-hero">
       <h1 class="home-hero__title">Where should we begin?</h1>
-      <p class="home-hero__sub">Free ChatGPT mirror active · Zero API key required · Multi-model consensus enabled</p>
+      <p class="home-hero__sub">Persistent workspace memory · Multi-model intelligence · Zero API keys required</p>
       <div class="home-suggestions">
         <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="What can you do?">
           <div class="home-suggestion-card__title">
@@ -1098,17 +1069,10 @@ function renderComposer(s) {
   const isLocked  = c.state === "locked";
   const isEmpty   = !c.draft || !c.draft.trim();
   const sendDisabled = isEmpty || isSending || isLocked;
-  const mode = (s.router && s.router.mode) || "auto";
 
   return `
   <section class="comp" id="koda-composer" aria-label="Composer">
     <div class="composer-bar">
-      <div class="segmented-control" role="radiogroup" aria-label="Routing mode">
-        <button type="button" class="segmented-control__item ${mode === 'auto' ? 'is-active' : ''}" data-action="set-mode" data-mode="auto" title="Auto routing">Auto</button>
-        <button type="button" class="segmented-control__item ${mode === 'single' ? 'is-active' : ''}" data-action="set-mode" data-mode="single" title="Single model">Single</button>
-        <button type="button" class="segmented-control__item ${mode === 'debate' ? 'is-active' : ''}" data-action="set-mode" data-mode="debate" title="Debate mode">Debate</button>
-      </div>
-
       <select id="model-select" name="model-select" class="model-select" data-action="select-model" title="Select AI Model" aria-label="Select AI Model">
         ${getModelOptionsHTML(s)}
       </select>
@@ -1117,7 +1081,7 @@ function renderComposer(s) {
         id="koda-textarea"
         name="koda-textarea"
         class="composer-textarea"
-        placeholder="Ask ChatGPT or Koda (Enter to send, Shift+Enter for newline)"
+        placeholder="Ask Koda"
         rows="1"
         aria-label="Message input"
       >${esc(c.draft || "")}</textarea>
@@ -2117,17 +2081,6 @@ function _patchComposer(s) {
       ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
       : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
   }
-
-  // Update segmented control active states
-  const mode = (s.router && s.router.mode) || "auto";
-  existing.querySelectorAll(".segmented-control__item").forEach(btn => {
-    const btnMode = btn.dataset.mode;
-    if (btnMode === mode) {
-      btn.classList.add("is-active");
-    } else {
-      btn.classList.remove("is-active");
-    }
-  });
 
   // If user is focused on the textarea, NEVER replace the composer DOM!
   if (isFocused) {
