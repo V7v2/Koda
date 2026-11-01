@@ -209,7 +209,7 @@ function getModelOptionsHTML(s) {
           diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(m.displayName || m.id)}">${shortLabel}</option>`;
         } else {
           let shortName = m.displayName || m.name || m.id;
-          if (shortName.length > 22) shortName = shortName.slice(0, 20) + "…";
+          if (shortName.length > 32) shortName = shortName.slice(0, 30) + "…";
           const suffix = isProvConnected ? "" : " (Key req)";
           cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}${suffix}</option>`;
         }
