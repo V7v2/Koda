@@ -117,6 +117,8 @@ async def ask_chatgpt(prompt, delta_callback):
         # Count existing assistant response elements before typing
         initial_count = await page.evaluate("""
             () => {
+                const assistantMsgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+                if (assistantMsgs.length > 0) return assistantMsgs.length;
                 const ps = Array.from(document.querySelectorAll('main p, main pre')).filter(p => !p.closest('.ProseMirror, .placeholder'));
                 return ps.length;
             }
@@ -135,13 +137,26 @@ async def ask_chatgpt(prompt, delta_callback):
         # Focus editor and type prompt
         await editor_loc.click()
         await asyncio.sleep(0.15)
+        await page.keyboard.press("Control+A")
         await page.keyboard.type(prompt)
         await asyncio.sleep(0.2)
 
+        # Dismiss any popup/cookie overlay if present
+        try:
+            overlay_btn = page.locator('button:has-text("Stay logged out"), button:has-text("Accept all"), button:has-text("Dismiss")').first
+            if await overlay_btn.count() > 0 and await overlay_btn.is_visible():
+                await overlay_btn.click(force=True)
+                await asyncio.sleep(0.1)
+        except Exception:
+            pass
+
         # Click send or press Enter
-        send_btn = page.locator('button[aria-label="Send prompt"], button[aria-label="Send"], button[data-testid="send-button"]').first
+        send_btn = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[aria-label="Send"]').first
         if await send_btn.count() > 0 and await send_btn.is_enabled():
-            await send_btn.click()
+            try:
+                await send_btn.click(force=True, timeout=2000)
+            except Exception:
+                await page.keyboard.press("Enter")
         else:
             await page.keyboard.press("Enter")
 
@@ -163,13 +178,28 @@ async def ask_chatgpt(prompt, delta_callback):
                 res = await page.evaluate("""
                     (initCount) => {
                         const stopBtn = !!document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop"]');
-                        const ps = Array.from(document.querySelectorAll('main p, main pre')).filter(p => !p.closest('.ProseMirror, .placeholder'));
-                        const count = ps.length;
+                        const assistantMsgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
                         
                         let text = "";
-                        if (count > initCount) {
-                            const newPs = ps.slice(initCount);
-                            text = newPs.map(p => p.innerText.trim()).filter(Boolean).join("\\n\\n");
+                        let count = assistantMsgs.length;
+                        if (assistantMsgs.length > initCount) {
+                            const lastMsg = assistantMsgs[assistantMsgs.length - 1];
+                            const clone = lastMsg.cloneNode(true);
+                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
+                            text = clone.innerText || "";
+                        } else if (assistantMsgs.length === 0) {
+                            const ps = Array.from(document.querySelectorAll('main p, main pre')).filter(p => !p.closest('.ProseMirror, .placeholder'));
+                            count = ps.length;
+                            if (count > initCount) {
+                                const newPs = ps.slice(initCount);
+                                text = newPs.map(p => p.innerText.trim()).filter(Boolean).join("\\n\\n");
+                            }
+                        } else if (assistantMsgs.length > 0) {
+                            // Single message or streaming inside same element
+                            const lastMsg = assistantMsgs[assistantMsgs.length - 1];
+                            const clone = lastMsg.cloneNode(true);
+                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
+                            text = clone.innerText || "";
                         }
                         return { stopBtn, text: text.trim(), count };
                     }
@@ -193,9 +223,14 @@ async def ask_chatgpt(prompt, delta_callback):
             else:
                 idle_ticks += 1
 
-            # Once generation started, stop button is gone, and no new characters for ~0.9s -> done
-            if saw_generation_start and not has_stop_btn and last_length > 0 and idle_ticks > 6:
-                break
+            # Once generation started, complete when:
+            # 1. Stop button is gone and idle for ~0.9s
+            # 2. OR idle for ~1.8s regardless of stop-button state
+            if saw_generation_start and last_length > 0:
+                if not has_stop_btn and idle_ticks > 6:
+                    break
+                if idle_ticks > 12:
+                    break
 
         print(f"[+] Finished response stream from ChatGPT ({last_length} chars).", flush=True)
 
