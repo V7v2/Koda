@@ -59,12 +59,24 @@ async def get_or_create_chat_page():
     if not chat_page:
         chat_page = pages[0] if pages else await state.context.new_page()
         try:
-            print("[*] Navigating to https://claude.ai ...", flush=True)
-            await chat_page.goto("https://claude.ai", wait_until="domcontentloaded", timeout=30000)
+            print("[*] Navigating to https://claude.ai/login ...", flush=True)
+            await chat_page.goto("https://claude.ai/login", wait_until="domcontentloaded", timeout=30000)
         except Exception as e:
             print(f"[!] Warning during navigation: {e}", flush=True)
             
     state.page = chat_page
+
+    # If currently on login page, automatically launch Google sign-in
+    try:
+        if "login" in chat_page.url:
+            await chat_page.bring_to_front()
+            google_btn = chat_page.locator('button:has-text("Continue with Google")').first
+            if await google_btn.count() > 0 and await google_btn.is_visible():
+                print("[*] Automatically triggering 'Continue with Google' sign-in tab...", flush=True)
+                await google_btn.click()
+    except Exception as e:
+        print(f"[!] Note on Google sign-in trigger: {e}", flush=True)
+
     return chat_page
 
 async def init_browser(headless=False):
@@ -89,6 +101,7 @@ async def init_browser(headless=False):
             "--disable-background-timer-throttling",
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
+            "--start-maximized"
         ]
     )
     
@@ -98,6 +111,14 @@ async def init_browser(headless=False):
             get: () => undefined,
         });
     """)
+
+    # When a new popup/tab opens (e.g. Google Sign-In), bring it to front
+    def handle_new_page(new_p):
+        print(f"[*] Opened tab/popup: {new_p.url}", flush=True)
+        if state.loop:
+            asyncio.run_coroutine_threadsafe(new_p.bring_to_front(), state.loop)
+
+    state.context.on("page", handle_new_page)
     
     chat_page = await get_or_create_chat_page()
     state.is_ready = True
@@ -150,10 +171,22 @@ async def ask_claude(prompt, delta_callback):
         await page.keyboard.type(prompt)
         await asyncio.sleep(0.2)
 
-        # Click send or press Enter
-        send_btn = page.locator('button[aria-label*="Send"], button[aria-label*="send"], button:has(svg)').first
+        # Dismiss any cookie banner if present so it doesn't block the UI
+        try:
+            cookie_btn = page.locator('button:has-text("Accept all cookies"), button:has-text("Accept all"), button:has-text("Accept"), button:has-text("Dismiss"), button:has-text("Acknowledge")').first
+            if await cookie_btn.count() > 0 and await cookie_btn.is_visible():
+                await cookie_btn.click(force=True)
+                await asyncio.sleep(0.2)
+        except Exception:
+            pass
+
+        # Submit prompt using Enter or force-clicking the send button
+        send_btn = page.locator('button[data-testid="chat-input-send"], button[aria-label*="Send"], button[aria-label*="send"], button:has(svg)').first
         if await send_btn.count() > 0 and await send_btn.is_enabled():
-            await send_btn.click()
+            try:
+                await send_btn.click(force=True, timeout=2500)
+            except Exception:
+                await page.keyboard.press("Enter")
         else:
             await page.keyboard.press("Enter")
 
@@ -269,9 +302,18 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif path == "/open":
+        elif path == "/open" or path == "/login":
             if state.loop and state.page:
-                asyncio.run_coroutine_threadsafe(state.page.bring_to_front(), state.loop)
+                async def _bring():
+                    try:
+                        await state.page.bring_to_front()
+                        if "login" in state.page.url:
+                            g_btn = state.page.locator('button:has-text("Continue with Google")').first
+                            if await g_btn.count() > 0:
+                                await g_btn.click()
+                    except Exception as e:
+                        print(f"[!] Error in /open handler: {e}", flush=True)
+                asyncio.run_coroutine_threadsafe(_bring(), state.loop)
             body = b'{"status": "opened"}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
