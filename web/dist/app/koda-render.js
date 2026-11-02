@@ -233,7 +233,8 @@ function getModelOptionsHTML(s) {
   if (!diagOptionsHTML && !cloudOptionsHTML) {
     modelOptionsHTML += `
       <optgroup label="Connected AI">
-        <option value="chatgpt:linked-app" title="Mirror your live ChatGPT classic app">ChatGPT (Linked App)</option>
+        <option value="chatgpt:linked-app" title="Mirror your live ChatGPT session">ChatGPT (Linked App)</option>
+        <option value="claude:linked-app" title="Mirror your live Claude session">Claude 3.5 Sonnet (Linked App)</option>
       </optgroup>
       <optgroup label="Local Diagnostics">
         <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
