@@ -235,10 +235,7 @@ function getModelOptionsHTML(s) {
       <optgroup label="Local Diagnostics">
         <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
       </optgroup>
-      <optgroup label="AI Models">
-        <option value="chatgpt:gpt-4o" title="OpenAI ChatGPT 4o (Demo)">ChatGPT 4o (Demo)</option>
-        <option value="claude:claude-3-5-sonnet" title="Anthropic Claude 3.5 Sonnet (Demo)">Claude 3.5 Sonnet (Demo)</option>
-      </optgroup>
+      
     `;
   }
   return modelOptionsHTML;
