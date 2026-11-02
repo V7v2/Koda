@@ -5,6 +5,8 @@
     { "source": "/auth/google/callback", "destination": "/api/auth/google/callback" },
     { "source": "/app", "destination": "/app.html" },
     { "source": "/workspace", "destination": "/app.html" },
+    { "source": "/settings", "destination": "/settings.html" },
+    { "source": "/settings/:section*", "destination": "/settings.html" },
     { "source": "/states", "destination": "/states.html" },
     { "source": "/capabilities", "destination": "/capabilities.html" },
     { "source": "/byoa", "destination": "/byoa.html" },

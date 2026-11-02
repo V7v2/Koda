@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>Settings — Koda Workspace Control Centre</title>
+  <meta name="description" content="Manage your Koda experience — Accounts, Appearance, AI routing, Automation, Integrations, Privacy, and Developer settings." />
+  
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  
+  <!-- Instant Theme Initializer (prevents flash of wrong theme) -->
+  <script>
+    (function() {
+      try {
+        const stored = localStorage.getItem('koda-theme-v3');
+        if (stored === 'light' || stored === 'dark') {
+          document.documentElement.setAttribute('data-theme', stored);
+        } else if (stored === 'system') {
+          const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        } else {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch(e) {}
+    })();
+  </script>
+
+  <!-- Monochrome Precision Unified Stylesheet -->
+  <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
+
+  <style>
+    /* Responsive Settings Layout */
+    @media (max-width: 768px) {
+      .settings-page {
+        flex-direction: column !important;
+      }
+      .settings-sidebar {
+        width: 100% !important;
+        height: auto !important;
+        border-right: none !important;
+        border-bottom: 1px solid var(--panel-border) !important;
+      }
+      .settings-nav {
+        display: flex !important;
+        overflow-x: auto !important;
+        flex-direction: row !important;
+        padding: 6px !important;
+      }
+      .settings-nav-item {
+        white-space: nowrap !important;
+        margin-bottom: 0 !important;
+        margin-right: 4px !important;
+      }
+      .settings-content-body {
+        padding: 20px 16px !important;
+      }
+      .settings-header {
+        padding: 12px 16px !important;
+      }
+    }
+
+    /* Accessibility Focus Rings */
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+
+    /* Animation utility */
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .reduce-motion * {
+      animation-duration: 0.001ms !important;
+      transition-duration: 0.001ms !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="koda-settings-app">
+    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#000000;color:#e7e9ee;text-align:center;">
+      <div style="width:28px;height:28px;border:2px solid #ffffff;border-top-color:transparent;border-radius:50%;animation:koda-spin 0.8s linear infinite;"></div>
+      <p style="margin-top:16px;font-weight:600;font-size:13px;letter-spacing:0.04em;color:#8b929e;">KODA &middot; LOADING SETTINGS...</p>
+      <style>@keyframes koda-spin { to { transform: rotate(360deg); } }</style>
+    </div>
+  </div>
+  <script type="module" src="/app/settings-main.js?v=20261102"></script>
+</body>
+</html>

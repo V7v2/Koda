@@ -115,9 +115,9 @@ function renderTopbar(s) {
           ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`
           : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
       </button>
-      <button type="button" class="btn-icon" data-action="open-account-center" title="${isGoogleAuthed ? 'Account: ' + esc(gAuth.user.email) : 'Account'}" aria-label="Account">
+      <a href="/settings" class="btn-icon" title="${isGoogleAuthed ? 'Account: ' + esc(gAuth.user.email) : 'Settings'}" aria-label="Settings">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      </button>
+      </a>
     </div>
   </header>`;
 }
@@ -178,10 +178,10 @@ function renderRail(s) {
           : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
         <span class="rail__btn-label">${isDark ? 'Light Mode' : 'Dark Mode'}</span>
       </button>
-      <button class="rail__btn" type="button" data-action="open-account-center" title="Settings &amp; Account" aria-label="Settings &amp; Account">
+      <a href="/settings" class="rail__btn" title="Settings" aria-label="Settings">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span class="rail__btn-label">Settings &amp; Account</span>
-      </button>
+        <span class="rail__btn-label">Settings</span>
+      </a>
     </div>
   </nav>`;
 }
