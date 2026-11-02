@@ -182,6 +182,21 @@ function initDemoState() {
     ],
     providers: [
       {
+        id: "chatgpt",
+        name: "ChatGPT (Linked App)",
+        displayName: "ChatGPT (Linked App)",
+        providerStatus: "active",
+        consumerSubStatus: "Mirrors your active ChatGPT chat session",
+        integrationMechanism: "local_bridge",
+        connectionState: "connected_validated",
+        authConfigured: true,
+        endpointHost: "127.0.0.1:8420",
+        implementationMode: "live_http",
+        models: [
+          { id: "linked-app", name: "ChatGPT (Linked App)", displayName: "ChatGPT (Linked App)", providerId: "chatgpt", contextWindow: 128000 }
+        ]
+      },
+      {
         id: "gemini",
         name: "Google Gemini",
         providerStatus: "unconfigured",
@@ -813,6 +828,80 @@ export const kodaAPI = {
             if (signal && signal.aborted) return;
             console.warn("Gemini stream failed, falling back to ChatGPT mirror:", fetchErr.message);
           }
+        }
+      }
+
+      // ChatGPT Local Browser Bridge Execution
+      if (provId === "chatgpt" || modId === "linked-app") {
+        if (onMeta) onMeta({ providerId: "chatgpt", modelId: "ChatGPT (Linked App)" });
+        try {
+          const check = await fetch("http://127.0.0.1:8420/health", { method: "GET", signal: AbortSignal.timeout(1200) });
+          if (!check.ok) throw new Error("Bridge not responding");
+          
+          const resp = await fetch("http://127.0.0.1:8420/v1/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: "chatgpt-classic",
+              messages: [{ role: "user", content: payload.content }]
+            }),
+            signal
+          });
+
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let streamText = "";
+          let buffer = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith("data:")) continue;
+              const jsonStr = trimmed.slice(5).trim();
+              if (!jsonStr || jsonStr === "[DONE]") continue;
+              try {
+                const parsed = JSON.parse(jsonStr);
+                const delta = parsed.choices?.[0]?.delta?.content;
+                if (delta) {
+                  streamText += delta;
+                  if (onDelta) onDelta(delta);
+                }
+              } catch (_) {}
+            }
+          }
+
+          if (onDone) {
+            onDone({
+              tokens: Math.ceil(streamText.length / 4),
+              latencyMs: 250,
+              assistantMessage: {
+                content: streamText,
+                simulated: false,
+                tokenEstimate: Math.ceil(streamText.length / 4)
+              }
+            });
+          }
+          return;
+        } catch (bridgeErr) {
+          if (signal && signal.aborted) return;
+          console.warn("ChatGPT Bridge offline:", bridgeErr.message);
+          const notice = `> ⚡ **ChatGPT Bridge Server Offline**\n>\n> To mirror your live ChatGPT chat directly in Koda, run the local bridge in your terminal:\n> \`\`\`bash\n> python scripts/chatgpt_bridge.py\n> \`\`\`\n> Once started, it automatically attaches to your ChatGPT session with zero API keys required.`;
+          if (onDelta) onDelta(notice);
+          if (onDone) {
+            onDone({
+              tokens: Math.ceil(notice.length / 4),
+              latencyMs: 100,
+              assistantMessage: { content: notice, simulated: true, tokenEstimate: Math.ceil(notice.length / 4) }
+            });
+          }
+          return;
         }
       }
 
