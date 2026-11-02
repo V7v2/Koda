@@ -745,6 +745,7 @@ export const kodaAPI = {
   async streamMessage(convId, payload, { onMeta, onDelta, onDone, onError }, signal) {
     if (_isWebDemo) {
       let provId = payload.providerId || "chatgpt";
+      let modId = payload.modelId || "";
       if (provId === "auto" || !provId) {
         provId = "chatgpt";
       }
@@ -835,7 +836,7 @@ export const kodaAPI = {
       if (provId === "chatgpt" || modId === "linked-app") {
         if (onMeta) onMeta({ providerId: "chatgpt", modelId: "ChatGPT (Linked App)" });
         try {
-          const check = await fetch("http://127.0.0.1:8420/health", { method: "GET", signal: AbortSignal.timeout(1200) });
+          const check = await fetch("http://127.0.0.1:8420/health", { method: "GET", signal: AbortSignal.timeout(3000) });
           if (!check.ok) throw new Error("Bridge not responding");
           
           const resp = await fetch("http://127.0.0.1:8420/v1/chat/completions", {
@@ -855,7 +856,8 @@ export const kodaAPI = {
           let streamText = "";
           let buffer = "";
 
-          while (true) {
+          let isDone = false;
+          while (!isDone) {
             const { value, done } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
@@ -865,7 +867,11 @@ export const kodaAPI = {
               const trimmed = line.trim();
               if (!trimmed.startsWith("data:")) continue;
               const jsonStr = trimmed.slice(5).trim();
-              if (!jsonStr || jsonStr === "[DONE]") continue;
+              if (!jsonStr) continue;
+              if (jsonStr === "[DONE]") {
+                isDone = true;
+                break;
+              }
               try {
                 const parsed = JSON.parse(jsonStr);
                 const delta = parsed.choices?.[0]?.delta?.content;
@@ -875,6 +881,11 @@ export const kodaAPI = {
                 }
               } catch (_) {}
             }
+          }
+
+          if (!streamText.trim()) {
+            streamText = "ChatGPT received your request. (Check your active ChatGPT browser window if response was not streamed).";
+            if (onDelta) onDelta(streamText);
           }
 
           if (onDone) {
