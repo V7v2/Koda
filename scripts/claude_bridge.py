@@ -180,11 +180,11 @@ async def ask_claude(prompt, delta_callback):
         except Exception:
             pass
 
-        # Submit prompt using Enter or force-clicking the send button
-        send_btn = page.locator('button[data-testid="chat-input-send"], button[aria-label*="Send"], button[aria-label*="send"], button:has(svg)').first
+        # Submit prompt using Enter or specifically targeted send button (no generic svg buttons)
+        send_btn = page.locator('button[data-testid="chat-input-send"], button[aria-label*="Send message"], button[aria-label*="Send"], button[aria-label*="send"]').first
         if await send_btn.count() > 0 and await send_btn.is_enabled():
             try:
-                await send_btn.click(force=True, timeout=2500)
+                await send_btn.click(force=True, timeout=2000)
             except Exception:
                 await page.keyboard.press("Enter")
         else:
@@ -209,9 +209,14 @@ async def ask_claude(prompt, delta_callback):
                     (initCount) => {
                         const stopBtn = !!document.querySelector('button[aria-label*="Stop"], button[aria-label*="stop"], [data-is-streaming="true"]');
                         
-                        // Look for Claude assistant message blocks
+                        // Look for Claude assistant message blocks (ignore top disclaimers / incognito banners)
                         const claudeBlocks = Array.from(document.querySelectorAll('div.font-claude-message, [data-is-streaming="true"], div.standard-markdown'))
-                            .filter(el => !el.closest('.ProseMirror, [contenteditable="true"]'));
+                            .filter(el => {
+                                if (el.closest('.ProseMirror, [contenteditable="true"]')) return false;
+                                const t = el.innerText || '';
+                                if (t.includes('stay out of your history') || t.includes('aren’t used to train Claude') || t.includes("aren't used to train Claude")) return false;
+                                return true;
+                            });
                         
                         let text = "";
                         if (claudeBlocks.length > 0) {
