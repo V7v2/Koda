@@ -194,11 +194,12 @@ function getModelOptionsHTML(s) {
   let activeProv = s.selectedProviderId || "auto";
   let activeMod = s.selectedModelId || "auto";
 
+  let linkedOptionsHTML = "";
   let cloudOptionsHTML = "";
   let diagOptionsHTML = "";
   if (s.providers && s.providers.length > 0) {
     for (const p of s.providers) {
-      const isProvConnected = p.authConfigured || p.connectionState === "connected" || p.connectionState === "connected_validated";
+      const isLinked = p.integrationMechanism === "local_bridge" || p.id === "chatgpt" || p.id === "claude" || p.id === "gemini";
       for (const m of (p.models || [])) {
         const val = `${p.id}:${m.id}`;
         const selected = !isAuto && !isDebate && (p.id === activeProv && m.id === activeMod);
@@ -207,11 +208,13 @@ function getModelOptionsHTML(s) {
           if (m.id.includes("critic")) shortLabel = "Sandbox (Critic)";
           if (m.id.includes("synthesizer")) shortLabel = "Sandbox (Synthesizer)";
           diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(m.displayName || m.id)}">${shortLabel}</option>`;
+        } else if (isLinked) {
+          const shortName = m.displayName || m.name || m.id;
+          linkedOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}</option>`;
         } else {
           let shortName = m.displayName || m.name || m.id;
           if (shortName.length > 32) shortName = shortName.slice(0, 30) + "…";
-          const suffix = isProvConnected ? "" : " (Key req)";
-          cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}${suffix}</option>`;
+          cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}</option>`;
         }
       }
     }
@@ -223,18 +226,25 @@ function getModelOptionsHTML(s) {
     ${debateOpt}
   `;
 
-  if (diagOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
+  if (linkedOptionsHTML) {
+    modelOptionsHTML += `<optgroup label="Linked AI (Zero-Key Mirror)">${linkedOptionsHTML}</optgroup>`;
   }
   if (cloudOptionsHTML) {
     modelOptionsHTML += `<optgroup label="AI Models">${cloudOptionsHTML}</optgroup>`;
   }
+  if (diagOptionsHTML) {
+    modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
+  }
 
-  if (!diagOptionsHTML && !cloudOptionsHTML) {
+  if (!linkedOptionsHTML && !cloudOptionsHTML) {
     modelOptionsHTML += `
-      <optgroup label="Connected AI">
+      <optgroup label="Linked AI (Zero-Key Mirror)">
         <option value="chatgpt:linked-app" title="Mirror your live ChatGPT session">ChatGPT (Linked App)</option>
         <option value="claude:linked-app" title="Mirror your live Claude session">Claude 3.5 Sonnet (Linked App)</option>
+        <option value="gemini:flash-3.8" title="Mirror your live Gemini session">Gemini 3.8 Flash (Linked App)</option>
+        <option value="gemini:3.5-flash-lite" title="Mirror your live Gemini session">Gemini 3.5 Flash Lite (Linked App)</option>
+        <option value="gemini:3.1-pro" title="Mirror your live Gemini session">Gemini 3.1 Pro (Linked App)</option>
+        <option value="gemini:argon-4" title="Mirror your live Gemini session">Gemini Argon 4 (Linked App)</option>
       </optgroup>
       <optgroup label="Local Diagnostics">
         <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
