@@ -175,7 +175,7 @@ Respond with a strictly valid JSON object following this schema:
     const hasVideo = /\b(video|trailer|motion|animation|clip)\b/i.test(lower);
     const hasImage = /\b(image|picture|graphic|photo|illustration|logo)\b/i.test(lower);
     const hasDesign = /\b(design|ui|ux|layout|wireframe|mockup|styling|theme|palette)\b/i.test(lower);
-    const hasCode = /\b(code|build|program|develop|website|app|frontend|backend|script|html|css|javascript|api)\b/i.test(lower);
+    const hasCode = /\b(code|build|program|develop|website|app|frontend|backend|script|html|css|javascript|python|simulate|simulation|model|algorithm|api)\b/i.test(lower);
     const hasResearch = /\b(research|search|find sources|cite|citations|papers|news|look up|investigate)\b/i.test(lower);
 
     // Multi-Stage Complex Workflow Example: Video + Design + Website/Code
@@ -193,7 +193,7 @@ Respond with a strictly valid JSON object following this schema:
             modelId: "flash-3.8",
             taskType: "video_generation",
             title: "Generate Promotional Video Concept & Script",
-            prompt: `Create a promotional video concept, narrative arc, scene-by-scene visual script, and audio cues for: ${prompt}`,
+            prompt: `Generate a complete, high-impact promotional video concept, storyline narrative, scene-by-scene visual script with camera directions, and soundtrack cues for: "${prompt}". Write out all scenes and narrative in full creative detail.`,
             dependencies: [],
             outputArtifactKey: "promo_video_asset",
             requiresApproval: false,
@@ -205,7 +205,7 @@ Respond with a strictly valid JSON object following this schema:
             modelId: "linked-app",
             taskType: "design_uiux",
             title: "Design Website Architecture & Visual System",
-            prompt: `Using the generated promotional video concept, design the visual design system, typography, color palette, wireframe layout, and user journey for the website. Ensure seamless visual synergy with the video aesthetic.`,
+            prompt: `Using the promotional video concept provided in the upstream deliverable above, produce a comprehensive UI/UX visual design specification, layout structure, color tokens, typography system, and component wireframes for a website designed specifically around this video aesthetic. Output the entire specification directly as formatted markdown text in your chat response (do NOT use an external artifact or interactive canvas). Write out the design system, color palette hex codes, font hierarchy, and component wireframes in complete, exhaustive detail.`,
             dependencies: ["step_video"],
             outputArtifactKey: "website_design_spec",
             requiresApproval: false,
@@ -217,7 +217,7 @@ Respond with a strictly valid JSON object following this schema:
             modelId: "linked-app",
             taskType: "coding",
             title: "Implement Production-Ready Website Code",
-            prompt: `Implement the complete, production-ready website frontend adhering strictly to the design specifications and embedding the video asset hero section. Write clean, accessible, modern HTML/CSS/JS.`,
+            prompt: `Using the video storyboard and UI/UX design specifications from the upstream deliverables above, implement the complete, production-ready website HTML, CSS, and JavaScript. Embed the video narrative hero section and interactive features. Write the full working code ready to run directly in your response. Even if an upstream deliverable is brief or in a cooldown period, independently design and implement the complete, working production code now without waiting or asking questions.`,
             dependencies: ["step_design"],
             outputArtifactKey: "website_code_deliverable",
             requiresApproval: false,
@@ -498,6 +498,11 @@ Respond with a strictly valid JSON object following this schema:
       if (workflow.state === "RUNNING") {
         workflow.state = "COMPLETED";
       }
+
+      const deliverables = Object.values(workflow.stepResults || {}).map(res => {
+        return `#### 📦 Deliverable: ${res.stepTitle} (${res.providerId.toUpperCase()})\n\n${res.content}`;
+      }).join("\n\n---\n\n");
+      workflow.deliverable = `### 🎯 Multi-Agent Orchestration Deliverable\n\n${deliverables}`;
 
       if (onWorkflowDone) {
         onWorkflowDone(workflow);

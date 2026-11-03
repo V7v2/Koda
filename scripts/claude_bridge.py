@@ -141,9 +141,39 @@ async def ask_claude(prompt, delta_callback):
             delta_callback(notice)
             return
 
-        if "claude.ai" not in page.url:
+        # Check Claude 5-hour message limit / rate limit
+        limit_info = await page.evaluate("""() => {
+            const portal = document.querySelector('#portal-root');
+            if (portal && (portal.innerText.includes('message limit') || portal.innerText.includes('resets at'))) {
+                return portal.innerText.trim();
+            }
+            return null;
+        }""")
+        if limit_info:
+            lines = [l.strip() for l in limit_info.split('\n') if l.strip()]
+            reset_line = next((l for l in lines if 'resets at' in l.lower()), "Resets soon")
+            notice = (
+                f"> ⏳ **Claude Message Limit Reached**\n>\n"
+                f"> {reset_line}.\n"
+                f"> (Koda will seamlessly fall back to ChatGPT or Gemini for visual design tasks while Claude is cooling down)."
+            )
+            print(f"[!] Claude rate limit detected: {reset_line}", flush=True)
+            delta_callback(notice)
+            return
+
+        # Ensure fresh chat so old responses don't interfere with new generation
+        try:
+            if not page.url.endswith("/new"):
+                new_btn = page.locator('a[href="/new"], button[aria-label*="new chat" i], button[aria-label*="New chat"]').first
+                if await new_btn.count() > 0 and await new_btn.is_visible():
+                    await new_btn.click(force=True, timeout=1500)
+                    await asyncio.sleep(0.6)
+                else:
+                    await page.goto("https://claude.ai/new", wait_until="domcontentloaded")
+                    await asyncio.sleep(1)
+        except Exception as e:
             await page.goto("https://claude.ai/new", wait_until="domcontentloaded")
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)
 
         # Count existing assistant elements before typing
         initial_count = await page.evaluate("""
@@ -164,25 +194,35 @@ async def ask_claude(prompt, delta_callback):
             editor_loc = page.locator('div.ProseMirror, [contenteditable="true"]').first
             await editor_loc.wait_for(state="visible", timeout=10000)
 
-        # Focus editor and type prompt
-        await editor_loc.click()
-        await asyncio.sleep(0.15)
-        await page.keyboard.press("Control+A")
-        await page.keyboard.type(prompt)
-        await asyncio.sleep(0.2)
-
-        # Dismiss any cookie banner if present so it doesn't block the UI
+        # Dismiss any Claude Code nudge, announcement modal, or #portal-root overlays
         try:
-            cookie_btn = page.locator('button:has-text("Accept all cookies"), button:has-text("Accept all"), button:has-text("Accept"), button:has-text("Dismiss"), button:has-text("Acknowledge")').first
-            if await cookie_btn.count() > 0 and await cookie_btn.is_visible():
-                await cookie_btn.click(force=True)
-                await asyncio.sleep(0.2)
+            await page.keyboard.press("Escape")
+            await page.evaluate("""() => {
+                const portal = document.getElementById('portal-root');
+                if (portal) {
+                    portal.style.pointerEvents = 'none';
+                    const btns = Array.from(portal.querySelectorAll('button'));
+                    btns.forEach(b => { try { b.click(); } catch(e){} });
+                }
+            }""")
+            await asyncio.sleep(0.1)
         except Exception:
             pass
 
-        # Submit prompt using Enter or specifically targeted send button (no generic svg buttons)
+        # Focus editor and type prompt
+        try:
+            await editor_loc.click(force=True)
+            await editor_loc.fill(prompt)
+        except Exception:
+            await editor_loc.click(force=True)
+            await asyncio.sleep(0.1)
+            await page.keyboard.press("Control+A")
+            await page.keyboard.type(prompt)
+        await asyncio.sleep(0.2)
+
+        # Submit prompt using send button or Enter
         send_btn = page.locator('button[data-testid="chat-input-send"], button[aria-label*="Send message"], button[aria-label*="Send"], button[aria-label*="send"]').first
-        if await send_btn.count() > 0 and await send_btn.is_enabled():
+        if await send_btn.count() > 0:
             try:
                 await send_btn.click(force=True, timeout=2000)
             except Exception:
@@ -193,12 +233,12 @@ async def ask_claude(prompt, delta_callback):
         print(f"[*] Prompt submitted to Claude: {prompt[:40]}...", flush=True)
 
         # Allow URL / state to settle
-        await asyncio.sleep(0.6)
+        await asyncio.sleep(0.8)
 
         # Stream assistant response in real-time
         last_length = 0
         idle_ticks = 0
-        max_wait_ticks = 300  # ~45 seconds max
+        max_wait_ticks = 400  # ~60 seconds max
         saw_generation_start = False
 
         for _ in range(max_wait_ticks):
@@ -219,7 +259,22 @@ async def ask_claude(prompt, delta_callback):
                             });
                         
                         let text = "";
-                        if (claudeBlocks.length > 0) {
+                        if (claudeBlocks.length > initCount) {
+                            const newBlocks = claudeBlocks.slice(initCount);
+                            const lastBlock = newBlocks[newBlocks.length - 1];
+                            const clone = lastBlock.cloneNode(true);
+                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
+                            text = clone.innerText || "";
+
+                            // Extract artifact or code content if Claude placed output into an artifact canvas
+                            const artifactEl = document.querySelector('[data-testid*="artifact"], .artifact-content, [class*="artifact_"], .react-renderer, div.code-block__code, pre');
+                            if (artifactEl) {
+                                const artText = (artifactEl.innerText || "").trim();
+                                if (artText.length > 50 && !text.includes(artText.slice(0, 30))) {
+                                    text = (text ? text + "\\n\\n" : "") + artText;
+                                }
+                            }
+                        } else if (claudeBlocks.length > 0) {
                             const lastBlock = claudeBlocks[claudeBlocks.length - 1];
                             const clone = lastBlock.cloneNode(true);
                             clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
@@ -236,7 +291,8 @@ async def ask_claude(prompt, delta_callback):
                         return { stopBtn, text: text.trim(), count: claudeBlocks.length };
                     }
                 """, initial_count)
-            except Exception:
+            except Exception as e:
+                continue
                 continue
 
             current_text = res.get("text", "")
@@ -307,6 +363,38 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif path == "/debug/screenshot":
+            if state.page and not state.page.is_closed():
+                async def take_shot():
+                    return await state.page.screenshot(type="png")
+                fut = asyncio.run_coroutine_threadsafe(take_shot(), state.loop)
+                img_bytes = fut.result(timeout=10)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(img_bytes)
+        elif path == "/debug/dom":
+            if state.page and not state.page.is_closed():
+                async def get_dom():
+                    return await state.page.evaluate("""() => {
+                        return {
+                            url: window.location.href,
+                            messages: Array.from(document.querySelectorAll('div.font-claude-message, [data-is-streaming], div.standard-markdown')).map(el => el.innerText),
+                            editorText: document.querySelector('div.ProseMirror')?.innerText || '',
+                            portalText: document.querySelector('#portal-root')?.innerText || '',
+                            buttons: Array.from(document.querySelectorAll('button')).map(b => b.getAttribute('aria-label') || b.innerText).filter(Boolean)
+                        };
+                    }""")
+                fut = asyncio.run_coroutine_threadsafe(get_dom(), state.loop)
+                info = json.dumps(fut.result(timeout=10), indent=2).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(info)))
+                self.end_headers()
+                self.wfile.write(info)
         elif path == "/open" or path == "/login":
             if state.loop and state.page:
                 async def _bring():

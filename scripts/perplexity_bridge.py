@@ -256,12 +256,12 @@ async def ask_perplexity(prompt, is_new_chat, delta_callback):
                 idle_ticks += 1
 
             # Complete when:
-            # 1. Stop button is gone and idle for ~1.5s after generation started
-            # 2. OR idle for ~6s
+            # 1. Stop button is gone and idle for ~3.2s after generation started
+            # 2. OR idle for ~7s overall
             if saw_generation_start and last_length > 0:
-                if not has_stop_btn and idle_ticks > 7:
+                if not has_stop_btn and idle_ticks > 16:
                     break
-                if idle_ticks > 25:
+                if idle_ticks > 35:
                     break
 
         print(f"[+] Finished response stream from Perplexity ({last_length} chars).", flush=True)

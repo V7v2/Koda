@@ -296,12 +296,12 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
                 idle_ticks += 1
 
             # Complete when:
-            # 1. Stop button is gone and idle for ~1.5s
-            # 2. OR idle for ~5s regardless of stop-button state
+            # 1. Stop button is gone and idle for ~3.5s after generation started
+            # 2. OR idle for ~8s regardless
             if saw_generation_start and last_length > 0:
-                if not has_stop_btn and idle_ticks > 6:
+                if not has_stop_btn and idle_ticks > 14:
                     break
-                if idle_ticks > 20:
+                if idle_ticks > 32:
                     break
 
         print(f"[+] Finished response stream from Gemini ({last_length} chars).", flush=True)
