@@ -3,6 +3,7 @@
 Koda Google Gemini Browser Bridge Server
 Bridges Koda directly to your active Google Gemini browser session using your local Chrome profile.
 Exposes an OpenAI-compatible /v1/chat/completions endpoint with Server-Sent Events (SSE).
+Supports Gemini 3.8 Flash, 3.5 Flash-Lite, 3.1 Pro, and 4 Argon.
 Zero API keys required.
 """
 
@@ -16,9 +17,9 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import threading
 from urllib.parse import urlparse
 
-# Ensure unbuffered output
-sys.stdout.reconfigure(line_buffering=True)
-sys.stderr.reconfigure(line_buffering=True)
+# Ensure unbuffered UTF-8 output
+sys.stdout.reconfigure(line_buffering=True, encoding="utf-8")
+sys.stderr.reconfigure(line_buffering=True, encoding="utf-8")
 
 # Ensure playwright is available
 try:
@@ -33,6 +34,18 @@ PROFILE_DIR.mkdir(parents=True, exist_ok=True)
 HOST = "127.0.0.1"
 PORT = 8422
 
+# Verified Gemini web data-mode-id mappings
+MODEL_MODE_MAP = {
+    "flash-3.8": "56fdd199312815e2",
+    "3.8-flash": "56fdd199312815e2",
+    "3.5-flash-lite": "8c46e95b1a07cecc",
+    "flash-lite": "8c46e95b1a07cecc",
+    "3.1-pro": "e6fa609c3fa255c0",
+    "pro-3.1": "e6fa609c3fa255c0",
+    "argon-4": "95a4c0abcba24364",
+    "4-argon": "95a4c0abcba24364"
+}
+
 class BridgeState:
     def __init__(self):
         self.playwright = None
@@ -41,6 +54,7 @@ class BridgeState:
         self.is_ready = False
         self.is_generating = False
         self.loop = None
+        self.active_mode = None
 
 state = BridgeState()
 
@@ -105,7 +119,34 @@ async def init_browser(headless=False):
     print("[+] Gemini Bridge ready! Connected to Google Gemini browser session.", flush=True)
     return chat_page
 
-async def ask_gemini(prompt, model_id, delta_callback):
+async def switch_model(page, model_id):
+    """Switches Gemini Web to the requested model if needed."""
+    mode_id = MODEL_MODE_MAP.get(model_id.lower())
+    if not mode_id:
+        for k, v in MODEL_MODE_MAP.items():
+            if k in model_id.lower():
+                mode_id = v
+                break
+    if not mode_id or state.active_mode == mode_id:
+        return
+
+    try:
+        mode_btn = page.locator('button[data-test-id="bard-mode-menu-button"]').first
+        if await mode_btn.count() > 0 and await mode_btn.is_visible():
+            await mode_btn.click()
+            await asyncio.sleep(0.4)
+            target = page.locator(f'[data-mode-id="{mode_id}"]').first
+            if await target.count() > 0:
+                await target.click()
+                state.active_mode = mode_id
+                print(f"[*] Switched Gemini model to [{model_id}] (mode_id: {mode_id})", flush=True)
+                await asyncio.sleep(0.8)
+            else:
+                await page.keyboard.press("Escape")
+    except Exception as e:
+        print(f"[!] Note on model switch: {e}", flush=True)
+
+async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
     """Sends prompt into Gemini and streams responses back via delta_callback in real-time."""
     page = await get_or_create_chat_page()
     state.is_generating = True
@@ -125,19 +166,27 @@ async def ask_gemini(prompt, model_id, delta_callback):
             await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded")
             await asyncio.sleep(2)
 
-        # Record existing assistant state before typing
-        init_state = await page.evaluate("""
-            () => {
-                const blocks = Array.from(document.querySelectorAll('model-response, message-content, .model-response-text, .response-container-content, div.markdown'))
-                    .filter(el => !el.closest('rich-textarea, .ql-editor, [contenteditable="true"]'));
-                const lastText = blocks.length > 0 ? (blocks[blocks.length - 1].innerText || '').trim() : '';
-                return { count: blocks.length, lastText: lastText };
-            }
-        """)
+        # If this is a new chat, start fresh in Gemini
+        if is_new_chat and page.url.rstrip("/") != "https://gemini.google.com/app":
+            print("[*] Starting fresh Gemini session for new chat...", flush=True)
+            await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+            await asyncio.sleep(1.5)
+
+        # Ensure correct model is active
+        await switch_model(page, model_id)
+
+        # Record initial assistant blocks count before typing
+        init_state = await page.evaluate("""() => {
+            const contents = Array.from(document.querySelectorAll('message-content')).map(el => (el.innerText || '').trim());
+            return {
+                count: contents.length,
+                lastText: contents.length ? contents[contents.length - 1] : ''
+            };
+        }""")
         initial_count = init_state.get("count", 0)
         initial_last_text = init_state.get("lastText", "")
 
-        # Locate prompt editor (Gemini uses rich-textarea div.ql-editor)
+        # Locate prompt editor
         editor_loc = page.locator('div.ql-editor, rich-textarea [contenteditable="true"], div[aria-label*="prompt" i], div[role="textbox"]').first
         try:
             await editor_loc.wait_for(state="visible", timeout=8000)
@@ -147,26 +196,14 @@ async def ask_gemini(prompt, model_id, delta_callback):
             editor_loc = page.locator('div.ql-editor, rich-textarea [contenteditable="true"]').first
             await editor_loc.wait_for(state="visible", timeout=10000)
 
-        # Focus editor and type prompt
+        # Focus editor and type prompt cleanly (Quill Delta safe)
         await editor_loc.click()
         await asyncio.sleep(0.15)
         await page.keyboard.press("Control+A")
-        await asyncio.sleep(0.05)
-        await page.keyboard.insert_text(prompt)
-        await asyncio.sleep(0.2)
-
-        # Ensure Angular and Quill model register the input
-        await page.evaluate("""(pText) => {
-            const ed = document.querySelector('rich-textarea div.ql-editor, div.ql-editor');
-            if (ed) {
-                if (!ed.innerText.trim()) {
-                    ed.innerHTML = `<p>${pText}</p>`;
-                }
-                ed.dispatchEvent(new Event('input', { bubbles: true }));
-                ed.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        }""", prompt)
-        await asyncio.sleep(0.2)
+        await page.keyboard.press("Backspace")
+        await asyncio.sleep(0.1)
+        await editor_loc.press_sequentially(prompt, delay=12)
+        await asyncio.sleep(0.4)
 
         # Dismiss any popup/cookie overlay if present
         try:
@@ -177,8 +214,8 @@ async def ask_gemini(prompt, model_id, delta_callback):
         except Exception:
             pass
 
-        # Submit prompt using specifically targeted send button or Enter
-        send_btn = page.locator('button[aria-label*="Send message"], button[aria-label*="Send prompt"], button.send-button, [data-test-id="send-button"]').first
+        # Submit prompt using specifically targeted Send message button or Enter
+        send_btn = page.locator('button[aria-label="Send message"], button[aria-label*="Send message"], button.send-button').first
         if await send_btn.count() > 0 and await send_btn.is_enabled():
             try:
                 await send_btn.click(force=True, timeout=2000)
@@ -189,54 +226,50 @@ async def ask_gemini(prompt, model_id, delta_callback):
 
         print(f"[*] Prompt submitted to Gemini [{model_id}]: {prompt[:40]}...", flush=True)
 
-        # Allow URL / state to settle
-        await asyncio.sleep(0.6)
+        # Allow URL / request to settle
+        await asyncio.sleep(0.8)
 
         # Stream assistant response in real-time
         last_length = 0
         idle_ticks = 0
-        max_wait_ticks = 300  # ~45 seconds max
+        max_wait_ticks = 240  # ~60 seconds max
         saw_generation_start = False
 
         for _ in range(max_wait_ticks):
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.25)
             
             try:
-                res = await page.evaluate("""
-                    (args) => {
-                        const initCount = args.initCount;
-                        const initLastText = args.initLastText;
-                        const stopBtn = !!document.querySelector('button[aria-label*="Stop response"], button.stop-button, [data-test-id="stop-button"]');
-                        
-                        // Look for Gemini assistant message blocks
-                        const geminiBlocks = Array.from(document.querySelectorAll('model-response, message-content, .model-response-text, .response-container-content, div.markdown'))
-                            .filter(el => !el.closest('rich-textarea, .ql-editor, [contenteditable="true"]'));
-                        
-                        let text = "";
-                        const count = geminiBlocks.length;
-                        if (count > initCount) {
-                            const lastBlock = geminiBlocks[geminiBlocks.length - 1];
+                res = await page.evaluate("""(args) => {
+                    const initCount = args.initCount;
+                    const initLastText = args.initLastText;
+                    const stopBtn = !!document.querySelector('button[aria-label*="Stop response"], button[aria-label*="Stop"]');
+                    
+                    const msgContents = Array.from(document.querySelectorAll('message-content'));
+                    let text = "";
+                    const count = msgContents.length;
+                    
+                    if (count > initCount) {
+                        const lastBlock = msgContents[msgContents.length - 1];
+                        const clone = lastBlock.cloneNode(true);
+                        clone.querySelectorAll('button, svg, mat-icon, .sr-only').forEach(el => el.remove());
+                        text = clone.innerText || "";
+                    } else if (count === initCount && count > 0) {
+                        const lastBlock = msgContents[msgContents.length - 1];
+                        const cur = (lastBlock.innerText || "").trim();
+                        if (cur.length > initLastText.length && cur.slice(0, 30) !== initLastText.slice(0, 30)) {
                             const clone = lastBlock.cloneNode(true);
-                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
+                            clone.querySelectorAll('button, svg, mat-icon, .sr-only').forEach(el => el.remove());
                             text = clone.innerText || "";
-                        } else if (count === initCount && count > 0) {
-                            const lastBlock = geminiBlocks[geminiBlocks.length - 1];
-                            const cur = (lastBlock.innerText || "").trim();
-                            if (cur.length > initLastText.length && cur !== initLastText) {
-                                const clone = lastBlock.cloneNode(true);
-                                clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
-                                text = clone.innerText || "";
-                            }
                         }
-                        return { stopBtn, text: text.trim(), count };
                     }
-                """, {"initCount": initial_count, "initLastText": initial_last_text})
+                    
+                    return { stopBtn, text: text.trim(), count };
+                }""", {"initCount": initial_count, "initLastText": initial_last_text})
             except Exception:
                 continue
 
             current_text = res.get("text", "")
             has_stop_btn = res.get("stopBtn", False)
-            current_count = res.get("count", 0)
 
             if has_stop_btn or (len(current_text) > 0 and current_text != initial_last_text):
                 saw_generation_start = True
@@ -249,13 +282,13 @@ async def ask_gemini(prompt, model_id, delta_callback):
             else:
                 idle_ticks += 1
 
-            # Once generation started, complete when:
-            # 1. Stop button is gone and idle for ~0.9s
-            # 2. OR idle for ~1.8s regardless of stop-button state
+            # Complete when:
+            # 1. Stop button is gone and idle for ~1.5s
+            # 2. OR idle for ~4.5s regardless of stop-button state
             if saw_generation_start and last_length > 0:
                 if not has_stop_btn and idle_ticks > 6:
                     break
-                if idle_ticks > 12:
+                if idle_ticks > 18:
                     break
 
         print(f"[+] Finished response stream from Gemini ({last_length} chars).", flush=True)
@@ -350,7 +383,8 @@ class HTTPHandler(BaseHTTPRequestHandler):
             if not prompt:
                 prompt = data.get("prompt", "")
 
-            model_id = data.get("model", "flash-3.8")
+            is_new_chat = len(messages) <= 1
+            model_id = data.get("model", "3.5-flash-lite")
 
             # Start SSE response
             self.send_response(200)
@@ -392,7 +426,7 @@ class HTTPHandler(BaseHTTPRequestHandler):
                     pass
 
             if state.loop:
-                future = asyncio.run_coroutine_threadsafe(ask_gemini(prompt, model_id, on_delta), state.loop)
+                future = asyncio.run_coroutine_threadsafe(ask_gemini(prompt, model_id, is_new_chat, on_delta), state.loop)
                 try:
                     future.result(timeout=180)
                 except Exception as e:
