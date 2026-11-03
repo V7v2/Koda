@@ -455,6 +455,83 @@ function renderConversationMessage(m) {
   const isComplete = !m.isStreaming;
   const isErrored = !!m.isError;
 
+  let orchestrationHTML = "";
+  if (m.orchestrationWorkflow) {
+    const wf = m.orchestrationWorkflow;
+    const isWfComplete = wf.state === "COMPLETED";
+    
+    const stepsHTML = (wf.steps || []).map((step, idx) => {
+      const isCurrent = idx === wf.currentStepIndex;
+      const isDone = step.status === "COMPLETED";
+      const isNeedsApproval = step.status === "NEEDS_APPROVAL";
+      
+      let badgeClass = "workflow-badge";
+      if (step.providerId === "gemini") badgeClass += " workflow-badge--gemini";
+      else if (step.providerId === "claude") badgeClass += " workflow-badge--claude";
+      else if (step.providerId === "chatgpt") badgeClass += " workflow-badge--chatgpt";
+      else if (step.providerId === "perplexity") badgeClass += " workflow-badge--perplexity";
+      else badgeClass += " workflow-badge--sandbox";
+
+      let statusDot = `<span style="width:8px;height:8px;border-radius:50%;background:#8b929e;display:inline-block;"></span>`;
+      if (isDone) {
+        statusDot = `<span style="color:#48c78e;font-size:13px;font-weight:bold;">✓</span>`;
+      } else if (isCurrent && wf.state === "RUNNING") {
+        statusDot = `<span style="width:8px;height:8px;border-radius:50%;background:#3b82f6;box-shadow:0 0 8px #3b82f6;display:inline-block;"></span>`;
+      } else if (isNeedsApproval) {
+        statusDot = `<span style="color:#f59e0b;font-size:13px;font-weight:bold;">⚠️</span>`;
+      }
+
+      let artifactHTML = "";
+      if (step.content && isDone) {
+        const preview = step.content.length > 220 ? step.content.slice(0, 220) + "…" : step.content;
+        artifactHTML = `
+          <div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);font-size:12px;color:var(--text-muted);">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:#94a3b8;margin-bottom:4px;font-weight:600;">
+              📦 Artifact: ${esc(step.outputArtifactKey || "deliverable")}
+            </div>
+            <div style="font-family:monospace;white-space:pre-wrap;font-size:11px;color:#cbd5e1;">${esc(preview)}</div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="workflow-step-card ${isCurrent ? 'is-active' : ''} ${isDone ? 'is-completed' : ''} ${isNeedsApproval ? 'needs-approval' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${statusDot}
+              <span style="font-weight:600;font-size:13px;color:var(--text);">${esc(step.title)}</span>
+            </div>
+            <span class="${badgeClass}">${esc(step.providerId.toUpperCase())}</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);margin-left:16px;">
+            💡 ${esc(step.rationale || "Specialist provider assigned for optimal execution")}
+          </div>
+          ${artifactHTML}
+        </div>
+      `;
+    }).join("");
+
+    orchestrationHTML = `
+      <div class="orchestration-box">
+        <div class="orchestration-header">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:14px;">⚡</span>
+            <span style="font-weight:600;font-size:13px;letter-spacing:0.02em;color:var(--text);">Multi-Agent Orchestration Engine</span>
+          </div>
+          <span class="workflow-badge" style="background:${isWfComplete ? 'rgba(72,199,142,0.15)' : 'rgba(59,130,246,0.15)'};color:${isWfComplete ? '#48c78e' : '#60a5fa'};">
+            ${esc(wf.state)}
+          </span>
+        </div>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;line-height:1.4;">
+          ${esc(wf.summary || "")}
+        </p>
+        <div class="workflow-step-list">
+          ${stepsHTML}
+        </div>
+      </div>
+    `;
+  }
+
   let errHTML = "";
   if (isErrored) {
     const isConnRequired = m.error_code === "ACCOUNT_REQUIRED" ||
@@ -503,6 +580,7 @@ function renderConversationMessage(m) {
   return `
   <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
     ${errHTML}
+    ${orchestrationHTML}
     ${bodyHTML}
     ${footerHTML}
   </article>`;

@@ -1,4 +1,5 @@
 // Koda Typed HTTP & Server-Sent Events Client
+import { KodaOrchestrator } from "./orchestrator.js";
 
 let sessionToken = "";
 let _isWebDemo = false;
@@ -1674,4 +1675,28 @@ To connect live frontier models (Gemini 2.5 Pro, Claude 3.5 Sonnet, GPT-4o) with
     const text = await resp.text();
     return { text, sha256, bytes };
   },
+
+  // ─── Multi-Agent Orchestration Methods ─────────────────────────────────────
+  async planRequest(userPrompt, options = {}) {
+    return _orchestrator.planRequest(userPrompt, options);
+  },
+
+  async executeWorkflow(plan, callbacks = {}) {
+    return _orchestrator.executeWorkflow(plan, callbacks);
+  },
+
+  async getProviderStatusMap() {
+    return _orchestrator.getProviderStatusMap();
+  },
+
+  getArtifact(key) {
+    return _orchestrator.getArtifact(key);
+  },
+
+  listArtifacts() {
+    return _orchestrator.listArtifacts();
+  }
 };
+
+const _orchestrator = new KodaOrchestrator(kodaAPI);
+export const orchestrator = _orchestrator;

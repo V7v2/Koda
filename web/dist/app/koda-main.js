@@ -368,6 +368,135 @@ function attachGlobalHandlers(tok) {
       createdAt: new Date().toISOString(),
     };
 
+    let plan = null;
+    try {
+      plan = await kodaAPI.planRequest(prompt, {
+        manualProviderId: provId,
+        manualModelId: modId,
+      });
+    } catch (_) {}
+
+    if (plan && plan.isMultiStep) {
+      const assistantMsg = {
+        id: assistantMsgId,
+        conversationId: activeConv.id,
+        role: "assistant",
+        content: "",
+        providerId: "orchestrator",
+        modelId: "multi-agent-dag",
+        simulated: false,
+        isStreaming: true,
+        createdAt: new Date().toISOString(),
+        orchestrationWorkflow: {
+          id: plan.id,
+          summary: plan.summary,
+          state: "RUNNING",
+          currentStepIndex: 0,
+          steps: plan.steps.map(st => ({
+            stepId: st.stepId,
+            title: st.title,
+            providerId: st.providerId,
+            modelId: st.modelId,
+            taskType: st.taskType,
+            rationale: st.rationale,
+            status: "PLANNED",
+            outputArtifactKey: st.outputArtifactKey,
+            requiresApproval: st.requiresApproval,
+            content: ""
+          }))
+        }
+      };
+
+      appendMessageToActive(userMsg);
+      appendMessageToActive(assistantMsg);
+      setState({
+        conn: "live",
+        scrollAtBottom: true,
+        composer: { ...getState().composer, state: "sending" }
+      });
+      render();
+      autoScroll();
+
+      const abortCtrl = new AbortController();
+      setState({ closeStream: () => abortCtrl.abort() });
+
+      try {
+        await kodaAPI.executeWorkflow(plan, {
+          signal: abortCtrl.signal,
+          onStepStart: (step) => {
+            const wf = assistantMsg.orchestrationWorkflow;
+            if (wf) {
+              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
+              if (idx !== -1) {
+                wf.currentStepIndex = idx;
+                wf.steps[idx].status = "RUNNING";
+              }
+            }
+            render();
+            autoScroll();
+          },
+          onStepDone: (step, content) => {
+            const wf = assistantMsg.orchestrationWorkflow;
+            if (wf) {
+              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
+              if (idx !== -1) {
+                wf.steps[idx].status = "COMPLETED";
+                wf.steps[idx].content = content;
+              }
+            }
+            render();
+            autoScroll();
+          },
+          onWorkflowDone: (wfResult) => {
+            const wf = assistantMsg.orchestrationWorkflow;
+            if (wf) {
+              wf.state = "COMPLETED";
+            }
+            const deliverables = Object.values(wfResult.stepResults || {}).map(res => {
+              return `#### 📦 Deliverable: ${res.stepTitle} (${res.providerId.toUpperCase()})\n\n${res.content}`;
+            }).join("\n\n---\n\n");
+
+            updateActiveMessage(assistantMsgId, {
+              isStreaming: false,
+              content: `### 🎯 Multi-Agent Orchestration Deliverable\n\n${deliverables}`,
+              simulated: false
+            });
+            setState({
+              conn: "closed",
+              closeStream: null,
+              composer: { ...getState().composer, state: "ready" }
+            });
+            render();
+            autoScroll();
+          },
+          onWorkflowError: (err) => {
+            updateActiveMessage(assistantMsgId, {
+              isStreaming: false,
+              isError: true,
+              error_code: "WORKFLOW_FAILED",
+              error_msg: err.message
+            });
+            setState({
+              conn: "closed",
+              closeStream: null,
+              composer: { ...getState().composer, state: "error" }
+            });
+            render();
+          }
+        });
+      } catch (wfErr) {
+        if (!abortCtrl.signal.aborted) {
+          showToast("Workflow notice: " + wfErr.message, "err");
+        }
+      }
+      return;
+    }
+
+    if (plan && plan.steps.length > 0) {
+      provId = plan.steps[0].providerId;
+      modId = plan.steps[0].modelId;
+    }
+
     const assistantMsg = {
       id: assistantMsgId,
       conversationId: activeConv.id,

@@ -2287,3 +2287,82 @@ textarea.composer-textarea:active,
   -webkit-appearance: none !important;
   appearance: none !important;
 }
+
+/* ==========================================================================
+   MULTI-AGENT ORCHESTRATION ENGINE & WORKFLOW STEPPER
+   ========================================================================== */
+.orchestration-box {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.orchestration-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.workflow-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.workflow-step-card {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 12px 14px;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.workflow-step-card.is-active {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.04);
+}
+.workflow-step-card.is-completed {
+  border-color: rgba(72, 199, 142, 0.3);
+}
+.workflow-step-card.needs-approval {
+  border-color: rgba(255, 184, 0, 0.5);
+  background: rgba(255, 184, 0, 0.03);
+}
+.workflow-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.workflow-badge--gemini {
+  background: rgba(66, 133, 244, 0.15);
+  color: #8ab4f8;
+  border: 1px solid rgba(66, 133, 244, 0.3);
+}
+.workflow-badge--claude {
+  background: rgba(217, 119, 87, 0.15);
+  color: #ff9e7d;
+  border: 1px solid rgba(217, 119, 87, 0.3);
+}
+.workflow-badge--chatgpt {
+  background: rgba(16, 163, 127, 0.15);
+  color: #5eead4;
+  border: 1px solid rgba(16, 163, 127, 0.3);
+}
+.workflow-badge--perplexity {
+  background: rgba(32, 180, 204, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(32, 180, 204, 0.3);
+}
+.workflow-badge--sandbox {
+  background: rgba(168, 85, 247, 0.15);
+  color: #c084fc;
+  border: 1px solid rgba(168, 85, 247, 0.3);
+}
+
