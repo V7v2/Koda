@@ -114,44 +114,99 @@ async def ask_chatgpt(prompt, delta_callback):
             await page.goto("https://chatgpt.com", wait_until="domcontentloaded")
             await asyncio.sleep(2)
 
-        # Count existing assistant response elements before typing
-        initial_count = await page.evaluate("""
-            () => {
-                const assistantMsgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
-                if (assistantMsgs.length > 0) return assistantMsgs.length;
-                const ps = Array.from(document.querySelectorAll('main p, main pre')).filter(p => !p.closest('.ProseMirror, .placeholder'));
-                return ps.length;
-            }
-        """)
+        # 1. Stop any lingering generation
+        try:
+            stop_loc = page.locator('button[data-testid="stop-button"], button[aria-label*="Stop"]').first
+            if await stop_loc.count() > 0 and await stop_loc.is_visible():
+                await stop_loc.click(force=True)
+                await asyncio.sleep(0.4)
+        except Exception:
+            pass
 
-        # Locate prompt editor (ProseMirror)
-        editor_loc = page.locator('div.ProseMirror, [contenteditable="true"]').first
+        # 2. Dismiss any survey / feedback / cookie overlays
+        try:
+            for dismiss_sel in ['button:has-text("Stay logged out")', 'button:has-text("Accept all")', 'button[aria-label="Close"]', 'button:has-text("Dismiss")']:
+                btn = page.locator(dismiss_sel).first
+                if await btn.count() > 0 and await btn.is_visible():
+                    await btn.click(force=True)
+                    await asyncio.sleep(0.1)
+        except Exception:
+            pass
+
+        # Check for Cloudflare Turnstile challenge
+        try:
+            cf_present = await page.evaluate("""() => {
+                return !!document.querySelector('input[name="cf-turnstile-response"], #challenge-stage');
+            }""")
+            if cf_present:
+                try:
+                    cf_frame = page.frame_locator('iframe[src*="cloudflare"], iframe[src*="turnstile"]').first
+                    cf_box = cf_frame.locator('input[type="checkbox"], .ctp-checkbox-label, #challenge-stage').first
+                    if await cf_box.count() > 0:
+                        await cf_box.click(force=True)
+                        await asyncio.sleep(2)
+                except Exception:
+                    pass
+
+                still_blocked = await page.evaluate("""() => !!document.querySelector('input[name="cf-turnstile-response"], #challenge-stage')""")
+                if still_blocked:
+                    notice = (
+                        "> 🛡️ **Cloudflare Verification Required on ChatGPT**\n>\n"
+                        "> ChatGPT displayed a Cloudflare 'Verify you are human' challenge in your open Chrome window.\n"
+                        "> Please switch to the open Chrome browser window and click the checkbox to complete verification, then try again!"
+                    )
+                    delta_callback(notice)
+                    return
+        except Exception:
+            pass
+
+        # 3. Snapshot initial assistant state
+        init_state = await page.evaluate("""() => {
+            const h4s = Array.from(document.querySelectorAll('h4')).filter(h => (h.textContent || '').includes('ChatGPT said'));
+            let blocks = h4s.map(h => h.parentElement).filter(Boolean);
+
+            if (blocks.length === 0) {
+                blocks = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], .agent-turn, main .markdown, article:not(:has([data-message-author-role="user"]))'))
+                    .filter(el => !el.closest('.ProseMirror, [contenteditable="true"]'));
+            }
+
+            let lastText = '';
+            if (blocks.length > 0) {
+                const last = blocks[blocks.length - 1];
+                const clone = last.cloneNode(true);
+                clone.querySelectorAll('h4, button, svg, .sr-only').forEach(el => el.remove());
+                lastText = (clone.textContent || '').trim();
+            }
+
+            return {
+                count: blocks.length,
+                lastText: lastText
+            };
+        }""")
+        initial_count = init_state.get("count", 0)
+        initial_last_text = init_state.get("lastText", "")
+
+        # 4. Locate prompt editor
+        editor_loc = page.locator('#prompt-textarea, div.ProseMirror, [contenteditable="true"]').first
         try:
             await editor_loc.wait_for(state="visible", timeout=8000)
         except Exception:
             await page.goto("https://chatgpt.com", wait_until="domcontentloaded")
             await asyncio.sleep(2)
-            editor_loc = page.locator('div.ProseMirror, [contenteditable="true"]').first
+            editor_loc = page.locator('#prompt-textarea, div.ProseMirror, [contenteditable="true"]').first
             await editor_loc.wait_for(state="visible", timeout=10000)
 
-        # Focus editor and type prompt
+        # 5. Type prompt
         await editor_loc.click()
         await asyncio.sleep(0.15)
         await page.keyboard.press("Control+A")
+        await page.keyboard.press("Backspace")
+        await asyncio.sleep(0.1)
         await page.keyboard.type(prompt)
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.3)
 
-        # Dismiss any popup/cookie overlay if present
-        try:
-            overlay_btn = page.locator('button:has-text("Stay logged out"), button:has-text("Accept all"), button:has-text("Dismiss")').first
-            if await overlay_btn.count() > 0 and await overlay_btn.is_visible():
-                await overlay_btn.click(force=True)
-                await asyncio.sleep(0.1)
-        except Exception:
-            pass
-
-        # Click send or press Enter
-        send_btn = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[aria-label="Send"]').first
+        # 6. Click send button or press Enter
+        send_btn = page.locator('button[aria-label="Send"], button[aria-label="Send prompt"], button[data-testid="send-button"]').first
         if await send_btn.count() > 0 and await send_btn.is_enabled():
             try:
                 await send_btn.click(force=True, timeout=2000)
@@ -162,57 +217,69 @@ async def ask_chatgpt(prompt, delta_callback):
 
         print(f"[*] Prompt submitted to ChatGPT: {prompt[:40]}...", flush=True)
 
-        # Allow URL transition / navigation to settle
-        await asyncio.sleep(0.6)
-
-        # Stream assistant response in real-time
+        # 7. Stream response in real-time
         last_length = 0
         idle_ticks = 0
-        max_wait_ticks = 300  # ~45 seconds max
+        max_wait_ticks = 300  # ~45s
         saw_generation_start = False
 
-        for _ in range(max_wait_ticks):
+        for tick in range(max_wait_ticks):
             await asyncio.sleep(0.15)
-            
+
+            # Re-press enter if editor still has text after 1.5s
+            if tick == 10 and not saw_generation_start:
+                has_text = await page.evaluate("""() => {
+                    const el = document.querySelector('#prompt-textarea, div.ProseMirror');
+                    return el ? (el.innerText || '').trim().length > 0 : false;
+                }""")
+                if has_text:
+                    send_btn = page.locator('button[aria-label="Send"], button[aria-label="Send prompt"]').first
+                    if await send_btn.count() > 0 and await send_btn.is_enabled():
+                        await send_btn.click(force=True)
+                    else:
+                        await page.keyboard.press("Enter")
+
             try:
-                res = await page.evaluate("""
-                    (initCount) => {
-                        const stopBtn = !!document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop"]');
-                        const assistantMsgs = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
-                        
-                        let text = "";
-                        let count = assistantMsgs.length;
-                        if (assistantMsgs.length > initCount) {
-                            const lastMsg = assistantMsgs[assistantMsgs.length - 1];
-                            const clone = lastMsg.cloneNode(true);
-                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
-                            text = clone.innerText || "";
-                        } else if (assistantMsgs.length === 0) {
-                            const ps = Array.from(document.querySelectorAll('main p, main pre')).filter(p => !p.closest('.ProseMirror, .placeholder'));
-                            count = ps.length;
-                            if (count > initCount) {
-                                const newPs = ps.slice(initCount);
-                                text = newPs.map(p => p.innerText.trim()).filter(Boolean).join("\\n\\n");
-                            }
-                        } else if (assistantMsgs.length > 0) {
-                            // Single message or streaming inside same element
-                            const lastMsg = assistantMsgs[assistantMsgs.length - 1];
-                            const clone = lastMsg.cloneNode(true);
-                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
-                            text = clone.innerText || "";
-                        }
-                        return { stopBtn, text: text.trim(), count };
+                res = await page.evaluate("""(args) => {
+                    const initCount = args.initCount;
+                    const initLastText = args.initLastText;
+                    const stopBtn = !!document.querySelector('button[data-testid="stop-button"], button[aria-label*="Stop"]');
+                    
+                    const h4s = Array.from(document.querySelectorAll('h4')).filter(h => (h.textContent || '').includes('ChatGPT said'));
+                    let blocks = h4s.map(h => h.parentElement).filter(Boolean);
+
+                    if (blocks.length === 0) {
+                        blocks = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], .agent-turn, main .markdown, article:not(:has([data-message-author-role="user"]))'))
+                            .filter(el => !el.closest('.ProseMirror, [contenteditable="true"]'));
                     }
-                """, initial_count)
+
+                    let text = "";
+                    const count = blocks.length;
+
+                    if (count > 0) {
+                        const lastBlock = blocks[blocks.length - 1];
+                        const clone = lastBlock.cloneNode(true);
+                        clone.querySelectorAll('h4, button, svg, .sr-only').forEach(el => el.remove());
+                        const extracted = (clone.textContent || '').trim();
+                        if (count > initCount || (extracted && extracted !== initLastText)) {
+                            text = extracted;
+                        }
+                    } else if (count === 0) {
+                        const ps = Array.from(document.querySelectorAll('main p, main pre')).filter(p => !p.closest('.ProseMirror, .placeholder'));
+                        if (ps.length > initCount) {
+                            text = ps.slice(initCount).map(p => (p.textContent || '').trim()).filter(Boolean).join('\\n\\n');
+                        }
+                    }
+
+                    return { stopBtn, text: text.trim(), count };
+                }""", {"initCount": initial_count, "initLastText": initial_last_text})
             except Exception:
-                # Execution context may temporarily be recycling during navigation
                 continue
 
             current_text = res.get("text", "")
             has_stop_btn = res.get("stopBtn", False)
-            current_count = res.get("count", 0)
 
-            if has_stop_btn or current_count > initial_count or len(current_text) > 0:
+            if has_stop_btn or (len(current_text) > 0 and current_text != initial_last_text):
                 saw_generation_start = True
 
             if len(current_text) > last_length:
@@ -223,13 +290,10 @@ async def ask_chatgpt(prompt, delta_callback):
             else:
                 idle_ticks += 1
 
-            # Once generation started, complete when:
-            # 1. Stop button is gone and idle for ~0.9s
-            # 2. OR idle for ~1.8s regardless of stop-button state
             if saw_generation_start and last_length > 0:
-                if not has_stop_btn and idle_ticks > 6:
+                if not has_stop_btn and idle_ticks > 8:
                     break
-                if idle_ticks > 12:
+                if idle_ticks > 25:
                     break
 
         print(f"[+] Finished response stream from ChatGPT ({last_length} chars).", flush=True)
@@ -281,6 +345,43 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/debug":
+            res = {}
+            if state.loop and state.page:
+                async def _dbg():
+                    try:
+                        await state.page.screenshot(path="chatgpt_debug.png")
+                        dom_info = await state.page.evaluate("""() => {
+                            const all = Array.from(document.querySelectorAll('main *')).filter(el => {
+                                return el.children.length === 0 && (el.innerText || '').trim().length > 0;
+                            }).slice(0, 20).map(el => ({
+                                tag: el.tagName,
+                                parent: el.parentElement ? el.parentElement.tagName + '.' + el.parentElement.className : '',
+                                text: (el.innerText || '').trim().slice(0, 60)
+                            }));
+                            return { all };
+                        }""")
+                        return {
+                            "url": state.page.url,
+                            "title": await state.page.title(),
+                            "dom": dom_info
+                        }
+                    except Exception as e:
+                        return {"error": str(e)}
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(_dbg(), state.loop)
+                    res = fut.result(timeout=10)
+                except Exception as e:
+                    res = {"error": str(e)}
+            else:
+                res = {"error": "no page or loop"}
+            body = json.dumps(res).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

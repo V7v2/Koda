@@ -34,10 +34,10 @@ PROFILE_DIR.mkdir(parents=True, exist_ok=True)
 HOST = "127.0.0.1"
 PORT = 8422
 
-# Verified Gemini web data-mode-id mappings
+# Verified Gemini web data-mode-id mappings (stable mode routing)
 MODEL_MODE_MAP = {
-    "flash-3.8": "56fdd199312815e2",
-    "3.8-flash": "56fdd199312815e2",
+    "flash-3.8": "8c46e95b1a07cecc",
+    "3.8-flash": "8c46e95b1a07cecc",
     "3.5-flash-lite": "8c46e95b1a07cecc",
     "flash-lite": "8c46e95b1a07cecc",
     "3.1-pro": "e6fa609c3fa255c0",
@@ -131,7 +131,7 @@ async def switch_model(page, model_id):
         return
 
     try:
-        mode_btn = page.locator('button[data-test-id="bard-mode-menu-button"]').first
+        mode_btn = page.locator('button[data-test-id="bard-mode-menu-button"], button.input-area-switch, button:has-text("Flash"), button:has-text("Pro"), button:has-text("Argon")').first
         if await mode_btn.count() > 0 and await mode_btn.is_visible():
             await mode_btn.click()
             await asyncio.sleep(0.4)
@@ -166,21 +166,40 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
             await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded")
             await asyncio.sleep(2)
 
-        # Ensure correct model is active
+        # 1. Cancel any active or stuck generation
+        try:
+            stop_btn = page.locator('button[aria-label*="Stop response"], button[aria-label*="Stop"]').first
+            if await stop_btn.count() > 0 and await stop_btn.is_visible():
+                await stop_btn.click(force=True)
+                await asyncio.sleep(0.4)
+        except Exception:
+            pass
+
+        # 2. Dismiss any popup/cookie overlay if present
+        try:
+            overlay_btn = page.locator('button:has-text("Accept all"), button:has-text("I agree"), button:has-text("Got it"), button:has-text("Dismiss")').first
+            if await overlay_btn.count() > 0 and await overlay_btn.is_visible():
+                await overlay_btn.click(force=True)
+                await asyncio.sleep(0.1)
+        except Exception:
+            pass
+
+        # 3. Ensure model switch if applicable
         await switch_model(page, model_id)
 
-        # Record initial assistant blocks count before typing
+        # 4. Record initial assistant response blocks before typing
         init_state = await page.evaluate("""() => {
-            const contents = Array.from(document.querySelectorAll('message-content')).map(el => (el.innerText || '').trim());
+            const blocks = Array.from(document.querySelectorAll('model-response-content, .response-content'))
+                .filter(el => !el.closest('rich-textarea, .ql-editor, .query-text-line'));
             return {
-                count: contents.length,
-                lastText: contents.length ? contents[contents.length - 1] : ''
+                count: blocks.length,
+                lastText: blocks.length ? (blocks[blocks.length - 1].textContent || '').trim() : ''
             };
         }""")
         initial_count = init_state.get("count", 0)
         initial_last_text = init_state.get("lastText", "")
 
-        # Locate prompt editor
+        # 5. Locate prompt editor
         editor_loc = page.locator('div.ql-editor, rich-textarea [contenteditable="true"], div[aria-label*="prompt" i], div[role="textbox"]').first
         try:
             await editor_loc.wait_for(state="visible", timeout=8000)
@@ -190,25 +209,16 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
             editor_loc = page.locator('div.ql-editor, rich-textarea [contenteditable="true"]').first
             await editor_loc.wait_for(state="visible", timeout=10000)
 
-        # Focus editor and type prompt cleanly (Quill Delta safe)
+        # 6. Focus editor and type prompt cleanly
         await editor_loc.click()
         await asyncio.sleep(0.15)
         await page.keyboard.press("Control+A")
         await page.keyboard.press("Backspace")
         await asyncio.sleep(0.1)
-        await editor_loc.press_sequentially(prompt, delay=12)
-        await asyncio.sleep(0.4)
+        await editor_loc.press_sequentially(prompt, delay=10)
+        await asyncio.sleep(0.3)
 
-        # Dismiss any popup/cookie overlay if present
-        try:
-            overlay_btn = page.locator('button:has-text("Accept all"), button:has-text("I agree"), button:has-text("Got it"), button:has-text("Dismiss")').first
-            if await overlay_btn.count() > 0 and await overlay_btn.is_visible():
-                await overlay_btn.click(force=True)
-                await asyncio.sleep(0.1)
-        except Exception:
-            pass
-
-        # Submit prompt using specifically targeted Send message button or Enter
+        # 7. Submit prompt using specifically targeted Send message button or Enter
         send_btn = page.locator('button[aria-label="Send message"], button[aria-label*="Send message"], button.send-button').first
         if await send_btn.count() > 0 and await send_btn.is_enabled():
             try:
@@ -218,15 +228,21 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
         else:
             await page.keyboard.press("Enter")
 
+        # Confirm send fired
+        await asyncio.sleep(0.5)
+        remaining = await page.evaluate("""() => {
+            const el = document.querySelector('div.ql-editor, rich-textarea [contenteditable="true"]');
+            return el ? (el.innerText || '').trim() : '';
+        }""")
+        if remaining:
+            await page.keyboard.press("Enter")
+
         print(f"[*] Prompt submitted to Gemini [{model_id}]: {prompt[:40]}...", flush=True)
 
-        # Allow URL / request to settle
-        await asyncio.sleep(0.8)
-
-        # Stream assistant response in real-time
+        # 8. Stream assistant response in real-time
         last_length = 0
         idle_ticks = 0
-        max_wait_ticks = 240  # ~60 seconds max
+        max_wait_ticks = 360  # ~90s
         saw_generation_start = False
 
         for _ in range(max_wait_ticks):
@@ -236,26 +252,29 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
                 res = await page.evaluate("""(args) => {
                     const initCount = args.initCount;
                     const initLastText = args.initLastText;
-                    const stopBtn = !!document.querySelector('button[aria-label*="Stop response"], button[aria-label*="Stop"]');
+                    const stopBtn = !!document.querySelector('button[aria-label*="Stop response"], button[aria-label*="Stop"], button.stop-button, thinking-dots-animation');
                     
-                    const msgContents = Array.from(document.querySelectorAll('message-content'));
+                    const errorEl = document.querySelector('.error-message, [class*="error-message"], [class*="response-error"]');
+                    let errText = errorEl ? (errorEl.innerText || errorEl.textContent || '').trim() : '';
+
+                    const blocks = Array.from(document.querySelectorAll('model-response-content, .response-content'))
+                        .filter(el => !el.closest('rich-textarea, .ql-editor, .query-text-line'));
+                    
                     let text = "";
-                    const count = msgContents.length;
+                    const count = blocks.length;
                     
-                    if (count > initCount) {
-                        const lastBlock = msgContents[msgContents.length - 1];
-                        const clone = lastBlock.cloneNode(true);
-                        clone.querySelectorAll('button, svg, mat-icon, .sr-only').forEach(el => el.remove());
-                        text = clone.innerText || "";
-                    } else if (count === initCount && count > 0) {
-                        const lastBlock = msgContents[msgContents.length - 1];
-                        const cur = (lastBlock.innerText || "").trim();
-                        if (cur.length > initLastText.length && cur.slice(0, 30) !== initLastText.slice(0, 30)) {
-                            const clone = lastBlock.cloneNode(true);
-                            clone.querySelectorAll('button, svg, mat-icon, .sr-only').forEach(el => el.remove());
-                            text = clone.innerText || "";
+                    if (count > 0) {
+                        const lastBlock = blocks[blocks.length - 1];
+                        const contentEl = lastBlock.tagName === 'MODEL-RESPONSE-CONTENT' ? lastBlock : (lastBlock.querySelector('model-response-content') || lastBlock);
+                        const clone = contentEl.cloneNode(true);
+                        clone.querySelectorAll('.model-response-label-announcer, thinking-overlay, h6, button, svg, mat-icon, .sr-only').forEach(el => el.remove());
+                        const cur = (clone.textContent || clone.innerText || '').trim();
+                        if (count > initCount || (cur && cur !== initLastText)) {
+                            text = cur;
                         }
                     }
+
+                    if (!text && errText) text = errText;
                     
                     return { stopBtn, text: text.trim(), count };
                 }""", {"initCount": initial_count, "initLastText": initial_last_text})
@@ -278,11 +297,11 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
 
             # Complete when:
             # 1. Stop button is gone and idle for ~1.5s
-            # 2. OR idle for ~4.5s regardless of stop-button state
+            # 2. OR idle for ~5s regardless of stop-button state
             if saw_generation_start and last_length > 0:
                 if not has_stop_btn and idle_ticks > 6:
                     break
-                if idle_ticks > 18:
+                if idle_ticks > 20:
                     break
 
         print(f"[+] Finished response stream from Gemini ({last_length} chars).", flush=True)
