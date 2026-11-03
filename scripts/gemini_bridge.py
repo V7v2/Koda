@@ -125,14 +125,17 @@ async def ask_gemini(prompt, model_id, delta_callback):
             await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded")
             await asyncio.sleep(2)
 
-        # Count existing assistant elements before typing
-        initial_count = await page.evaluate("""
+        # Record existing assistant state before typing
+        init_state = await page.evaluate("""
             () => {
-                const elements = Array.from(document.querySelectorAll('message-content, .model-response-text, .response-container-content, div.markdown'))
+                const blocks = Array.from(document.querySelectorAll('model-response, message-content, .model-response-text, .response-container-content, div.markdown'))
                     .filter(el => !el.closest('rich-textarea, .ql-editor, [contenteditable="true"]'));
-                return elements.length;
+                const lastText = blocks.length > 0 ? (blocks[blocks.length - 1].innerText || '').trim() : '';
+                return { count: blocks.length, lastText: lastText };
             }
         """)
+        initial_count = init_state.get("count", 0)
+        initial_last_text = init_state.get("lastText", "")
 
         # Locate prompt editor (Gemini uses rich-textarea div.ql-editor)
         editor_loc = page.locator('div.ql-editor, rich-textarea [contenteditable="true"], div[aria-label*="prompt" i], div[role="textbox"]').first
@@ -148,7 +151,21 @@ async def ask_gemini(prompt, model_id, delta_callback):
         await editor_loc.click()
         await asyncio.sleep(0.15)
         await page.keyboard.press("Control+A")
-        await page.keyboard.type(prompt)
+        await asyncio.sleep(0.05)
+        await page.keyboard.insert_text(prompt)
+        await asyncio.sleep(0.2)
+
+        # Ensure Angular and Quill model register the input
+        await page.evaluate("""(pText) => {
+            const ed = document.querySelector('rich-textarea div.ql-editor, div.ql-editor');
+            if (ed) {
+                if (!ed.innerText.trim()) {
+                    ed.innerHTML = `<p>${pText}</p>`;
+                }
+                ed.dispatchEvent(new Event('input', { bubbles: true }));
+                ed.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }""", prompt)
         await asyncio.sleep(0.2)
 
         # Dismiss any popup/cookie overlay if present
@@ -186,11 +203,13 @@ async def ask_gemini(prompt, model_id, delta_callback):
             
             try:
                 res = await page.evaluate("""
-                    (initCount) => {
+                    (args) => {
+                        const initCount = args.initCount;
+                        const initLastText = args.initLastText;
                         const stopBtn = !!document.querySelector('button[aria-label*="Stop response"], button.stop-button, [data-test-id="stop-button"]');
                         
                         // Look for Gemini assistant message blocks
-                        const geminiBlocks = Array.from(document.querySelectorAll('message-content, .model-response-text, .response-container-content, div.markdown'))
+                        const geminiBlocks = Array.from(document.querySelectorAll('model-response, message-content, .model-response-text, .response-container-content, div.markdown'))
                             .filter(el => !el.closest('rich-textarea, .ql-editor, [contenteditable="true"]'));
                         
                         let text = "";
@@ -200,15 +219,18 @@ async def ask_gemini(prompt, model_id, delta_callback):
                             const clone = lastBlock.cloneNode(true);
                             clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
                             text = clone.innerText || "";
-                        } else if (count > 0) {
+                        } else if (count === initCount && count > 0) {
                             const lastBlock = geminiBlocks[geminiBlocks.length - 1];
-                            const clone = lastBlock.cloneNode(true);
-                            clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
-                            text = clone.innerText || "";
+                            const cur = (lastBlock.innerText || "").trim();
+                            if (cur.length > initLastText.length && cur !== initLastText) {
+                                const clone = lastBlock.cloneNode(true);
+                                clone.querySelectorAll('button, svg, .sr-only').forEach(el => el.remove());
+                                text = clone.innerText || "";
+                            }
                         }
                         return { stopBtn, text: text.trim(), count };
                     }
-                """, initial_count)
+                """, {"initCount": initial_count, "initLastText": initial_last_text})
             except Exception:
                 continue
 
@@ -216,7 +238,7 @@ async def ask_gemini(prompt, model_id, delta_callback):
             has_stop_btn = res.get("stopBtn", False)
             current_count = res.get("count", 0)
 
-            if has_stop_btn or current_count > initial_count or len(current_text) > 0:
+            if has_stop_btn or (len(current_text) > 0 and current_text != initial_last_text):
                 saw_generation_start = True
 
             if len(current_text) > last_length:
@@ -227,7 +249,9 @@ async def ask_gemini(prompt, model_id, delta_callback):
             else:
                 idle_ticks += 1
 
-            # Once generation started, complete when idle for ~1.5s
+            # Once generation started, complete when:
+            # 1. Stop button is gone and idle for ~0.9s
+            # 2. OR idle for ~1.8s regardless of stop-button state
             if saw_generation_start and last_length > 0:
                 if not has_stop_btn and idle_ticks > 6:
                     break
