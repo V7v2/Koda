@@ -78,6 +78,26 @@ function initDemoState() {
     });
   }
 
+  // Ensure default zero-cost Perplexity mirror account is active
+  if (!savedAccounts.some(a => a.providerId === "perplexity")) {
+    savedAccounts.unshift({
+      id: "acct_perplexity_free",
+      provider: "perplexity",
+      providerId: "perplexity",
+      label: "Perplexity AI (Linked App)",
+      email: "demo@koda.ai",
+      accountTier: "Free Demo Engine",
+      authType: "local_bridge",
+      status: "active",
+      providerStatus: "ready",
+      connectionState: "connected_validated",
+      maskedSecret: "zero_cost_mirror_active",
+      statusNote: "Linked App Active (Zero API Key Required)",
+      isPrimary: false,
+      createdAt: new Date().toISOString()
+    });
+  }
+
   _demoState = {
     isWebDemo: true,
     sessionToken: "demo_tok_" + Math.random().toString(36).slice(2, 10),
@@ -227,6 +247,22 @@ function initDemoState() {
           { id: "3.5-flash-lite", name: "3.5 Flash Lite", displayName: "Gemini 3.5 Flash Lite (Linked App)", providerId: "gemini", contextWindow: 1048576 },
           { id: "3.1-pro", name: "3.1 Pro", displayName: "Gemini 3.1 Pro (Linked App)", providerId: "gemini", contextWindow: 2097152 },
           { id: "argon-4", name: "Argon 4", displayName: "Gemini Argon 4 (Linked App)", providerId: "gemini", contextWindow: 2097152 }
+        ]
+      },
+      {
+        id: "perplexity",
+        name: "Perplexity AI (Linked App)",
+        displayName: "Perplexity AI (Linked App)",
+        providerStatus: "active",
+        consumerSubStatus: "Mirrors your active Perplexity AI session",
+        integrationMechanism: "local_bridge",
+        connectionState: "connected_validated",
+        authConfigured: true,
+        endpointHost: "127.0.0.1:8423",
+        implementationMode: "live_http",
+        models: [
+          { id: "sonar", name: "Sonar", displayName: "Perplexity Sonar (Linked App)", providerId: "perplexity", contextWindow: 128000 },
+          { id: "sonar-pro", name: "Sonar Pro", displayName: "Perplexity Sonar Pro (Linked App)", providerId: "perplexity", contextWindow: 200000 }
         ]
       },
       {
@@ -766,6 +802,91 @@ export const kodaAPI = {
       let modId = payload.modelId || "";
       if (provId === "auto" || !provId) {
         provId = "chatgpt";
+      }
+
+      // Perplexity Local Browser Bridge Execution
+      if (provId === "perplexity") {
+        const modelLabel = payload.modelId ? `Perplexity ${payload.modelId} (Linked App)` : "Perplexity AI (Linked App)";
+        if (onMeta) onMeta({ providerId: "perplexity", modelId: modelLabel });
+        try {
+          const check = await fetch("http://127.0.0.1:8423/health", { method: "GET", signal: AbortSignal.timeout(3000) });
+          if (!check.ok) throw new Error("Bridge not responding");
+          
+          const resp = await fetch("http://127.0.0.1:8423/v1/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: payload.modelId || "sonar",
+              messages: [{ role: "user", content: payload.content }]
+            }),
+            signal
+          });
+
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder("utf-8");
+          let streamText = "";
+          let buffer = "";
+
+          let isDone = false;
+          while (!isDone) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith("data:")) continue;
+              const jsonStr = trimmed.slice(5).trim();
+              if (!jsonStr) continue;
+              if (jsonStr === "[DONE]") {
+                isDone = true;
+                break;
+              }
+              try {
+                const parsed = JSON.parse(jsonStr);
+                const delta = parsed.choices?.[0]?.delta?.content;
+                if (delta) {
+                  streamText += delta;
+                  if (onDelta) onDelta(delta);
+                }
+              } catch (_) {}
+            }
+          }
+
+          if (!streamText.trim()) {
+            streamText = "Perplexity AI received your request. (Check your active Perplexity browser window if response was not streamed).";
+            if (onDelta) onDelta(streamText);
+          }
+
+          if (onDone) {
+            onDone({
+              tokens: Math.ceil(streamText.length / 4),
+              latencyMs: 250,
+              assistantMessage: {
+                content: streamText,
+                simulated: false,
+                tokenEstimate: Math.ceil(streamText.length / 4)
+              }
+            });
+          }
+          return;
+        } catch (bridgeErr) {
+          if (signal && signal.aborted) return;
+          console.warn("Perplexity Bridge offline:", bridgeErr.message);
+          const notice = `> ⚡ **Perplexity Bridge Server Offline**\n>\n> To mirror your live Perplexity AI chat directly in Koda, run the local bridge in your terminal:\n> \`\`\`bash\n> python scripts/perplexity_bridge.py\n> \`\`\`\n> Once started, it automatically attaches to your Perplexity session with zero API keys required.`;
+          if (onDelta) onDelta(notice);
+          if (onDone) {
+            onDone({
+              tokens: Math.ceil(notice.length / 4),
+              latencyMs: 100,
+              assistantMessage: { content: notice, simulated: true, tokenEstimate: Math.ceil(notice.length / 4) }
+            });
+          }
+          return;
+        }
       }
 
       // 1. Google Gemini Local Browser Bridge Execution

@@ -199,7 +199,7 @@ function getModelOptionsHTML(s) {
   let diagOptionsHTML = "";
   if (s.providers && s.providers.length > 0) {
     for (const p of s.providers) {
-      const isLinked = p.integrationMechanism === "local_bridge" || p.id === "chatgpt" || p.id === "claude" || p.id === "gemini";
+      const isLinked = p.integrationMechanism === "local_bridge" || p.id === "chatgpt" || p.id === "claude" || p.id === "gemini" || p.id === "perplexity";
       for (const m of (p.models || [])) {
         const val = `${p.id}:${m.id}`;
         const selected = !isAuto && !isDebate && (p.id === activeProv && m.id === activeMod);
@@ -245,6 +245,8 @@ function getModelOptionsHTML(s) {
         <option value="gemini:3.5-flash-lite" title="Mirror your live Gemini session">Gemini 3.5 Flash Lite (Linked App)</option>
         <option value="gemini:3.1-pro" title="Mirror your live Gemini session">Gemini 3.1 Pro (Linked App)</option>
         <option value="gemini:argon-4" title="Mirror your live Gemini session">Gemini Argon 4 (Linked App)</option>
+        <option value="perplexity:sonar" title="Mirror your live Perplexity AI session">Perplexity Sonar (Linked App)</option>
+        <option value="perplexity:sonar-pro" title="Mirror your live Perplexity AI session">Perplexity Sonar Pro (Linked App)</option>
       </optgroup>
       <optgroup label="Local Diagnostics">
         <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>

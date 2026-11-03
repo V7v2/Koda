@@ -195,11 +195,11 @@ body {
 }
 
 /* Accessible focus ring */
-:focus-visible {
+:focus-visible:not(#koda-textarea):not(.composer-textarea):not(.composer-bar *) {
   outline: 2px solid #ffffff;
   outline-offset: 2px;
 }
-[data-theme="light"] :focus-visible {
+[data-theme="light"] :focus-visible:not(#koda-textarea):not(.composer-textarea):not(.composer-bar *) {
   outline: 2px solid #111111;
 }
 #koda-textarea:focus-visible,
@@ -1941,7 +1941,7 @@ optgroup {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-:focus-visible {
+:focus-visible:not(#koda-textarea):not(.composer-textarea):not(.composer-bar *) {
   outline: 2px solid #ffffff !important;
   outline-offset: 2px !important;
 }
