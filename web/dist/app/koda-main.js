@@ -384,6 +384,7 @@ function attachGlobalHandlers(tok) {
     appendMessageToActive(assistantMsg);
     setState({
       conn: "live",
+      scrollAtBottom: true,
       composer: { ...getState().composer, state: "sending" }
     });
     render();

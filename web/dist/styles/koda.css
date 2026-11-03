@@ -195,11 +195,11 @@ body {
 }
 
 /* Accessible focus ring */
-:focus-visible {
+:focus-visible:not(.composer-textarea):not(#koda-textarea):not(.composer-bar):not(.composer-bar *) {
   outline: 2px solid #ffffff;
   outline-offset: 2px;
 }
-[data-theme="light"] :focus-visible {
+[data-theme="light"] :focus-visible:not(.composer-textarea):not(#koda-textarea):not(.composer-bar):not(.composer-bar *) {
   outline: 2px solid #111111;
 }
 
@@ -1171,6 +1171,7 @@ button, input, select, textarea {
 .feed {
   grid-area: feed;
   overflow-y: auto;
+  overflow-anchor: auto;
   padding: var(--space-4) var(--space-6);
   display: flex;
   flex-direction: column;
@@ -1383,16 +1384,35 @@ button, input, select, textarea {
   box-shadow: var(--panel-glow);
   border-radius: var(--radius-panel);
   padding: 8px 12px;
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.composer-textarea {
+.composer-bar:focus-within {
+  border-color: rgba(255, 255, 255, 0.38) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 4px 20px rgba(0, 0, 0, 0.4) !important;
+}
+
+[data-theme="light"] .composer-bar:focus-within {
+  border-color: rgba(0, 0, 0, 0.35) !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.08) !important;
+}
+
+.composer-textarea,
+.composer-textarea:focus,
+.composer-textarea:focus-visible,
+#koda-textarea,
+#koda-textarea:focus,
+#koda-textarea:focus-visible {
   flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
   color: var(--text);
   font-family: var(--font-body);
   font-size: 15px;
+  line-height: 1.5;
   resize: none;
   min-height: 24px;
   max-height: 120px;
@@ -1915,7 +1935,7 @@ optgroup {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-:focus-visible {
+:focus-visible:not(.composer-textarea):not(#koda-textarea):not(.composer-bar):not(.composer-bar *) {
   outline: 2px solid #ffffff !important;
   outline-offset: 2px !important;
 }

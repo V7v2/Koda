@@ -1664,13 +1664,55 @@ function _patchFeed(s) {
   }
 
   const messages = conv.messages || [];
-  const existingCards = feed.querySelectorAll("[data-msg-id]");
-  if (existingCards.length !== messages.length) {
+  const realMessages = messages.filter(m => m.role === "user" || (m.role === "assistant" && m.providerId !== "koda" && m.modelId !== "koda-system" && m.id !== "msg_welcome01" && m.id !== "msg_demo_1"));
+
+  const inner = feed.querySelector(".feed__inner");
+  if (!inner) {
     _rebuildFeedInner(s);
     return;
   }
-  for (const m of messages) {
-    const existing = feed.querySelector(`[data-msg-id="${m.id}"]`);
+
+  const hero = inner.querySelector(".home-hero");
+  if (realMessages.length === 0) {
+    if (!hero) {
+      _rebuildFeedInner(s);
+    }
+    return;
+  }
+
+  // Clear home hero once messages exist
+  if (hero) {
+    hero.remove();
+  }
+
+  const existingCards = inner.querySelectorAll("[data-msg-id]");
+
+  // Smooth append for new messages without touching prior nodes or scrolling to top
+  if (existingCards.length < realMessages.length) {
+    const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
+    const newMessages = realMessages.slice(existingCards.length);
+    for (const m of newMessages) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderConversationMessage(m);
+      if (tmp.firstElementChild) {
+        inner.appendChild(tmp.firstElementChild);
+      }
+    }
+    if (wasAtBottom || s.scrollAtBottom) {
+      feed.scrollTop = feed.scrollHeight;
+    }
+    return;
+  }
+
+  // If cards count decreased, rebuild inner
+  if (existingCards.length > realMessages.length) {
+    _rebuildFeedInner(s);
+    return;
+  }
+
+  // In-place update for message content/streaming
+  for (const m of realMessages) {
+    const existing = inner.querySelector(`[data-msg-id="${m.id}"]`);
     if (!existing) {
       _rebuildFeedInner(s);
       return;
@@ -1734,7 +1776,33 @@ function _patchFeedRounds(s) {
 function _rebuildFeedInner(s) {
   const feed = document.getElementById("koda-feed");
   if (!feed) return;
-  feed.outerHTML = renderFeed(s);
+
+  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
+  feed.dataset.convId = conv?.id || "";
+
+  const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
+  const prevScrollTop = feed.scrollTop;
+  const prevScrollHeight = feed.scrollHeight;
+
+  const temp = document.createElement("div");
+  temp.innerHTML = renderFeed(s);
+  const newFeed = temp.firstElementChild;
+  if (!newFeed) return;
+
+  const inner = feed.querySelector(".feed__inner");
+  const newInner = newFeed.querySelector(".feed__inner");
+
+  if (inner && newInner) {
+    inner.innerHTML = newInner.innerHTML;
+  } else {
+    feed.innerHTML = newFeed.innerHTML;
+  }
+
+  if (wasAtBottom || s.scrollAtBottom) {
+    feed.scrollTop = feed.scrollHeight;
+  } else {
+    feed.scrollTop = Math.max(0, prevScrollTop + (feed.scrollHeight - prevScrollHeight));
+  }
 }
 
 function _patchConsensus(s) {
@@ -1868,14 +1936,24 @@ export function attachEventListeners(root, initialState) {
     }
   });
 
-  // Scroll monitoring
+  // Scroll monitoring (debounced state update, passive & captured)
+  const onFeedScroll = (targetFeed) => {
+    if (!targetFeed) return;
+    const atBottom = targetFeed.scrollHeight - targetFeed.scrollTop - targetFeed.clientHeight < 80;
+    if (getState().scrollAtBottom !== atBottom) {
+      setState({ scrollAtBottom: atBottom });
+    }
+  };
+
   const feed = root.querySelector("#koda-feed");
   if (feed) {
-    feed.addEventListener("scroll", () => {
-      const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
-      setState({ scrollAtBottom: atBottom });
-    });
+    feed.addEventListener("scroll", () => onFeedScroll(feed), { passive: true });
   }
+  root.addEventListener("scroll", (e) => {
+    if (e.target && e.target.id === "koda-feed") {
+      onFeedScroll(e.target);
+    }
+  }, { capture: true, passive: true });
 
   // Composer auto-grow
   root.addEventListener("input", (e) => {
