@@ -98,26 +98,6 @@ function initDemoState() {
     });
   }
 
-  // Ensure default zero-cost DeepSeek mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "deepseek")) {
-    savedAccounts.unshift({
-      id: "acct_deepseek_free",
-      provider: "deepseek",
-      providerId: "deepseek",
-      label: "DeepSeek (Linked App)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
-
   _demoState = {
     isWebDemo: true,
     sessionToken: "demo_tok_" + Math.random().toString(36).slice(2, 10),
@@ -283,22 +263,6 @@ function initDemoState() {
         models: [
           { id: "sonar", name: "Sonar", displayName: "Perplexity Sonar (Linked App)", providerId: "perplexity", contextWindow: 128000 },
           { id: "sonar-pro", name: "Sonar Pro", displayName: "Perplexity Sonar Pro (Linked App)", providerId: "perplexity", contextWindow: 200000 }
-        ]
-      },
-      {
-        id: "deepseek",
-        name: "DeepSeek (Linked App)",
-        displayName: "DeepSeek (Linked App)",
-        providerStatus: "active",
-        consumerSubStatus: "Mirrors your active DeepSeek session",
-        integrationMechanism: "local_bridge",
-        connectionState: "connected_validated",
-        authConfigured: true,
-        endpointHost: "127.0.0.1:8424",
-        implementationMode: "live_http",
-        models: [
-          { id: "deepseek-chat", name: "DeepSeek-V3", displayName: "DeepSeek-V3 (Linked App)", providerId: "deepseek", contextWindow: 65536 },
-          { id: "deepseek-reasoner", name: "DeepSeek-R1", displayName: "DeepSeek-R1 (Linked App)", providerId: "deepseek", contextWindow: 65536 }
         ]
       },
       {
@@ -838,91 +802,6 @@ export const kodaAPI = {
       let modId = payload.modelId || "";
       if (provId === "auto" || !provId) {
         provId = "chatgpt";
-      }
-
-      // DeepSeek Local Browser Bridge Execution
-      if (provId === "deepseek") {
-        const modelLabel = payload.modelId === "deepseek-reasoner" ? "DeepSeek-R1 (Linked App)" : "DeepSeek-V3 (Linked App)";
-        if (onMeta) onMeta({ providerId: "deepseek", modelId: modelLabel });
-        try {
-          const check = await fetch("http://127.0.0.1:8424/health", { method: "GET", signal: AbortSignal.timeout(3000) });
-          if (!check.ok) throw new Error("Bridge not responding");
-          
-          const resp = await fetch("http://127.0.0.1:8424/v1/chat/completions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              model: payload.modelId || "deepseek-chat",
-              messages: [{ role: "user", content: payload.content }]
-            }),
-            signal
-          });
-
-          if (!resp.ok) throw new Error("HTTP " + resp.status);
-
-          const reader = resp.body.getReader();
-          const decoder = new TextDecoder("utf-8");
-          let streamText = "";
-          let buffer = "";
-
-          let isDone = false;
-          while (!isDone) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop();
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith("data:")) continue;
-              const jsonStr = trimmed.slice(5).trim();
-              if (!jsonStr) continue;
-              if (jsonStr === "[DONE]") {
-                isDone = true;
-                break;
-              }
-              try {
-                const parsed = JSON.parse(jsonStr);
-                const delta = parsed.choices?.[0]?.delta?.content;
-                if (delta) {
-                  streamText += delta;
-                  if (onDelta) onDelta(delta);
-                }
-              } catch (_) {}
-            }
-          }
-
-          if (!streamText.trim()) {
-            streamText = "DeepSeek received your request. (Check your active DeepSeek browser window if response was not streamed).";
-            if (onDelta) onDelta(streamText);
-          }
-
-          if (onDone) {
-            onDone({
-              tokens: Math.ceil(streamText.length / 4),
-              latencyMs: 250,
-              assistantMessage: {
-                content: streamText,
-                simulated: false,
-                tokenEstimate: Math.ceil(streamText.length / 4)
-              }
-            });
-          }
-          return;
-        } catch (bridgeErr) {
-          if (signal && signal.aborted) return;
-          console.warn("DeepSeek Bridge offline:", bridgeErr.message);
-          const notice = `> ⚡ **DeepSeek Bridge Server Offline**\n>\n> To mirror your live DeepSeek chat directly in Koda, run the local bridge in your terminal:\n> \`\`\`bash\n> python scripts/deepseek_bridge.py\n> \`\`\`\n> Once started, it automatically attaches to your DeepSeek session with zero API keys required.`;
-          if (onDelta) onDelta(notice);
-          if (onDone) {
-            onDone({
-              tokens: Math.ceil(notice.length / 4),
-              latencyMs: 100,
-              assistantMessage: { content: notice, simulated: true, tokenEstimate: Math.ceil(notice.length / 4) }
-            });
-          }
-          return;
-        }
       }
 
       // Perplexity Local Browser Bridge Execution
