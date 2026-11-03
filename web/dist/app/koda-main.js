@@ -435,6 +435,17 @@ function attachGlobalHandlers(tok) {
             render();
             autoScroll();
           },
+          onStepDelta: (step, chunk, fullText) => {
+            const wf = assistantMsg.orchestrationWorkflow;
+            if (wf) {
+              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
+              if (idx !== -1) {
+                wf.steps[idx].content = fullText;
+              }
+            }
+            render();
+            autoScroll();
+          },
           onStepDone: (step, content) => {
             const wf = assistantMsg.orchestrationWorkflow;
             if (wf) {

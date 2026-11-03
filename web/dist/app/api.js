@@ -797,7 +797,14 @@ export const kodaAPI = {
     if (onDone) onDone();
   },
 
-  async streamMessage(convId, payload, { onMeta, onDelta, onDone, onError }, signal) {
+  async streamMessage(convId, payload, callbacks = {}, signal) {
+    if (typeof convId === "object" && convId !== null) {
+      signal = callbacks;
+      callbacks = payload || {};
+      payload = convId;
+      convId = "conv_auto";
+    }
+    const { onMeta, onDelta, onDone, onError } = callbacks || {};
     if (_isWebDemo) {
       let provId = payload.providerId || "chatgpt";
       let modId = payload.modelId || "";

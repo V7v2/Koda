@@ -2,9 +2,16 @@ import { KodaOrchestrator } from "../web/dist/app/orchestrator.js";
 
 // Mock API for testing router and workflow graph
 const mockApi = {
-  streamMessage: async (req, cb) => {
-    cb.onDelta(`[${req.providerId.toUpperCase()} SIMULATED OUTPUT for: ${req.content.slice(0, 40)}...]`);
-    cb.onDone({ assistantMessage: { content: `Completed work by ${req.providerId}` } });
+  streamMessage: async (convId, req, cb) => {
+    // Handle both 2-arg (payload, cb) and 3-arg (convId, payload, cb) signatures
+    const payload = (typeof convId === "object" && convId !== null) ? convId : req;
+    const callbacks = (typeof convId === "object" && convId !== null) ? req : cb;
+    if (callbacks?.onDelta) {
+      callbacks.onDelta(`[${(payload.providerId || "agent").toUpperCase()} SIMULATED OUTPUT for: ${(payload.content || "").slice(0, 40)}...]`);
+    }
+    if (callbacks?.onDone) {
+      callbacks.onDone({ assistantMessage: { content: `Completed work by ${payload.providerId || "agent"}` } });
+    }
   }
 };
 

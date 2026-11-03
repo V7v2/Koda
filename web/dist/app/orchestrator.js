@@ -452,6 +452,7 @@ Respond with a strictly valid JSON object following this schema:
         let stepText = "";
         await new Promise((resolve, reject) => {
           this.api.streamMessage(
+            workflowId,
             {
               providerId: step.providerId,
               modelId: step.modelId,
@@ -484,8 +485,12 @@ Respond with a strictly valid JSON object following this schema:
                 if (onStepDone) onStepDone(step, finalContent);
                 resolve();
               },
-              signal: callbacks.signal
-            }
+              onError: (errData) => {
+                const errMsg = errData?.error || "Step generation failed";
+                reject(new Error(errMsg));
+              }
+            },
+            callbacks.signal
           ).catch(reject);
         });
       }

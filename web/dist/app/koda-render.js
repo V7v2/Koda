@@ -482,16 +482,28 @@ function renderConversationMessage(m) {
       }
 
       let artifactHTML = "";
-      if (step.content && isDone) {
-        const preview = step.content.length > 220 ? step.content.slice(0, 220) + "…" : step.content;
-        artifactHTML = `
-          <div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);font-size:12px;color:var(--text-muted);">
-            <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:#94a3b8;margin-bottom:4px;font-weight:600;">
-              📦 Artifact: ${esc(step.outputArtifactKey || "deliverable")}
+      if (step.content) {
+        if (isDone) {
+          const preview = step.content.length > 250 ? step.content.slice(0, 250) + "…" : step.content;
+          artifactHTML = `
+            <div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);font-size:12px;color:var(--text-muted);">
+              <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:#94a3b8;margin-bottom:4px;font-weight:600;">
+                📦 Artifact: ${esc(step.outputArtifactKey || "deliverable")}
+              </div>
+              <div style="font-family:monospace;white-space:pre-wrap;font-size:11px;color:#cbd5e1;">${esc(preview)}</div>
             </div>
-            <div style="font-family:monospace;white-space:pre-wrap;font-size:11px;color:#cbd5e1;">${esc(preview)}</div>
-          </div>
-        `;
+          `;
+        } else if (isCurrent && wf.state === "RUNNING") {
+          const preview = step.content.length > 200 ? "…" + step.content.slice(-200) : step.content;
+          artifactHTML = `
+            <div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.2);font-size:12px;">
+              <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.04em;color:#60a5fa;margin-bottom:4px;font-weight:600;display:flex;align-items:center;gap:6px;">
+                <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#60a5fa;"></span> Streaming Deliverable...
+              </div>
+              <div style="font-family:monospace;white-space:pre-wrap;font-size:11px;color:#cbd5e1;">${esc(preview)}<span class="caret" style="display:inline-block;width:2px;height:1em;background:#60a5fa;margin-left:2px;vertical-align:text-bottom;"></span></div>
+            </div>
+          `;
+        }
       }
 
       return `
