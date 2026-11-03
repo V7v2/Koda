@@ -166,12 +166,6 @@ async def ask_gemini(prompt, model_id, is_new_chat, delta_callback):
             await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded")
             await asyncio.sleep(2)
 
-        # If this is a new chat, start fresh in Gemini
-        if is_new_chat and page.url.rstrip("/") != "https://gemini.google.com/app":
-            print("[*] Starting fresh Gemini session for new chat...", flush=True)
-            await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
-            await asyncio.sleep(1.5)
-
         # Ensure correct model is active
         await switch_model(page, model_id)
 
@@ -350,6 +344,22 @@ class HTTPHandler(BaseHTTPRequestHandler):
                         print(f"[!] Error in /open handler: {e}", flush=True)
                 asyncio.run_coroutine_threadsafe(_bring(), state.loop)
             body = b'{"status": "opened"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/new" or path == "/reset":
+            if state.loop and state.page:
+                async def _reset():
+                    try:
+                        await state.page.goto("https://gemini.google.com/app", wait_until="domcontentloaded")
+                    except Exception as e:
+                        print(f"[!] Error in /new handler: {e}", flush=True)
+                asyncio.run_coroutine_threadsafe(_reset(), state.loop)
+            body = b'{"status": "new_chat_started"}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Access-Control-Allow-Origin", "*")
