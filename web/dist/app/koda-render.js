@@ -1093,6 +1093,7 @@ function renderComposer(s) {
         placeholder="Ask Koda"
         rows="1"
         aria-label="Message input"
+        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;"
       >${esc(c.draft || "")}</textarea>
 
       <button

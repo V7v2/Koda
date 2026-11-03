@@ -195,12 +195,18 @@ body {
 }
 
 /* Accessible focus ring */
-:focus-visible:not(.composer-textarea):not(#koda-textarea):not(.composer-bar):not(.composer-bar *) {
+:focus-visible {
   outline: 2px solid #ffffff;
   outline-offset: 2px;
 }
-[data-theme="light"] :focus-visible:not(.composer-textarea):not(#koda-textarea):not(.composer-bar):not(.composer-bar *) {
+[data-theme="light"] :focus-visible {
   outline: 2px solid #111111;
+}
+#koda-textarea:focus-visible,
+.composer-textarea:focus-visible,
+.composer-bar textarea:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
 }
 
 a {
@@ -1935,9 +1941,18 @@ optgroup {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-:focus-visible:not(.composer-textarea):not(#koda-textarea):not(.composer-bar):not(.composer-bar *) {
+:focus-visible {
   outline: 2px solid #ffffff !important;
   outline-offset: 2px !important;
+}
+#koda-textarea:focus,
+#koda-textarea:focus-visible,
+.composer-textarea:focus,
+.composer-textarea:focus-visible,
+.composer-bar textarea:focus,
+.composer-bar textarea:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
 }
 
 /* Thin custom scrollbars */
@@ -2244,4 +2259,31 @@ optgroup {
 
 .legal-links-row a:hover {
   color: var(--text);
+}
+
+/* ==========================================================================
+   COMPOSER TEXTAREA SEAMLESS FOCUS (ELIMINATES WHITE FOCUS BOX PERMANENTLY)
+   ========================================================================== */
+#koda-textarea,
+#koda-textarea:focus,
+#koda-textarea:focus-visible,
+#koda-textarea:active,
+textarea.composer-textarea,
+textarea.composer-textarea:focus,
+textarea.composer-textarea:focus-visible,
+textarea.composer-textarea:active,
+.composer-bar textarea,
+.composer-bar textarea:focus,
+.composer-bar textarea:focus-visible,
+.composer-bar textarea:active {
+  outline: none !important;
+  outline-width: 0 !important;
+  outline-style: none !important;
+  outline-color: transparent !important;
+  outline-offset: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  -webkit-box-shadow: none !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
 }
