@@ -1164,27 +1164,40 @@ export const kodaAPI = {
       let reply = "";
 
       if (cleanPrompt === "hello" || cleanPrompt === "hi" || cleanPrompt === "hey" || cleanPrompt.startsWith("hello") || cleanPrompt.startsWith("hi ") || cleanPrompt.startsWith("hey ")) {
-        reply = "Hey! Welcome to **Koda Unified AI Workspace**.\n\nI am the built-in **Diagnostic Sandbox Engine**. I operate completely offline with zero external cloud dependencies.\n\nHere are three high-impact flows you can demonstrate right now:\n\n1. **Multi-Model Consensus**: Toggle **ENGINE: DEBATE** in the router above to see Gemini and Claude collaborate and critique.\n2. **Permission-Gated Tools**: Open the **Inspector → Tools tab** and click *⚡ Trigger Tool Gate* to test human-in-the-loop agent safety.\n3. **Context Injection**: Check the **Inspector → Context tab** to see how active memory notes are injected into turns.\n\nWhat would you like to explore first?";
-      } else if (cleanPrompt.includes("architecture") || cleanPrompt.includes("what is koda") || cleanPrompt.includes("who are you") || cleanPrompt.includes("how does koda work") || cleanPrompt.includes("system design")) {
-        reply = `### Koda Genesis Local Architecture
+        reply = "YOOO 🧭 🔥 Welcome to **Koda**!\n\nI'm your **Unified Multi-Agent AI Workspace** — designed so you never have to manually juggle separate tabs, copy-paste prompts, or transfer files between AI services again.\n\nHere's what you can do right now:\n\n1. **Auto Multi-Agent Orchestration**: Give me a complex request (e.g., *\"Generate a promotional video, design a website around it, and build the website\"*) and watch the specialist team collaborate live!\n2. **Direct Specialist Chat**: Pick **ChatGPT**, **Claude**, **Gemini**, or **Perplexity** from the model dropdown in the input bar to talk with them directly.\n3. **Smart Artifact Passing**: Every specialist hands off their work (scripts, design tokens, code) directly to the next agent in the pipeline.\n\nWhat are you looking to build or explore today?";
+      } else if (cleanPrompt.includes("architecture") || cleanPrompt.includes("what is koda") || cleanPrompt.includes("who are you") || cleanPrompt.includes("how does koda work") || cleanPrompt.includes("system design") || cleanPrompt.includes("who r u") || cleanPrompt.includes("what are you")) {
+        reply = `YOOO 🧭 🔥 I'm **Koda** — your unified multi-agent AI workspace!
 
-Koda is engineered as an autonomous multi-model operating environment built upon four foundational pillars:
+Instead of being just another standalone chatbot, I act as an **AI Orchestration Engine** that coordinates the world's best specialized AI providers to solve your tasks end-to-end. You never have to switch tabs, copy prompts, or transfer assets by hand.
 
-1. **Multi-Model Consensus Engine**: Dispatches complex tasks simultaneously to distinct frontier architectures (e.g. Gemini 2.5 Pro + Claude 3.5 Sonnet) for peer critique and synthesized consensus.
-2. **Bounded Agent Runtime**: Consequential tools (\`workspace_write\`, system execution) cannot run autonomously; they emit structured \`ToolApprovalRequest\` records requiring operator authorization.
-3. **Contextual Token Memory**: Active project context items (memory notes, architecture pins, schema definitions) are injected into the system prompt of every turn.
-4. **Local Encrypted Vault**: API credentials reside in AES-256-GCM encrypted local storage with strict zero-client exposure.
+---
 
-\`\`\`go
-// Core runtime execution boundary
-type Runtime struct {
-    store     *store.Store
-    loopGuard *LoopGuard
-    policy    SecurityPolicy
-}
-\`\`\`
+### Koda — Complete Workspace Blueprint
 
-*⚡ Executed by Koda Diagnostic Sandbox · Deterministic Verification Mode*`;
+#### 1. The Specialist Team \`[AI Network]\`
+| Specialist | Superpower | Preferred Tasks |
+| :--- | :--- | :--- |
+| **Google Gemini** | Video & Multimodal | Cinematic video scripts, storyboard concepts, 3D visual direction |
+| **Anthropic Claude** | Design & UI/UX | Visual design systems, layout architecture, typography, wireframes |
+| **OpenAI ChatGPT** | Code & Engineering | Production-ready full-stack code, debugging, backend APIs, logic |
+| **Perplexity AI** | Live Web & Search | Real-time web discovery, live facts, and verified citations |
+
+---
+
+#### 2. How To Use Koda \`[Quickstart]\`
+
+- **Automatic Multi-Agent Mode** \`[Recommended]\`:
+  Keep the bottom-left dropdown set to **Auto: Koda chooses**. Submit a multi-part prompt like:
+  > *"Generate a promotional video, design a website around it, and build the website."*
+  
+  Koda breaks down the prompt into a task graph, coordinates **Gemini $\\rightarrow$ Claude $\\rightarrow$ ChatGPT**, transfers intermediate deliverables automatically, and presents you with one finished deliverable.
+
+- **Direct Model Selection**:
+  Click the model dropdown in the composer bar to chat directly with any linked provider (**ChatGPT**, **Claude**, **Gemini**, or **Perplexity**).
+
+---
+
+Ready to test it out? Type any multi-step goal or ask me a question to get started!`;
       } else if (cleanPrompt.includes("debate") || cleanPrompt.includes("consensus") || cleanPrompt.includes("multi-agent") || cleanPrompt.includes("collaboration")) {
         reply = `### Multi-Agent Debate & Consensus Synthesis
 

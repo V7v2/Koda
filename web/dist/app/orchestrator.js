@@ -84,7 +84,7 @@ export class KodaOrchestrator {
 
   /**
    * Intelligently routes and plans a user request.
-   * Tries local Ollama (~1B model) first; falls back deterministically to rule-based classification.
+   * Tries high-speed Groq decision engine first; then local Ollama; falls back deterministically.
    */
   async planRequest(userPrompt, options = {}) {
     const cleanPrompt = (userPrompt || "").trim();
@@ -92,15 +92,78 @@ export class KodaOrchestrator {
       throw new Error("Cannot plan empty prompt");
     }
 
-    // 1. Try local Ollama model if available
-    let plan = await this.tryOllamaPlanning(cleanPrompt, options);
+    // 1. Try Groq fast decision engine (/api/v1/decide)
+    let plan = await this.tryGroqPlanning(cleanPrompt, options);
 
-    // 2. If Ollama is unavailable, engage deterministic routing engine
+    // 2. If Groq is unavailable, try local Ollama model if available
+    if (!plan) {
+      plan = await this.tryOllamaPlanning(cleanPrompt, options);
+    }
+
+    // 3. Fall back deterministically to rule-based classification
     if (!plan) {
       plan = this.deterministicRouteAndPlan(cleanPrompt, options);
     }
 
     return plan;
+  }
+
+  /**
+   * Attempts structured planning via Groq decision endpoint (/api/v1/decide).
+   */
+  async tryGroqPlanning(prompt, options = {}) {
+    try {
+      const resp = await fetch("/api/v1/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, mode: "routing" }),
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (!data.ok || !data.decision) return null;
+
+      const dec = data.decision;
+      const rawSteps = Array.isArray(dec.steps) ? dec.steps : [];
+      const steps = rawSteps.map((st, i) => ({
+        stepId: st.stepId || `step_${i + 1}`,
+        providerId: st.providerId || "chatgpt",
+        modelId: st.providerId === "gemini" ? "flash-3.8" : (st.providerId === "perplexity" ? "sonar" : "linked-app"),
+        taskType: st.taskType || "general",
+        title: st.title || `Step ${i + 1}`,
+        prompt: prompt,
+        dependencies: i === 0 ? [] : [rawSteps[i - 1].stepId || `step_${i}`],
+        outputArtifactKey: st.outputArtifactKey || `artifact_${i + 1}`,
+        requiresApproval: false,
+        rationale: st.rationale || dec.reasoning || "Selected by Groq Decision Engine"
+      }));
+
+      if (steps.length === 0) {
+        steps.push({
+          stepId: "step_primary",
+          providerId: dec.specialist || "chatgpt",
+          modelId: dec.specialist === "gemini" ? "flash-3.8" : (dec.specialist === "perplexity" ? "sonar" : "linked-app"),
+          taskType: "general",
+          title: `Execute with ${(dec.specialist || "AI").toUpperCase()}`,
+          prompt: prompt,
+          dependencies: [],
+          outputArtifactKey: "primary_deliverable",
+          requiresApproval: false,
+          rationale: dec.reasoning || "Selected by Groq Decision Engine"
+        });
+      }
+
+      return {
+        id: "wf_" + Math.random().toString(36).slice(2, 9),
+        routerType: `groq_engine (${data.modelUsed || "llama-3.1-8b-instant"})`,
+        primaryGoal: prompt,
+        isMultiStep: Boolean(dec.isMultiStep && steps.length > 1),
+        summary: dec.summary || "Coordinated multi-agent workflow powered by Groq",
+        steps
+      };
+    } catch (_) {
+      return null;
+    }
   }
 
   /**
