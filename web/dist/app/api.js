@@ -739,7 +739,7 @@ export const kodaAPI = {
     });
   },
 
-  async executePlanStream(payload, { onEvent, onError, onDone }, signal) {
+  async executePlanStream(payload, { onEvent, onError, onDone } = {}, signal) {
     const resp = await fetch(resolveURL("/api/v1/plans/execute"), {
       method: "POST",
       credentials: "include",
@@ -806,8 +806,74 @@ export const kodaAPI = {
     }
     const { onMeta, onDelta, onDone, onError } = callbacks || {};
     if (_isWebDemo) {
-      let provId = payload.providerId || "chatgpt";
+      let provId = payload.providerId || "auto";
       let modId = payload.modelId || "";
+
+      const rawPrompt = (payload.content || "").trim();
+      const lowerPrompt = rawPrompt.toLowerCase();
+      const isIdentity = /^(who\s+are\s+you|who\s+r\s+u|what\s+is\s+koda|what\s+are\s+you|who\s+made\s+you|how\s+do\s+i\s+use\s+koda|how\s+to\s+use\s+koda|how\s+to\s+use|help(\s+me)?)$/i.test(lowerPrompt) ||
+        lowerPrompt.includes("who are you") || lowerPrompt.includes("what is koda") || lowerPrompt.includes("how does koda work");
+
+      // 0. Koda Identity & Workspace Blueprint (Handled natively by Koda Orchestrator)
+      if (provId === "koda-orchestrator" || ((provId === "auto" || !provId) && isIdentity)) {
+        if (onMeta) onMeta({ providerId: "koda-orchestrator", modelId: "Koda AI Orchestration Blueprint" });
+        const blueprintReply = `YOOO 🧭 🔥 I'm **Koda** — your unified multi-agent AI workspace!
+
+Instead of being just another standalone chatbot, I act as an **AI Orchestration Engine** that coordinates the world's best specialized AI providers to solve your tasks end-to-end. You never have to switch tabs, copy prompts, or transfer assets by hand.
+
+---
+
+### Koda — Complete Workspace Blueprint
+
+#### 1. The Specialist Team \`[AI Network]\`
+| Specialist | Superpower | Preferred Tasks |
+| :--- | :--- | :--- |
+| **Anthropic Claude** | Design & UI/UX | Visual design systems, layout architecture, typography, wireframes |
+| **OpenAI ChatGPT** | Code & Engineering | Production-ready full-stack code, debugging, backend APIs, logic |
+| **Google Gemini** | Video & Multimodal | Cinematic video scripts, storyboard concepts, 3D visual direction |
+| **Perplexity AI** | Live Web & Search | Real-time web discovery, live facts, and verified citations |
+
+---
+
+#### 2. How To Use Koda \`[Quickstart]\`
+
+- **Automatic Multi-Agent Mode** \`[Recommended]\`:
+  Keep the bottom-left dropdown set to **Auto: Koda chooses**. Submit a multi-part prompt like:
+  > *"Generate a promotional video, design a website around it, and build the website."*
+  
+  Koda automatically breaks down the prompt into a task graph, coordinates **Gemini → Claude → ChatGPT**, transfers intermediate deliverables directly between agents, and presents you with one finished deliverable.
+
+- **Direct Specialist Chat**:
+  Click the model dropdown in the composer bar to chat directly with any linked provider (**Claude**, **ChatGPT**, **Gemini**, or **Perplexity**).
+
+---
+
+Ready to test it out? Type any multi-step goal or ask me a question to get started!`;
+
+        const words = blueprintReply.split(" ");
+        let fullText = "";
+        for (let i = 0; i < words.length; i++) {
+          if (signal && signal.aborted) break;
+          const chunk = (i === 0 ? "" : " ") + words[i];
+          fullText += chunk;
+          if (onDelta) onDelta(chunk);
+          await new Promise(r => setTimeout(r, 18));
+        }
+
+        if (onDone) {
+          onDone({
+            tokens: Math.ceil(fullText.length / 4),
+            latencyMs: 120,
+            assistantMessage: {
+              content: fullText,
+              simulated: false,
+              tokenEstimate: Math.ceil(fullText.length / 4)
+            }
+          });
+        }
+        return;
+      }
+
       if (provId === "auto" || !provId) {
         provId = "chatgpt";
       }
@@ -983,7 +1049,7 @@ export const kodaAPI = {
       }
 
       // ChatGPT Local Browser Bridge Execution
-      if (provId === "chatgpt" || (provId !== "claude" && modId === "linked-app")) {
+      if (provId === "chatgpt") {
         if (onMeta) onMeta({ providerId: "chatgpt", modelId: "ChatGPT (Linked App)" });
         try {
           const check = await fetch("http://127.0.0.1:8420/health", { method: "GET", signal: AbortSignal.timeout(3000) });

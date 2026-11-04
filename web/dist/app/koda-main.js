@@ -318,20 +318,23 @@ function attachGlobalHandlers(tok) {
     }
 
     // Standard Single-Conversation Flow
-    let provId = e.detail?.providerId || s.selectedProviderId;
-    let modId = e.detail?.modelId || s.selectedModelId;
+    const isAutoMode = (s.router && s.router.mode === "auto") || (s.selectedProviderId === "auto") || (!s.selectedProviderId);
+    let provId = e.detail?.providerId || s.selectedProviderId || "auto";
+    let modId = e.detail?.modelId || s.selectedModelId || "auto";
 
-    if (provId === "koda-sandbox") {
-      modId = modId || "koda-diagnostic-v1";
-    } else if (s.router.mode === "auto" || !provId) {
-      const activeCloud = (s.providers || []).find(p => (p.authConfigured || p.connectionState === "connected" || p.connectionState === "connected_validated") && p.id !== "koda-sandbox");
-      if (activeCloud) {
-        provId = activeCloud.id;
-        modId = (activeCloud.models && activeCloud.models[0]?.id) || "";
+    const cleanPrompt = (prompt || "").trim().toLowerCase();
+    const isIdentityPrompt = /^(who\s+are\s+you|who\s+r\s+u|what\s+is\s+koda|what\s+are\s+you|who\s+made\s+you|how\s+do\s+i\s+use\s+koda|how\s+to\s+use\s+koda|how\s+to\s+use|help(\s+me)?)$/i.test(cleanPrompt) || cleanPrompt.includes("who are you") || cleanPrompt.includes("what is koda");
+
+    if (isAutoMode) {
+      if (isIdentityPrompt) {
+        provId = "koda-orchestrator";
+        modId = "blueprint";
       } else {
         provId = "auto";
-        modId = "";
+        modId = "auto";
       }
+    } else if (provId === "koda-sandbox") {
+      modId = modId || "koda-diagnostic-v1";
     }
 
     let activeConv = getActiveConversation();
@@ -503,7 +506,7 @@ function attachGlobalHandlers(tok) {
       return;
     }
 
-    if (plan && plan.steps.length > 0) {
+    if (isAutoMode && !isIdentityPrompt && plan && plan.steps && plan.steps.length > 0) {
       provId = plan.steps[0].providerId;
       modId = plan.steps[0].modelId;
     }

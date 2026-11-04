@@ -449,6 +449,6 @@ export function openSplitConsensusMock(dispatch) {
     { delay: 2200,ev: { type: "done", session_id: "split-1" } },
   ];
   let closed = false;
-  const timers = script.map(({ delay, ev }) => setTimeout(() => { if (!closed) dispatch(ev); }, delay));
+  const timers = (script || []).filter(Boolean).map((item) => setTimeout(() => { if (!closed && item && item.ev) dispatch(item.ev); }, (item && item.delay) || 0));
   return () => { closed = true; timers.forEach(clearTimeout); };
 }

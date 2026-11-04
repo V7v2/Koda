@@ -462,7 +462,7 @@ Respond with a strictly valid JSON object following this schema:
    * Executes a multi-agent workflow DAG with artifact handoffs and approval gates.
    */
   async executeWorkflow(plan, callbacks = {}) {
-    const { onStepStart, onStepDelta, onStepDone, onStepRequiresApproval, onWorkflowDone, onWorkflowError } = callbacks;
+    const { onStepStart, onStepDelta, onStepDone, onStepRequiresApproval, onWorkflowDone, onWorkflowError } = callbacks || {};
     const workflowId = plan.id;
     const workflow = {
       plan,
