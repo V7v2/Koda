@@ -107,13 +107,13 @@
   color-scheme: light;
   --bg: #ffffff;
   --text: #111113;
-  --text-muted: #595f69;
-  --line: rgba(0, 0, 0, 0.1);
+  --text-muted: #3d434f;
+  --line: rgba(0, 0, 0, 0.12);
   --panel: #ffffff;
   --panel-border: rgba(0, 0, 0, 0.14);
   --panel-glow: 0 4px 20px rgba(0, 0, 0, 0.05);
   --panel-text: #111113;
-  --panel-muted: #595f69;
+  --panel-muted: #3d434f;
 
   --user-msg-bg: #f2f3f5;
   --user-msg-border: rgba(0, 0, 0, 0.12);
@@ -137,13 +137,13 @@
     color-scheme: light;
     --bg: #ffffff;
     --text: #111113;
-    --text-muted: #595f69;
-    --line: rgba(0, 0, 0, 0.1);
+    --text-muted: #3d434f;
+    --line: rgba(0, 0, 0, 0.12);
     --panel: #ffffff;
     --panel-border: rgba(0, 0, 0, 0.14);
     --panel-glow: 0 4px 20px rgba(0, 0, 0, 0.05);
     --panel-text: #111113;
-    --panel-muted: #595f69;
+    --panel-muted: #3d434f;
 
     --user-msg-bg: #f2f3f5;
     --user-msg-border: rgba(0, 0, 0, 0.12);
@@ -344,18 +344,18 @@ button, input, select, textarea {
 }
 
 .status-dot--pending {
-  background: #ffffff;
+  background: var(--text);
   animation: pulse-dot 1.8s infinite ease-in-out;
 }
 
 .status-dot--approved,
 .status-dot--done {
-  background: #ffffff;
+  background: var(--text);
 }
 
 .status-dot--rejected,
 .status-dot--error {
-  border: 1.5px solid #ffffff;
+  border: 1.5px solid var(--text);
   background: transparent;
 }
 
@@ -375,12 +375,40 @@ button, input, select, textarea {
    -------------------------------------------------------------------------- */
 .panel {
   background-color: var(--panel);
-  color: #e7e9ee;
+  color: var(--panel-text, var(--text));
   border: 1px solid var(--panel-border);
   box-shadow: var(--panel-glow);
   border-radius: var(--radius-panel);
   padding: 24px;
   position: relative;
+}
+
+[data-theme="light"] .panel,
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .panel {
+    color: #111113;
+  }
+}
+
+[data-theme="light"] .panel h1,
+[data-theme="light"] .panel h2,
+[data-theme="light"] .panel h3,
+[data-theme="light"] .panel h4,
+[data-theme="light"] .panel .type-h2,
+[data-theme="light"] .panel .type-display,
+[data-theme="light"] .panel .type-small,
+[data-theme="light"] .panel .type-data,
+[data-theme="light"] .panel ul li,
+[data-theme="light"] .panel div,
+[data-theme="light"] .panel p {
+  color: #111113;
+}
+
+[data-theme="light"] .panel .text-muted,
+[data-theme="light"] .panel .type-small.text-muted,
+[data-theme="light"] .panel .type-data.text-muted,
+[data-theme="light"] .panel .type-body.text-muted {
+  color: #3d434f !important;
 }
 
 .panel-header {
@@ -389,7 +417,7 @@ button, input, select, textarea {
   justify-content: space-between;
   margin-bottom: var(--space-2);
   padding-bottom: var(--space-1);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--line);
 }
 
 /* --------------------------------------------------------------------------
@@ -488,15 +516,27 @@ button, input, select, textarea {
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
+[data-theme="light"] .chip {
+  background-color: #f2f3f5;
+  color: #111113;
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
 .chip--filter {
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .chip--filter.is-active {
   background-color: #ffffff;
   color: #000000;
   border-color: #ffffff;
+}
+
+[data-theme="light"] .chip--filter.is-active {
+  background-color: #111113;
+  color: #ffffff;
+  border-color: #111113;
 }
 
 .link-text {
@@ -651,7 +691,7 @@ button, input, select, textarea {
 .site-footer__form .input {
   background: var(--panel);
   border: 1px solid var(--panel-border);
-  color: #ffffff;
+  color: var(--text);
   padding: 10px 14px;
   border-radius: var(--radius-btn);
   font-size: 14px;
@@ -779,13 +819,14 @@ button, input, select, textarea {
   font-weight: 600;
   color: var(--text-muted);
   padding: 12px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid var(--line);
 }
 
 .ledger-table td {
   padding: 14px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--line);
   font-size: 14.5px;
+  color: var(--text);
 }
 
 .table-filter-bar {
