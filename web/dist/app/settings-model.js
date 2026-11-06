@@ -4,9 +4,9 @@ export const DEFAULT_SETTINGS = {
   // ── 1. Account & Profile ───────────────────────────────────────────────────
   account: {
     avatarUrl: "",
-    displayName: "Workspace Operator",
-    username: "operator",
-    email: "operator@koda.local",
+    displayName: "Guest",
+    username: "guest",
+    email: "",
     createdAt: "2026-10-15T00:00:00.000Z",
     loginMethod: "local_session", // "local_session" | "google_oidc" | "email"
     googleConnected: false,
@@ -183,6 +183,17 @@ export function validateSettings(settings) {
   const merged = {};
   for (const [key, sectionDefaults] of Object.entries(DEFAULT_SETTINGS)) {
     merged[key] = { ...sectionDefaults, ...(settings[key] || {}) };
+  }
+  if (merged.account) {
+    if (merged.account.email === "operator@koda.local") {
+      merged.account.email = "";
+    }
+    if (!merged.account.googleConnected && (merged.account.displayName === "Workspace Operator" || !merged.account.displayName)) {
+      merged.account.displayName = "Guest";
+    }
+    if (!merged.account.googleConnected && merged.account.username === "operator") {
+      merged.account.username = "guest";
+    }
   }
   return merged;
 }

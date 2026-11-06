@@ -1,7 +1,7 @@
 // settings-main.js — Main application driver for Koda Settings Control Centre
 
-import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js";
-import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261106_logout";
+import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js?v=20261106_auth_top_v2";
+import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261106_auth_top_v2";
 
 let activeSection = "account";
 let searchQuery = "";
@@ -318,8 +318,9 @@ function attachEvents() {
           const settings = getSettings();
           settings.account.googleConnected = false;
           settings.account.googleEmail = "";
-          settings.account.displayName = "Workspace Operator";
-          settings.account.email = "operator@koda.local";
+          settings.account.displayName = "Guest";
+          settings.account.username = "guest";
+          settings.account.email = "";
           settings.account.avatarUrl = "";
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });
@@ -357,8 +358,9 @@ function attachEvents() {
           const settings = getSettings();
           settings.account.googleConnected = false;
           settings.account.googleEmail = "";
-          settings.account.displayName = "Workspace Operator";
-          settings.account.email = "operator@koda.local";
+          settings.account.displayName = "Guest";
+          settings.account.username = "guest";
+          settings.account.email = "";
           settings.account.avatarUrl = "";
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });
@@ -387,8 +389,9 @@ function attachEvents() {
           const settings = getSettings();
           settings.account.googleConnected = false;
           settings.account.googleEmail = "";
-          settings.account.displayName = "Workspace Operator";
-          settings.account.email = "operator@koda.local";
+          settings.account.displayName = "Guest";
+          settings.account.username = "guest";
+          settings.account.email = "";
           settings.account.avatarUrl = "";
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });

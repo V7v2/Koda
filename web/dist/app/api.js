@@ -104,8 +104,8 @@ function initDemoState() {
     sessionToken: "demo_tok_" + Math.random().toString(36).slice(2, 10),
     profile: {
       id: savedUser?.sub ? `user_google_${savedUser.sub}` : "user_web_demo",
-      email: savedUser?.email || "aarancooldki@gmail.com",
-      name: savedUser?.name || "Workspace Operator",
+      email: savedUser?.email || "",
+      name: savedUser?.name || "Guest",
       authStatus: savedUser ? "google_authenticated" : "demo_guest",
       isPrimary: true,
       linkedEmails: savedUser?.email ? [savedUser.email] : [],

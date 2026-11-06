@@ -2353,8 +2353,8 @@ function handleClick(e) {
           googleAuth: { configured: !!s.googleAuth?.configured, authenticated: false, user: null },
           profile: {
             id: "user_local_default",
-            email: "aarancooldki@gmail.com",
-            name: "Workspace Operator",
+            email: "",
+            name: "Guest",
             authStatus: "local_workspace",
             isPrimary: true,
             linkedEmails: [],
