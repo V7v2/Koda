@@ -1,33 +1,107 @@
 {
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/auth/google/login", "destination": "/api/auth/google/login" },
-    { "source": "/auth/google/callback", "destination": "/api/auth/google/callback" },
-    { "source": "/app", "destination": "/app.html" },
-    { "source": "/workspace", "destination": "/app.html" },
-    { "source": "/settings", "destination": "/settings.html" },
-    { "source": "/settings/:section*", "destination": "/settings.html" },
-    { "source": "/states", "destination": "/states.html" },
-    { "source": "/capabilities", "destination": "/capabilities.html" },
-    { "source": "/byoa", "destination": "/byoa.html" },
-    { "source": "/architecture", "destination": "/architecture.html" },
-    { "source": "/pricing", "destination": "/pricing.html" },
-    { "source": "/quickstart", "destination": "/quickstart.html" },
-    { "source": "/auth", "destination": "/auth.html" },
-    { "source": "/privacy", "destination": "/privacy.html" },
-    { "source": "/terms", "destination": "/terms.html" },
-    { "source": "/cookies", "destination": "/cookies.html" },
-    { "source": "/disclaimer", "destination": "/disclaimer.html" },
-    { "source": "/licenses", "destination": "/licenses.html" },
-    { "source": "/accessibility", "destination": "/accessibility.html" }
+    {
+      "source": "/auth/google/login",
+      "destination": "/api/auth/google/login"
+    },
+    {
+      "source": "/auth/google/callback",
+      "destination": "/api/auth/google/callback"
+    },
+    {
+      "source": "/login",
+      "destination": "/api/auth/google/login"
+    },
+    {
+      "source": "/signup",
+      "destination": "/api/auth/google/login"
+    },
+    {
+      "source": "/app",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/workspace",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/settings",
+      "destination": "/settings.html"
+    },
+    {
+      "source": "/settings/:section*",
+      "destination": "/settings.html"
+    },
+    {
+      "source": "/states",
+      "destination": "/states.html"
+    },
+    {
+      "source": "/capabilities",
+      "destination": "/capabilities.html"
+    },
+    {
+      "source": "/byoa",
+      "destination": "/byoa.html"
+    },
+    {
+      "source": "/architecture",
+      "destination": "/architecture.html"
+    },
+    {
+      "source": "/pricing",
+      "destination": "/pricing.html"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/quickstart.html"
+    },
+    {
+      "source": "/auth",
+      "destination": "/auth.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/terms.html"
+    },
+    {
+      "source": "/cookies",
+      "destination": "/cookies.html"
+    },
+    {
+      "source": "/disclaimer",
+      "destination": "/disclaimer.html"
+    },
+    {
+      "source": "/licenses",
+      "destination": "/licenses.html"
+    },
+    {
+      "source": "/accessibility",
+      "destination": "/accessibility.html"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
       ]
     }
   ]
