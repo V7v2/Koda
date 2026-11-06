@@ -215,16 +215,21 @@ function renderAccountSection(s) {
   const acct = s.account || {};
   return `
   <div class="settings-group">
-    <div style="display:flex;align-items:center;gap:18px;margin-bottom:20px;padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;">
-      <div style="width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:var(--text);border:2px solid var(--line);">
-        ${acct.displayName ? acct.displayName.charAt(0) : "O"}
-      </div>
-      <div>
+    <div class="settings-avatar-card" style="display:flex;align-items:center;gap:18px;margin-bottom:20px;padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;">
+      ${acct.avatarUrl ? `
+        <img src="${esc(acct.avatarUrl)}" alt="Avatar" id="profile-avatar-img" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--line);flex-shrink:0;">
+      ` : `
+        <div id="profile-avatar-fallback" style="width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:var(--text);border:2px solid var(--line);flex-shrink:0;">
+          ${esc((acct.displayName || "O").charAt(0).toUpperCase())}
+        </div>
+      `}
+      <div style="flex:1;min-width:0;">
         <div style="font-weight:700;font-size:16px;color:var(--text);">${esc(acct.displayName || "Workspace Operator")}</div>
         <div style="font-size:12px;color:var(--text-muted);font-family:var(--font-mono);">${esc(acct.email)}</div>
-        <div style="display:flex;gap:8px;margin-top:8px;">
-          <button type="button" class="btn btn-secondary" data-action="upload-avatar-click" style="font-size:11px;padding:3px 10px;">Upload Avatar</button>
-          <button type="button" class="btn btn-secondary" data-action="remove-avatar-click" style="font-size:11px;padding:3px 10px;">Remove</button>
+        <div class="settings-avatar-card-actions" style="display:flex;gap:8px;margin-top:8px;">
+          <input type="file" id="avatar-file-input" accept="image/*" style="display:none;" />
+          <button type="button" class="btn btn-secondary" data-action="upload-avatar-click" style="font-size:11px;padding:4px 12px;cursor:pointer;">Upload Avatar</button>
+          <button type="button" class="btn btn-secondary" data-action="remove-avatar-click" style="font-size:11px;padding:4px 10px;cursor:pointer;color:var(--text-muted);">Remove</button>
         </div>
       </div>
     </div>
@@ -257,7 +262,7 @@ function renderAccountSection(s) {
       label: "Google Account Connection",
       helper: "OpenID Connect single sign-on. New users are registered automatically on first sign-in.",
       control: acct.googleConnected
-        ? `<div style="display:flex;align-items:center;gap:8px;"><span class="status-indicator status-indicator--approved"></span><span style="font-size:12px;font-weight:500;">${esc(acct.googleEmail)}</span><button class="btn btn-secondary" data-action="disconnect-google-account" style="font-size:11px;padding:3px 8px;">Disconnect</button></div>`
+        ? `<div style="display:flex;align-items:center;gap:8px;"><span class="status-indicator status-indicator--approved"></span><span style="font-size:12px;font-weight:500;">${esc(acct.googleEmail)}</span><button class="btn btn-secondary" data-action="disconnect-google-account" style="font-size:11px;padding:3px 8px;">Sign Out</button></div>`
         : `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
              <button class="btn btn-primary" data-action="connect-google-account" style="font-size:12px;padding:6px 14px;font-weight:600;display:inline-flex;align-items:center;gap:6px;border-radius:6px;">
                <svg width="13" height="13" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
@@ -1656,13 +1661,17 @@ export function renderSettingsPage(activeSectionId, settings, searchQuery = "") 
       </div>
 
       <!-- User Card -->
-      <div style="padding:16px;border-bottom:1px solid var(--panel-border);display:flex;align-items:center;gap:12px;">
-        <div style="width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:var(--text);border:1.5px solid var(--line);">
-          O
-        </div>
+      <div class="settings-sidebar-usercard" style="padding:16px;border-bottom:1px solid var(--panel-border);display:flex;align-items:center;gap:12px;">
+        ${s.account?.avatarUrl ? `
+          <img src="${esc(s.account.avatarUrl)}" alt="Avatar" style="width:38px;height:38px;border-radius:50%;object-fit:cover;border:1.5px solid var(--line);flex-shrink:0;">
+        ` : `
+          <div style="width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:var(--text);border:1.5px solid var(--line);flex-shrink:0;">
+            ${esc((s.account?.displayName || "O").charAt(0).toUpperCase())}
+          </div>
+        `}
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:600;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Workspace Operator</div>
-          <div style="font-size:11px;color:var(--text-muted);">Personal workspace</div>
+          <div style="font-weight:600;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(s.account?.displayName || "Workspace Operator")}</div>
+          <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(s.account?.email || "Personal workspace")}</div>
         </div>
       </div>
 
@@ -1679,9 +1688,8 @@ export function renderSettingsPage(activeSectionId, settings, searchQuery = "") 
       </nav>
 
       <!-- Sidebar Footer -->
-      <div style="padding:12px 16px;border-top:1px solid var(--panel-border);display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted);">
-        <span>Koda &middot; Open Source</span>
-        <button type="button" class="btn-text" data-action="reset-all-settings" style="font-size:11px;color:var(--text-muted);background:none;border:none;cursor:pointer;">Reset All</button>
+      <div class="settings-sidebar-footer" style="padding:12px 16px;border-top:1px solid var(--panel-border);display:flex;justify-content:flex-end;align-items:center;font-size:11px;color:var(--text-muted);">
+        <button type="button" class="btn-text" data-action="reset-all-settings" style="font-size:11px;color:var(--text-muted);background:none;border:none;cursor:pointer;">Reset to Defaults</button>
       </div>
     </aside>
 

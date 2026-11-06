@@ -202,9 +202,129 @@ function attachEvents() {
         title: `Disconnect ${provId.toUpperCase()}`,
         message: `Are you sure you want to disconnect ${provId.toUpperCase()}? Turns requiring this model will automatically fall back to Diagnostic Sandbox.`,
         destructive: true,
-        confirmText: "Disconnect",
+        confirmText: "Sign Out",
         callback: () => {
           showToast(`${provId.toUpperCase()} disconnected`);
+        }
+      };
+      render();
+      return;
+    }
+
+    // Upload Avatar Click
+    const uploadAvatarBtn = e.target.closest("[data-action='upload-avatar-click']");
+    if (uploadAvatarBtn) {
+      let fileInput = document.getElementById("avatar-file-input");
+      if (!fileInput) {
+        fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.id = "avatar-file-input";
+        fileInput.accept = "image/*";
+        fileInput.style.display = "none";
+        document.body.appendChild(fileInput);
+      }
+      fileInput.onchange = (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) {
+          showToast("Image must be smaller than 5 MB");
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (re) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            const maxDim = 256;
+            let w = img.width;
+            let h = img.height;
+            if (w > h) {
+              if (w > maxDim) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              }
+            } else {
+              if (h > maxDim) {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+
+            try {
+              localStorage.setItem("koda_custom_avatar", dataUrl);
+              const gRaw = localStorage.getItem("koda_google_user");
+              if (gRaw) {
+                const gUser = JSON.parse(gRaw);
+                gUser.picture = dataUrl;
+                localStorage.setItem("koda_google_user", JSON.stringify(gUser));
+              }
+            } catch (err) {
+              console.warn("Storage warning:", err);
+            }
+
+            const settings = getSettings();
+            settings.account.avatarUrl = dataUrl;
+            saveSettings({ account: settings.account });
+            render();
+            showToast("Avatar updated successfully!");
+          };
+          img.src = re.target.result;
+        };
+        reader.readAsDataURL(file);
+      };
+      fileInput.click();
+      return;
+    }
+
+    // Remove Avatar Click
+    const removeAvatarBtn = e.target.closest("[data-action='remove-avatar-click']");
+    if (removeAvatarBtn) {
+      try {
+        localStorage.removeItem("koda_custom_avatar");
+        const gRaw = localStorage.getItem("koda_google_user");
+        if (gRaw) {
+          const gUser = JSON.parse(gRaw);
+          gUser.picture = "";
+          localStorage.setItem("koda_google_user", JSON.stringify(gUser));
+        }
+      } catch (_) {}
+      const settings = getSettings();
+      settings.account.avatarUrl = "";
+      saveSettings({ account: settings.account });
+      render();
+      showToast("Avatar removed");
+      return;
+    }
+
+    // Sign out of all devices
+    const signOutAllBtn = e.target.closest("[data-action='sign-out-all-devices']");
+    if (signOutAllBtn) {
+      pendingConfirm = {
+        title: "Sign Out of All Devices",
+        message: "Are you sure you want to sign out and clear your active session credentials on this browser?",
+        destructive: true,
+        confirmText: "Sign Out",
+        callback: () => {
+          try {
+            localStorage.removeItem("koda_google_user");
+            localStorage.removeItem("koda_custom_avatar");
+            document.cookie = "koda_google_user=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+          } catch (_) {}
+          const settings = getSettings();
+          settings.account.googleConnected = false;
+          settings.account.googleEmail = "";
+          settings.account.displayName = "Workspace Operator";
+          settings.account.email = "operator@koda.local";
+          settings.account.avatarUrl = "";
+          settings.account.loginMethod = "local_session";
+          saveSettings({ account: settings.account });
+          render();
+          showToast("Signed out of all devices");
         }
       };
       render();
@@ -223,10 +343,10 @@ function attachEvents() {
     const discGoogleBtn = e.target.closest("[data-action='disconnect-google-account']");
     if (discGoogleBtn) {
       pendingConfirm = {
-        title: "Disconnect Google Account",
+        title: "Sign Out of Google",
         message: "Are you sure you want to disconnect your Google account and revert to your local workspace profile?",
         destructive: true,
-        confirmText: "Disconnect",
+        confirmText: "Sign Out",
         callback: () => {
           try {
             localStorage.removeItem("koda_google_user");
@@ -241,7 +361,7 @@ function attachEvents() {
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });
           render();
-          showToast("Google account disconnected");
+          showToast("Signed out from Google");
         }
       };
       render();

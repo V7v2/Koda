@@ -31,33 +31,138 @@
   <link rel="stylesheet" href="/styles/koda.css?v=20261031" />
 
   <style>
-    /* Responsive Settings Layout */
+    /* iOS & Universal Safe Area Resets */
+    html, body {
+      padding-top: env(safe-area-inset-top, 0);
+      padding-bottom: env(safe-area-inset-bottom, 0);
+      padding-left: env(safe-area-inset-left, 0);
+      padding-right: env(safe-area-inset-right, 0);
+      -webkit-text-size-adjust: 100%;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+
+    /* Tablet / iPad Landscape / Foldables Unfolded (769px to 1024px) */
+    @media (min-width: 769px) and (max-width: 1024px) {
+      .settings-sidebar {
+        width: 230px !important;
+      }
+      .settings-header {
+        padding: 14px 20px !important;
+      }
+      .settings-content-body {
+        padding: 24px 20px !important;
+      }
+    }
+
+    /* Mobile / Foldables / Tablets Portrait (<= 768px) */
     @media (max-width: 768px) {
       .settings-page {
         flex-direction: column !important;
+        height: auto !important;
+        min-height: 100vh !important;
       }
       .settings-sidebar {
         width: 100% !important;
         height: auto !important;
         border-right: none !important;
         border-bottom: 1px solid var(--panel-border) !important;
+        position: sticky !important;
+        top: 0 !important;
+        z-index: 50 !important;
+        background: var(--panel) !important;
+      }
+      .settings-sidebar-usercard {
+        display: none !important;
+      }
+      .settings-sidebar-footer {
+        display: none !important;
       }
       .settings-nav {
         display: flex !important;
         overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+        scrollbar-width: none !important;
         flex-direction: row !important;
-        padding: 6px !important;
+        padding: 8px 12px !important;
+        gap: 6px !important;
+      }
+      .settings-nav::-webkit-scrollbar {
+        display: none !important;
       }
       .settings-nav-item {
         white-space: nowrap !important;
+        flex-shrink: 0 !important;
         margin-bottom: 0 !important;
-        margin-right: 4px !important;
+        padding: 8px 14px !important;
+        border-radius: 9999px !important;
+        font-size: 13px !important;
+        min-height: 40px !important;
+        display: inline-flex !important;
+        align-items: center !important;
       }
-      .settings-content-body {
-        padding: 20px 16px !important;
+      .settings-main {
+        height: auto !important;
+        overflow-y: visible !important;
       }
       .settings-header {
         padding: 12px 16px !important;
+        flex-wrap: wrap !important;
+        gap: 10px !important;
+        position: static !important;
+      }
+      .settings-header-search {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin-top: 6px !important;
+      }
+      .settings-content-body {
+        padding: 16px 14px 60px 14px !important;
+      }
+    }
+
+    /* Phones & Foldables (<= 640px) */
+    @media (max-width: 640px) {
+      .settings-row {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 12px !important;
+        padding: 14px 0 !important;
+      }
+      .settings-row > div:last-child {
+        width: 100% !important;
+        justify-content: flex-start !important;
+      }
+      .settings-avatar-card {
+        flex-direction: column !important;
+        align-items: center !important;
+        text-align: center !important;
+        gap: 12px !important;
+      }
+      .settings-avatar-card-actions {
+        justify-content: center !important;
+      }
+      /* Prevent iOS auto-zoom on inputs */
+      input[type="text"], input[type="email"], select, textarea {
+        font-size: 16px !important;
+      }
+      /* Touch-friendly buttons */
+      button, a.btn, select {
+        min-height: 42px !important;
+      }
+    }
+
+    /* Extra narrow screens / Foldable cover screens (<= 380px) */
+    @media (max-width: 380px) {
+      .settings-content-body {
+        padding: 12px 10px 60px 10px !important;
+      }
+      .settings-group {
+        padding: 12px 10px !important;
+      }
+      .btn {
+        padding: 6px 10px !important;
+        font-size: 12px !important;
       }
     }
 
@@ -87,6 +192,6 @@
       <style>@keyframes koda-spin { to { transform: rotate(360deg); } }</style>
     </div>
   </div>
-  <script type="module" src="/app/settings-main.js?v=20261102"></script>
+  <script type="module" src="/app/settings-main.js?v=20261106_2"></script>
 </body>
 </html>

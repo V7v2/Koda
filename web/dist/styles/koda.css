@@ -2407,3 +2407,24 @@ textarea.composer-textarea:active,
   border: 1px solid rgba(168, 85, 247, 0.3);
 }
 
+
+/* Responsive Topbar on Narrow Phones / Foldables */
+@media (max-width: 480px) {
+  .topbar {
+    padding: 0 10px !important;
+  }
+  .topbar__sess {
+    display: none !important;
+  }
+  .topbar__actions {
+    gap: 4px !important;
+  }
+  .topbar__actions .btn-icon {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  .topbar__actions a.btn-primary {
+    padding: 4px 10px !important;
+    font-size: 11px !important;
+  }
+}

@@ -87,6 +87,8 @@ function renderConn(conn) {
 function renderTopbar(s) {
   const gAuth = s.googleAuth || {};
   const isGoogleAuthed = gAuth.authenticated && gAuth.user;
+  const customAvatar = typeof window !== "undefined" ? localStorage.getItem("koda_custom_avatar") : null;
+  const effectiveAvatar = customAvatar || (isGoogleAuthed && gAuth.user?.picture);
   const rawToken = s.sessionToken || "genesis-session";
   const sessToken = s.sessionToken ? `#SESS_${s.sessionToken.slice(0, 6).toUpperCase()}` : "#SESSION";
   const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
@@ -122,7 +124,7 @@ function renderTopbar(s) {
         </a>
       ` : ''}
       <a href="/settings" class="btn-icon" title="${isGoogleAuthed ? 'Account: ' + esc(gAuth.user.email) : 'Settings'}" aria-label="Settings">
-        ${isGoogleAuthed && gAuth.user?.picture ? `<img src="${esc(gAuth.user.picture)}" alt="Google Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}
+        ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}
       </a>
     </div>
   </header>`;
