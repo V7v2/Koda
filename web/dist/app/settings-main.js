@@ -211,6 +211,43 @@ function attachEvents() {
       return;
     }
 
+    // Google Account Connect
+    const connectGoogleBtn = e.target.closest("[data-action='connect-google-account']");
+    if (connectGoogleBtn) {
+      const returnDest = window.location.href;
+      window.location.href = `/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
+      return;
+    }
+
+    // Google Account Disconnect
+    const discGoogleBtn = e.target.closest("[data-action='disconnect-google-account']");
+    if (discGoogleBtn) {
+      pendingConfirm = {
+        title: "Disconnect Google Account",
+        message: "Are you sure you want to disconnect your Google account and revert to your local workspace profile?",
+        destructive: true,
+        confirmText: "Disconnect",
+        callback: () => {
+          try {
+            localStorage.removeItem("koda_google_user");
+            document.cookie = "koda_google_user=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+          } catch (_) {}
+          const settings = getSettings();
+          settings.account.googleConnected = false;
+          settings.account.googleEmail = "";
+          settings.account.displayName = "Workspace Operator";
+          settings.account.email = "operator@koda.local";
+          settings.account.avatarUrl = "";
+          settings.account.loginMethod = "local_session";
+          saveSettings({ account: settings.account });
+          render();
+          showToast("Google account disconnected");
+        }
+      };
+      render();
+      return;
+    }
+
     // Delete conversations
     const delConvBtn = e.target.closest("[data-action='delete-conversations-click']");
     if (delConvBtn) {
@@ -397,6 +434,26 @@ function attachEvents() {
 // ─── Initialization ───────────────────────────────────────────────────────────
 
 export function initSettings() {
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get("auth") === "success") {
+    const gAuthParam = urlParams.get("google_auth");
+    if (gAuthParam) {
+      try {
+        const googleUser = JSON.parse(atob(gAuthParam.replace(/-/g, "+").replace(/_/g, "/")));
+        localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
+      } catch (e) {
+        try {
+          const googleUser = JSON.parse(decodeURIComponent(gAuthParam));
+          localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
+        } catch (_) {}
+      }
+    }
+    window.history.replaceState({}, document.title, window.location.pathname);
+    showToast("Successfully signed in with Google!", "ok");
+  } else if (urlParams.get("auth_error")) {
+    showToast("Google sign-in error: " + urlParams.get("auth_error"), "err");
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
   activeSection = parseRoute();
   subscribe(() => render());
   attachEvents();

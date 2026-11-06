@@ -19,6 +19,23 @@ export function loadSettings() {
     console.warn("[SettingsService] Failed to parse stored settings, using defaults:", err);
     currentSettings = validateSettings(DEFAULT_SETTINGS);
   }
+  // Sync with active Google session if present
+  try {
+    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
+    if (gRaw) {
+      const gUser = JSON.parse(gRaw);
+      if (gUser && gUser.email) {
+        currentSettings.account = currentSettings.account || {};
+        currentSettings.account.googleConnected = true;
+        currentSettings.account.googleEmail = gUser.email;
+        if (gUser.name) currentSettings.account.displayName = gUser.name;
+        if (gUser.email) currentSettings.account.email = gUser.email;
+        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
+        currentSettings.account.loginMethod = "google_oidc";
+      }
+    }
+  } catch (_) {}
+
   applySettingsLive(currentSettings);
   return currentSettings;
 }
@@ -46,6 +63,23 @@ export function saveSettings(partial) {
     console.error("[SettingsService] Failed to save settings to localStorage:", err);
   }
 
+  // Sync with active Google session if present
+  try {
+    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
+    if (gRaw) {
+      const gUser = JSON.parse(gRaw);
+      if (gUser && gUser.email) {
+        currentSettings.account = currentSettings.account || {};
+        currentSettings.account.googleConnected = true;
+        currentSettings.account.googleEmail = gUser.email;
+        if (gUser.name) currentSettings.account.displayName = gUser.name;
+        if (gUser.email) currentSettings.account.email = gUser.email;
+        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
+        currentSettings.account.loginMethod = "google_oidc";
+      }
+    }
+  } catch (_) {}
+
   applySettingsLive(currentSettings);
   notifyListeners(currentSettings);
   return currentSettings;
@@ -67,6 +101,23 @@ export function resetAll() {
   } catch (err) {
     console.error("[SettingsService] Failed to reset settings in localStorage:", err);
   }
+  // Sync with active Google session if present
+  try {
+    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
+    if (gRaw) {
+      const gUser = JSON.parse(gRaw);
+      if (gUser && gUser.email) {
+        currentSettings.account = currentSettings.account || {};
+        currentSettings.account.googleConnected = true;
+        currentSettings.account.googleEmail = gUser.email;
+        if (gUser.name) currentSettings.account.displayName = gUser.name;
+        if (gUser.email) currentSettings.account.email = gUser.email;
+        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
+        currentSettings.account.loginMethod = "google_oidc";
+      }
+    }
+  } catch (_) {}
+
   applySettingsLive(currentSettings);
   notifyListeners(currentSettings);
   return currentSettings;
@@ -104,7 +155,24 @@ export function importSettings(jsonString) {
     const validated = validateSettings(parsed);
     currentSettings = validated;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentSettings));
-    applySettingsLive(currentSettings);
+    // Sync with active Google session if present
+  try {
+    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
+    if (gRaw) {
+      const gUser = JSON.parse(gRaw);
+      if (gUser && gUser.email) {
+        currentSettings.account = currentSettings.account || {};
+        currentSettings.account.googleConnected = true;
+        currentSettings.account.googleEmail = gUser.email;
+        if (gUser.name) currentSettings.account.displayName = gUser.name;
+        if (gUser.email) currentSettings.account.email = gUser.email;
+        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
+        currentSettings.account.loginMethod = "google_oidc";
+      }
+    }
+  } catch (_) {}
+
+  applySettingsLive(currentSettings);
     notifyListeners(currentSettings);
     return { success: true };
   } catch (e) {
