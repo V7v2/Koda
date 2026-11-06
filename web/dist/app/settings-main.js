@@ -1,7 +1,7 @@
 // settings-main.js — Main application driver for Koda Settings Control Centre
 
 import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js";
-import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js";
+import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261106_fix";
 
 let activeSection = "account";
 let searchQuery = "";

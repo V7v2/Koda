@@ -1645,7 +1645,8 @@ function renderHelpSection(s) {
 // ─── 3. Full Settings Page Layout & Global Search ─────────────────────────────
 
 export function renderSettingsPage(activeSectionId, settings, searchQuery = "") {
-  const currentSection = SECTIONS_METADATA.find(s => s.id === activeSectionId) || SECTIONS_METADATA[0];
+  const s = settings || {};
+  const currentSection = SECTIONS_METADATA.find(sec => sec.id === activeSectionId) || SECTIONS_METADATA[0];
 
   return `
   <div class="settings-page" style="display:flex;min-height:100vh;background:var(--bg);color:var(--text);font-family:var(--font-body);">
