@@ -1,5 +1,5 @@
 export default function handler(req, res) {
-  const clientId = process.env.GOOGLE_CLIENT_ID || "1083594424497-o42vrvhns79kugi0o2ro15mchp7cdo38.apps.googleusercontent.com";
+  const clientId = process.env.GOOGLE_CLIENT_ID || "996217055398-nb71jjvd4pjmscb2spjtv1dtfckocpob.apps.googleusercontent.com";
   const host = req.headers["x-forwarded-host"] || req.headers.host || "dist-two-wine-73.vercel.app";
   const proto = req.headers["x-forwarded-proto"] || "https";
   const redirectUri = `${proto}://${host}/auth/google/callback`;
