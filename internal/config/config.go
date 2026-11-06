@@ -33,18 +33,24 @@ type Config struct {
 	GoogleClientID     string   `json:"-"`
 	GoogleClientSecret string   `json:"-"`
 	GoogleRedirectURL  string   `json:"-"`
+	RazorpayKeyID      string   `json:"-"`
+	RazorpayKeySecret  string   `json:"-"`
+	RazorpayWebhookSecret string `json:"-"`
+	DatabaseURL        string   `json:"-"`
 	AllowedHosts       []string `json:"-"`
 }
 
 // SafeRuntimeSummary is safe to expose to the workspace UI. It contains zero secret material.
 type SafeRuntimeSummary struct {
-	ProductDomain        string            `json:"productDomain"`
-	Version              string            `json:"version"`
-	BindAddress          string            `json:"bindAddress"`
-	DataDir              string            `json:"dataDir"`
-	GoogleAuthConfigured bool              `json:"googleAuthConfigured"`
-	ProviderCredentials  map[string]bool   `json:"providerCredentials"`
-	ProviderEnvVars      map[string]string `json:"providerEnvVars"`
+	ProductDomain            string            `json:"productDomain"`
+	Version                  string            `json:"version"`
+	BindAddress              string            `json:"bindAddress"`
+	DataDir                  string            `json:"dataDir"`
+	GoogleAuthConfigured     bool              `json:"googleAuthConfigured"`
+	PaymentGatewayConfigured bool              `json:"paymentGatewayConfigured"`
+	DatabaseConfigured       bool              `json:"databaseConfigured"`
+	ProviderCredentials      map[string]bool   `json:"providerCredentials"`
+	ProviderEnvVars          map[string]string `json:"providerEnvVars"`
 }
 
 // Load reads optional .env file from the given directory and merges environment variables.
@@ -151,23 +157,30 @@ func Load(workDir string) Config {
 		PerplexityBaseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("PERPLEXITY_BASE_URL")), "/"),
 		MistralAPIKey:      strings.TrimSpace(os.Getenv("MISTRAL_API_KEY")),
 		MistralBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("MISTRAL_BASE_URL")), "/"),
-		MetaAPIKey:         metaKey,
-		MetaBaseURL:        metaBase,
-		GoogleClientID:     googleClientID,
-		GoogleClientSecret: googleClientSecret,
-		GoogleRedirectURL:  googleRedirect,
-		AllowedHosts:       allowedHosts,
+		MetaAPIKey:            metaKey,
+		MetaBaseURL:           metaBase,
+		GoogleClientID:        googleClientID,
+		GoogleClientSecret:    googleClientSecret,
+		GoogleRedirectURL:     googleRedirect,
+		RazorpayKeyID:         strings.TrimSpace(os.Getenv("RAZORPAY_KEY_ID")),
+		RazorpayKeySecret:     strings.TrimSpace(os.Getenv("RAZORPAY_KEY_SECRET")),
+		RazorpayWebhookSecret: strings.TrimSpace(os.Getenv("RAZORPAY_WEBHOOK_SECRET")),
+		DatabaseURL:           strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		AllowedHosts:          allowedHosts,
 	}
 }
 
 // SafeSummary returns non-sensitive runtime metadata for UI inspection.
 func (c Config) SafeSummary() SafeRuntimeSummary {
+	dbConfigured := c.DatabaseURL != "" || strings.TrimSpace(os.Getenv("POSTGRES_URL")) != ""
 	return SafeRuntimeSummary{
-		ProductDomain:        "kodadev.in",
-		Version:              "0.1.0-genesis",
-		BindAddress:          c.Host + ":" + strconv.Itoa(c.Port),
-		DataDir:              c.DataDir,
-		GoogleAuthConfigured: c.GoogleClientID != "",
+		ProductDomain:            "kodadev.in",
+		Version:                  "0.1.0-genesis",
+		BindAddress:              c.Host + ":" + strconv.Itoa(c.Port),
+		DataDir:                  c.DataDir,
+		GoogleAuthConfigured:     c.GoogleClientID != "",
+		PaymentGatewayConfigured: c.RazorpayKeyID != "",
+		DatabaseConfigured:       dbConfigured,
 		ProviderCredentials: map[string]bool{
 			"openai":       c.OpenAIAPIKey != "",
 			"anthropic":    c.AnthropicAPIKey != "",

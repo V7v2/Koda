@@ -41,6 +41,15 @@ func DefaultStreamingHTTPClient() *http.Client {
 	}
 }
 
+// TokenUsage captures verified or reconciled token counts from a completion turn.
+type TokenUsage struct {
+	InputTokens  int64
+	OutputTokens int64
+	TotalTokens  int64
+	CachedTokens int64
+	Reconciled   bool // true if estimated fallback was used
+}
+
 // CompletionRequest encapsulates the provider-neutral context and message history for a turn.
 type CompletionRequest struct {
 	ProviderID    string
@@ -49,6 +58,7 @@ type CompletionRequest struct {
 	SystemPrompt  string
 	PinnedContext []domain.ProjectContextItem
 	Messages      []domain.Message
+	OnUsage       func(usage TokenUsage)
 }
 
 // ProviderAdapter is the explicit contract every AI provider integration must implement.

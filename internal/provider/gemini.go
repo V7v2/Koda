@@ -380,6 +380,13 @@ type geminiRequest struct {
 	Contents          []geminiContent `json:"contents"`
 }
 
+type geminiUsageMetadata struct {
+	PromptTokenCount        int64 `json:"promptTokenCount"`
+	CandidatesTokenCount    int64 `json:"candidatesTokenCount"`
+	TotalTokenCount         int64 `json:"totalTokenCount"`
+	CachedContentTokenCount int64 `json:"cachedContentTokenCount"`
+}
+
 type geminiStreamResponse struct {
 	Candidates []struct {
 		Content struct {
@@ -387,6 +394,7 @@ type geminiStreamResponse struct {
 		} `json:"content"`
 		FinishReason string `json:"finishReason,omitempty"`
 	} `json:"candidates"`
+	UsageMetadata *geminiUsageMetadata `json:"usageMetadata,omitempty"`
 }
 
 type geminiStreamError struct {
@@ -489,9 +497,14 @@ func (a *GeminiAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 	scanner.Buffer(scanBuf, maxScannerLineBytes)
 	currentEvent := ""
 	deltaCount := 0
+	var capturedUsage *geminiUsageMetadata
+	var generatedChars int64
 
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
+			if req.OnUsage != nil {
+				a.reportUsageFallback(req, generatedChars, capturedUsage)
+			}
 			a.recordResult(domain.VerificationRequestFailed, err.Error())
 			return false, err
 		}
@@ -527,10 +540,14 @@ func (a *GeminiAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
+		if chunk.UsageMetadata != nil {
+			capturedUsage = chunk.UsageMetadata
+		}
 		for _, cand := range chunk.Candidates {
 			for _, part := range cand.Content.Parts {
 				if part.Text != "" {
 					deltaCount++
+					generatedChars += int64(len(part.Text))
 					if err := onDelta(part.Text); err != nil {
 						a.recordResult(domain.VerificationRequestFailed, err.Error())
 						return false, err
@@ -538,6 +555,10 @@ func (a *GeminiAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 				}
 			}
 		}
+	}
+
+	if req.OnUsage != nil {
+		a.reportUsageFallback(req, generatedChars, capturedUsage)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -552,4 +573,33 @@ func (a *GeminiAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 
 	a.recordResult(domain.VerificationConnectionVerified, fmt.Sprintf("Connection verified: successfully received %d chunks from %s", deltaCount, req.ModelID))
 	return false, nil
+}
+
+func (a *GeminiAdapter) reportUsageFallback(req CompletionRequest, generatedChars int64, captured *geminiUsageMetadata) {
+	if captured != nil && captured.TotalTokenCount > 0 {
+		req.OnUsage(TokenUsage{
+			InputTokens:  captured.PromptTokenCount,
+			OutputTokens: captured.CandidatesTokenCount,
+			TotalTokens:  captured.TotalTokenCount,
+			CachedTokens: captured.CachedContentTokenCount,
+			Reconciled:   false,
+		})
+		return
+	}
+
+	inputEst := int64(domain.EstimateTokens(req.SystemPrompt))
+	for _, m := range req.Messages {
+		inputEst += int64(domain.EstimateTokens(m.Content))
+	}
+	outputEst := (generatedChars + 3) / 4
+	if outputEst < 1 && generatedChars > 0 {
+		outputEst = 1
+	}
+	req.OnUsage(TokenUsage{
+		InputTokens:  inputEst,
+		OutputTokens: outputEst,
+		TotalTokens:  inputEst + outputEst,
+		CachedTokens: 0,
+		Reconciled:   true,
+	})
 }

@@ -170,7 +170,16 @@ type anthropicRequest struct {
 }
 
 type anthropicStreamEvent struct {
-	Type  string `json:"type"`
+	Type    string `json:"type"`
+	Message *struct {
+		Usage struct {
+			InputTokens     int64 `json:"input_tokens"`
+			CacheReadTokens int64 `json:"cache_read_input_tokens"`
+		} `json:"usage"`
+	} `json:"message,omitempty"`
+	Usage *struct {
+		OutputTokens int64 `json:"output_tokens"`
+	} `json:"usage,omitempty"`
 	Delta struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -244,8 +253,16 @@ func (a *AnthropicAdapter) StreamCompletion(ctx context.Context, req CompletionR
 	scanBuf := make([]byte, initialScanBufSize)
 	scanner.Buffer(scanBuf, maxScannerLineBytes)
 	currentEvent := ""
+	var inputTokens int64
+	var outputTokens int64
+	var cachedTokens int64
+	var generatedChars int64
+
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
+			if req.OnUsage != nil {
+				a.reportUsageFallback(req, generatedChars, inputTokens, outputTokens, cachedTokens)
+			}
 			return false, err
 		}
 		line := strings.TrimSpace(scanner.Text())
@@ -268,6 +285,13 @@ func (a *AnthropicAdapter) StreamCompletion(ctx context.Context, req CompletionR
 			}
 			continue
 		}
+		if ev.Type == "message_start" && ev.Message != nil {
+			inputTokens = ev.Message.Usage.InputTokens
+			cachedTokens = ev.Message.Usage.CacheReadTokens
+		}
+		if ev.Type == "message_delta" && ev.Usage != nil {
+			outputTokens = ev.Usage.OutputTokens
+		}
 		if ev.Type == "error" || ev.Error.Message != "" || currentEvent == "error" {
 			errMsg := ev.Error.Message
 			if errMsg == "" {
@@ -280,10 +304,14 @@ func (a *AnthropicAdapter) StreamCompletion(ctx context.Context, req CompletionR
 			return false, fmt.Errorf("anthropic stream error (%s): %s", errType, errMsg)
 		}
 		if ev.Type == "content_block_delta" && ev.Delta.Text != "" {
+			generatedChars += int64(len(ev.Delta.Text))
 			if err := onDelta(ev.Delta.Text); err != nil {
 				return false, err
 			}
 		}
+	}
+	if req.OnUsage != nil {
+		a.reportUsageFallback(req, generatedChars, inputTokens, outputTokens, cachedTokens)
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -292,6 +320,35 @@ func (a *AnthropicAdapter) StreamCompletion(ctx context.Context, req CompletionR
 		return false, fmt.Errorf("read anthropic stream: %w", err)
 	}
 	return false, nil
+}
+
+func (a *AnthropicAdapter) reportUsageFallback(req CompletionRequest, generatedChars int64, inTokens, outTokens, cachedTokens int64) {
+	if inTokens > 0 || outTokens > 0 {
+		req.OnUsage(TokenUsage{
+			InputTokens:  inTokens,
+			OutputTokens: outTokens,
+			TotalTokens:  inTokens + outTokens,
+			CachedTokens: cachedTokens,
+			Reconciled:   false,
+		})
+		return
+	}
+
+	inputEst := int64(domain.EstimateTokens(req.SystemPrompt))
+	for _, m := range req.Messages {
+		inputEst += int64(domain.EstimateTokens(m.Content))
+	}
+	outputEst := (generatedChars + 3) / 4
+	if outputEst < 1 && generatedChars > 0 {
+		outputEst = 1
+	}
+	req.OnUsage(TokenUsage{
+		InputTokens:  inputEst,
+		OutputTokens: outputEst,
+		TotalTokens:  inputEst + outputEst,
+		CachedTokens: 0,
+		Reconciled:   true,
+	})
 }
 
 // ValidateKey checks whether the provided API key (or configured key if empty) is accepted by Anthropic API.

@@ -128,9 +128,23 @@ type openAIChatMessage struct {
 }
 
 type openAIChatRequest struct {
-	Model    string              `json:"model"`
-	Messages []openAIChatMessage `json:"messages"`
-	Stream   bool                `json:"stream"`
+	Model         string               `json:"model"`
+	Messages      []openAIChatMessage  `json:"messages"`
+	Stream        bool                 `json:"stream"`
+	StreamOptions *openAIStreamOptions `json:"stream_options,omitempty"`
+}
+
+type openAIStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+type openAIUsage struct {
+	PromptTokens        int64 `json:"prompt_tokens"`
+	CompletionTokens    int64 `json:"completion_tokens"`
+	TotalTokens         int64 `json:"total_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
 }
 
 type openAIStreamChunk struct {
@@ -139,6 +153,7 @@ type openAIStreamChunk struct {
 			Content string `json:"content"`
 		} `json:"delta"`
 	} `json:"choices"`
+	Usage *openAIUsage `json:"usage,omitempty"`
 }
 
 type openAIStreamError struct {
@@ -176,9 +191,10 @@ func (a *OpenAIAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 	}
 
 	payload, err := json.Marshal(openAIChatRequest{
-		Model:    req.ModelID,
-		Messages: msgs,
-		Stream:   true,
+		Model:         req.ModelID,
+		Messages:      msgs,
+		Stream:        true,
+		StreamOptions: &openAIStreamOptions{IncludeUsage: true},
 	})
 	if err != nil {
 		return false, fmt.Errorf("encode openai request: %w", err)
@@ -211,8 +227,14 @@ func (a *OpenAIAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 	scanBuf := make([]byte, initialScanBufSize)
 	scanner.Buffer(scanBuf, maxScannerLineBytes)
 	currentEvent := ""
+	var capturedUsage *openAIUsage
+	var generatedChars int64
+
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
+			if req.OnUsage != nil {
+				a.reportUsageFallback(req, generatedChars, capturedUsage)
+			}
 			return false, err
 		}
 		line := strings.TrimSpace(scanner.Text())
@@ -248,13 +270,20 @@ func (a *OpenAIAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
+		if chunk.Usage != nil {
+			capturedUsage = chunk.Usage
+		}
 		for _, c := range chunk.Choices {
 			if c.Delta.Content != "" {
+				generatedChars += int64(len(c.Delta.Content))
 				if err := onDelta(c.Delta.Content); err != nil {
 					return false, err
 				}
 			}
 		}
+	}
+	if req.OnUsage != nil {
+		a.reportUsageFallback(req, generatedChars, capturedUsage)
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -263,6 +292,40 @@ func (a *OpenAIAdapter) StreamCompletion(ctx context.Context, req CompletionRequ
 		return false, fmt.Errorf("read openai stream: %w", err)
 	}
 	return false, nil
+}
+
+func (a *OpenAIAdapter) reportUsageFallback(req CompletionRequest, generatedChars int64, captured *openAIUsage) {
+	if captured != nil && captured.TotalTokens > 0 {
+		var cached int64
+		if captured.PromptTokensDetails != nil {
+			cached = captured.PromptTokensDetails.CachedTokens
+		}
+		req.OnUsage(TokenUsage{
+			InputTokens:  captured.PromptTokens,
+			OutputTokens: captured.CompletionTokens,
+			TotalTokens:  captured.TotalTokens,
+			CachedTokens: cached,
+			Reconciled:   false,
+		})
+		return
+	}
+
+	// Honest reconciliation policy when provider usage is omitted
+	inputEst := int64(domain.EstimateTokens(req.SystemPrompt))
+	for _, m := range req.Messages {
+		inputEst += int64(domain.EstimateTokens(m.Content))
+	}
+	outputEst := (generatedChars + 3) / 4
+	if outputEst < 1 && generatedChars > 0 {
+		outputEst = 1
+	}
+	req.OnUsage(TokenUsage{
+		InputTokens:  inputEst,
+		OutputTokens: outputEst,
+		TotalTokens:  inputEst + outputEst,
+		CachedTokens: 0,
+		Reconciled:   true,
+	})
 }
 
 // ValidateKey checks whether the provided API key (or configured key if empty) is accepted by OpenAI API.
