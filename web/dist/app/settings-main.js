@@ -1,7 +1,7 @@
 // settings-main.js — Main application driver for Koda Settings Control Centre
 
 import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js";
-import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261106_fix";
+import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261106_logout";
 
 let activeSection = "account";
 let searchQuery = "";
@@ -339,8 +339,40 @@ function attachEvents() {
       return;
     }
 
-    // Google Account Disconnect
-    const discGoogleBtn = e.target.closest("[data-action='disconnect-google-account']");
+    // Log Out of Account
+    const logOutBtn = e.target.closest("[data-action='log-out-account'], [data-action='disconnect-google-account']");
+    if (logOutBtn) {
+      pendingConfirm = {
+        title: "Log Out of Account",
+        message: "Are you sure you want to log out of your account and revert to guest mode?",
+        destructive: true,
+        confirmText: "Log Out",
+        callback: () => {
+          try {
+            localStorage.removeItem("koda_google_user");
+            localStorage.removeItem("koda_custom_avatar");
+            document.cookie = "koda_google_user=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+            document.cookie = "koda_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+          } catch (_) {}
+          const settings = getSettings();
+          settings.account.googleConnected = false;
+          settings.account.googleEmail = "";
+          settings.account.displayName = "Workspace Operator";
+          settings.account.email = "operator@koda.local";
+          settings.account.avatarUrl = "";
+          settings.account.loginMethod = "local_session";
+          saveSettings({ account: settings.account });
+          render();
+          showToast("Logged out successfully");
+          try { fetch("/logout?return_to=/settings").catch(() => {}); } catch(_) {}
+        }
+      };
+      render();
+      return;
+    }
+
+    // Google Account Disconnect (fallback)
+    const discGoogleBtn = e.target.closest("[data-action='disconnect-google-account-old']");
     if (discGoogleBtn) {
       pendingConfirm = {
         title: "Sign Out of Google",

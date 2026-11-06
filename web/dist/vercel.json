@@ -18,6 +18,10 @@
       "destination": "/api/auth/google/login"
     },
     {
+      "source": "/logout",
+      "destination": "/api/auth/logout"
+    },
+    {
       "source": "/app",
       "destination": "/app.html"
     },
