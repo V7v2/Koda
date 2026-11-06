@@ -275,45 +275,25 @@ function renderAccountSection(s) {
       </div>
     `}
 
-    ${renderSettingRow({
-      label: "Display Name",
-      helper: "Your public handle displayed on multi-agent debate turns and workspace snapshots.",
-      control: renderTextInput({ id: "acct-disp-name", section: "account", key: "displayName", value: acct.displayName || "", placeholder: "Your name" })
-    })}
+    ${isConnected ? `
+      ${renderSettingRow({
+        label: "Display Name",
+        helper: "Your public handle displayed on multi-agent debate turns and workspace snapshots.",
+        control: renderTextInput({ id: "acct-disp-name", section: "account", key: "displayName", value: acct.displayName || "", placeholder: "Your name" })
+      })}
 
-    ${renderSettingRow({
-      label: "Username",
-      helper: "Unique alphanumeric workspace identifier.",
-      control: renderTextInput({ id: "acct-username", section: "account", key: "username", value: acct.username || "", placeholder: "username" })
-    })}
+      ${renderSettingRow({
+        label: "Email Address",
+        helper: "Verified Google identity email.",
+        control: `<span style="font-family:var(--font-mono);font-size:13px;color:var(--text);">${esc(acct.email || acct.googleEmail)}</span>`
+      })}
 
-    ${renderSettingRow({
-      label: "Email Address",
-      helper: "Primary contact for session recovery and desktop sync.",
-      control: renderTextInput({ id: "acct-email", section: "account", key: "email", value: acct.email || "", placeholder: "your-email@example.com", type: "email" })
-    })}
-
-    ${renderSettingRow({
-      label: "Account Creation Date",
-      helper: "Genesis timestamp when your private local profile was initialized.",
-      control: `<span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">${esc(new Date(acct.createdAt).toLocaleDateString())}</span>`
-    })}
-
-    ${renderSettingRow({
-      label: "Authentication Mode",
-      helper: "Koda runs on local offline session credentials with optional Google identity.",
-      control: renderSelect({
-        id: "acct-login-method",
-        section: "account",
-        key: "loginMethod",
-        value: acct.loginMethod,
-        options: [
-          { value: "local_session", label: "Local Private Profile (No Cloud)" },
-          { value: "google_oidc", label: "Google OIDC Single Sign-On" },
-          { value: "email", label: "Email / Local Passkey" }
-        ]
-      })
-    })}
+      ${renderSettingRow({
+        label: "Account Creation Date",
+        helper: "Genesis timestamp when your profile was registered.",
+        control: `<span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">${esc(new Date(acct.createdAt).toLocaleDateString())}</span>`
+      })}
+    ` : ''}
 
     ${renderSettingRow({
       label: "Language",

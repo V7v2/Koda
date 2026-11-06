@@ -41,7 +41,7 @@ export default async function handler(req, res) {
     } catch (_) {}
   }
 
-  const defaultEmail = googleUser?.email || "operator@koda.local";
+  const defaultEmail = googleUser?.email || "";
 
   if (req.method === "GET") {
     // If Google user is present and no Gemini account exists yet, provide an initial configured entry

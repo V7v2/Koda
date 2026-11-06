@@ -18,9 +18,9 @@ export default function handler(req, res) {
 
   const profile = {
     id: googleUser?.sub ? `user_google_${googleUser.sub}` : "user_local_demo",
-    email: googleUser?.email || "operator@koda.local",
-    name: googleUser?.name || "Koda Workspace Operator",
-    authStatus: googleUser ? "google_authenticated" : "demo_guest",
+    email: googleUser?.email || "",
+    name: googleUser?.name || "Guest",
+    authStatus: googleUser ? "google_authenticated" : "guest",
     isPrimary: true,
     linkedEmails: googleUser?.email ? [googleUser.email] : [],
     googleIdentity: googleUser || null
