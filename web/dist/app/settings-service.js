@@ -1,6 +1,6 @@
 // settings-service.js — Reactive settings management and live persistence for Koda
 
-import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js";
+import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js?v=20261107_v2";
 
 const STORAGE_KEY = "koda_settings_v1";
 const listeners = new Set();
@@ -19,6 +19,15 @@ export function loadSettings() {
     console.warn("[SettingsService] Failed to parse stored settings, using defaults:", err);
     currentSettings = validateSettings(DEFAULT_SETTINGS);
   }
+
+  // Critical: Synchronize appearance.theme with existing active theme from koda-theme-v3 or koda-theme
+  try {
+    const activeTheme = typeof localStorage !== "undefined" ? (localStorage.getItem("koda-theme-v3") || localStorage.getItem("koda-theme")) : null;
+    if (activeTheme === "light" || activeTheme === "dark") {
+      currentSettings.appearance = currentSettings.appearance || {};
+      currentSettings.appearance.theme = activeTheme;
+    }
+  } catch (_) {}
   // Sync with active Google session if present
   try {
     const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
@@ -187,15 +196,28 @@ export function applySettingsLive(settings) {
   const app = settings.appearance || {};
 
   // 1. Theme (dark | light | system)
-  if (app.theme === "system") {
+  let themeVal = app.theme;
+  try {
+    const active = typeof localStorage !== "undefined" ? (localStorage.getItem("koda-theme-v3") || localStorage.getItem("koda-theme")) : null;
+    if (!themeVal && (active === "light" || active === "dark")) {
+      themeVal = active;
+    }
+  } catch (_) {}
+
+  if (themeVal === "system") {
     const isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
     root.setAttribute("data-theme", isDark ? "dark" : "light");
-  } else if (app.theme === "light" || app.theme === "dark") {
-    root.setAttribute("data-theme", app.theme);
+    try {
+      localStorage.setItem("koda-theme-v3", "system");
+      localStorage.setItem("koda-theme", isDark ? "dark" : "light");
+    } catch (_) {}
+  } else if (themeVal === "light" || themeVal === "dark") {
+    root.setAttribute("data-theme", themeVal);
+    try {
+      localStorage.setItem("koda-theme-v3", themeVal);
+      localStorage.setItem("koda-theme", themeVal);
+    } catch (_) {}
   }
-  try {
-    localStorage.setItem("koda-theme-v3", app.theme);
-  } catch (_) {}
 
   // 2. Accent Color
   const accents = {

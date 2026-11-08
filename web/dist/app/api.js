@@ -1781,6 +1781,75 @@ To connect live frontier models (Gemini 2.5 Pro, Claude 3.5 Sonnet, GPT-4o) with
 
   listArtifacts() {
     return _orchestrator.listArtifacts();
+  },
+
+  // ── Central Autonomous AI Engine Endpoints ──
+  async createEngineTask(goal, mode = "autonomous", provider = "", model = "") {
+    return requestJSON("/api/engine/tasks", {
+      method: "POST",
+      body: JSON.stringify({ goal, mode, provider, model })
+    });
+  },
+
+  async listEngineTasks() {
+    return requestJSON("/api/engine/tasks");
+  },
+
+  async getEngineTask(taskId) {
+    return requestJSON(`/api/engine/tasks/${encodeURIComponent(taskId)}`);
+  },
+
+  async cancelEngineTask(taskId) {
+    return requestJSON(`/api/engine/tasks/${encodeURIComponent(taskId)}/cancel`, {
+      method: "POST"
+    });
+  },
+
+  async approveEngineTask(taskId, approvalId, approved = true) {
+    return requestJSON(`/api/engine/tasks/${encodeURIComponent(taskId)}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approvalId, approved })
+    });
+  },
+
+  async getEngineModels() {
+    return requestJSON("/api/engine/models");
+  },
+
+  async getEngineCapabilities() {
+    return requestJSON("/api/engine/capabilities");
+  },
+
+  async getEngineSettings() {
+    return requestJSON("/api/engine/settings");
+  },
+
+  async updateEngineSettings(settings) {
+    return requestJSON("/api/engine/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings)
+    });
+  },
+
+  async pairEngineCompanion(deviceName, authorizedPorts = [3000, 5173, 8080]) {
+    return requestJSON("/api/engine/companion/pair", {
+      method: "POST",
+      body: JSON.stringify({ deviceName, authorizedPorts })
+    });
+  },
+
+  async connectEngineCompanion(pairingToken) {
+    return requestJSON("/api/engine/companion/connect", {
+      method: "POST",
+      body: JSON.stringify({ pairingToken })
+    });
+  },
+
+  async unifiedChat(prompt, conversationId = "", mode = "autonomous", provider = "", model = "") {
+    return requestJSON("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ prompt, conversationId, mode, provider, model })
+    });
   }
 };
 

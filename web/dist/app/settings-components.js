@@ -564,23 +564,24 @@ function renderAppearanceSection(s) {
 }
 
 // ── Section 3: AI & Model Settings
-function renderAISection(s) {
+function renderAISettings(s) {
   const ai = s.ai || {};
   return `
   <div class="settings-group">
-    <div style="margin-bottom:20px;">
-      <h4 style="font-size:14px;color:var(--text);margin:0 0 6px;">Provider Fleet &amp; Zero-Key Status</h4>
-      <p style="font-size:12px;color:var(--text-muted);margin:0 0 16px;">
-        Koda orchestrates multiple AI models concurrently. Connect accounts or test live mirrors with zero API key dependencies.
-      </p>
+    <div style="margin-bottom:16px;">
+      <h3 style="font-size:14px;font-weight:700;color:var(--text);margin:0 0 4px;">Provider Fleet & Zero-Key Status</h3>
+      <p style="font-size:12px;color:var(--text-muted);margin:0;">Koda orchestrates multiple AI models concurrently. Connect accounts or test live mirrors with zero API key dependencies.</p>
+    </div>
 
+    <!-- 5 Live AI Providers (Diagnostic Sandbox removed) -->
+    <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:20px;">
       ${renderProviderCard({
         id: "chatgpt",
         name: "OpenAI ChatGPT",
         category: "Frontier Reasoning & General Intelligence",
-        status: "connected",
+        status: "connected_zero_key",
         badgeText: "Connected (Zero-Key)",
-        models: ["ChatGPT 4o (Demo)", "GPT-4o Mini", "o1-preview"],
+        models: ["ChatGPT 4o (Demo)", "o1-mini (Demo)", "o3-mini (Demo)"],
         defaultModel: "ChatGPT 4o (Demo)"
       })}
 
@@ -588,9 +589,9 @@ function renderAISection(s) {
         id: "claude",
         name: "Anthropic Claude",
         category: "Complex Code Synthesis & Deep Nuance",
-        status: "connected",
+        status: "connected_zero_key",
         badgeText: "Connected (Zero-Key)",
-        models: ["Claude 3.5 Sonnet (Demo)", "Claude 3.5 Haiku", "Claude 3 Opus"],
+        models: ["Claude 3.5 Sonnet (Demo)", "Claude 3.5 Haiku (Demo)"],
         defaultModel: "Claude 3.5 Sonnet (Demo)"
       })}
 
@@ -623,17 +624,6 @@ function renderAISection(s) {
         models: ["DeepSeek V3", "DeepSeek R1"],
         defaultModel: "DeepSeek R1"
       })}
-
-      ${renderProviderCard({
-        id: "sandbox",
-        name: "Diagnostic Sandbox",
-        category: "Local Offline Deterministic Fallback",
-        status: "built_in",
-        badgeText: "Built-in",
-        models: ["koda-diagnostic-v1"],
-        defaultModel: "koda-diagnostic-v1",
-        onTest: false
-      })}
     </div>
 
     ${renderSettingRow({
@@ -648,80 +638,6 @@ function renderAISection(s) {
           { value: "auto", label: "Auto (Recommended)" },
           { value: "manual", label: "Manual" }
         ]
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Preferred Default Model",
-      helper: "Fallback model when automatic router is bypassed.",
-      control: renderSelect({
-        id: "ai-default-model",
-        section: "ai",
-        key: "defaultModel",
-        value: ai.defaultModel,
-        options: [
-          { value: "ChatGPT 4o (Demo)", label: "ChatGPT 4o (Demo)" },
-          { value: "Claude 3.5 Sonnet (Demo)", label: "Claude 3.5 Sonnet (Demo)" },
-          { value: "Gemini 2.0 Flash", label: "Gemini 2.0 Flash" },
-          { value: "koda-diagnostic-v1", label: "Diagnostic Sandbox" }
-        ]
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Response Length",
-      helper: "Target conciseness for generated responses.",
-      control: renderSegmentedControl({
-        id: "ai-response-len",
-        section: "ai",
-        key: "responseLength",
-        value: ai.responseLength,
-        options: [
-          { value: "short", label: "Short" },
-          { value: "balanced", label: "Balanced" },
-          { value: "detailed", label: "Detailed" }
-        ]
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Reasoning Effort",
-      helper: "Allocation of internal step-by-step thinking tokens.",
-      control: renderSegmentedControl({
-        id: "ai-reasoning-effort",
-        section: "ai",
-        key: "reasoningEffort",
-        value: ai.reasoningEffort,
-        options: [
-          { value: "low", label: "Low" },
-          { value: "medium", label: "Medium" },
-          { value: "high", label: "High" }
-        ]
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Creativity / Temperature",
-      helper: "Lower values produce deterministic, factual answers; higher values produce varied creative outputs.",
-      control: renderSlider({
-        id: "ai-creativity",
-        section: "ai",
-        key: "creativity",
-        value: ai.creativity,
-        min: 0.0,
-        max: 1.0,
-        step: 0.05
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Allow Multiple Providers Per Request",
-      helper: "Enables multi-model consensus, cross-verification, and parallel verification gates.",
-      control: renderToggle({
-        id: "ai-multi-provider",
-        section: "ai",
-        key: "allowMultipleProvidersPerRequest",
-        checked: ai.allowMultipleProvidersPerRequest
       })
     })}
 
@@ -768,19 +684,6 @@ function renderAISection(s) {
         checked: ai.privacyFirstRouting
       })
     })}
-
-    <div style="margin-top:16px;">
-      <label style="display:block;font-size:13px;font-weight:600;color:var(--text);margin-bottom:6px;">Custom System Instructions</label>
-      <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;">Prepended to all conversation prompts across all active models.</p>
-      ${renderTextInput({
-        id: "ai-custom-instructions",
-        section: "ai",
-        key: "customInstructions",
-        value: ai.customInstructions,
-        isTextarea: true,
-        placeholder: "Instructions for how Koda should format responses..."
-      })}
-    </div>
   </div>`;
 }
 

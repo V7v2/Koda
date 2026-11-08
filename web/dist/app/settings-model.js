@@ -48,8 +48,8 @@ export const DEFAULT_SETTINGS = {
       analysis: "gemini",
       quick: "chatgpt",
     },
-    providerPriority: ["chatgpt", "claude", "gemini", "perplexity", "deepseek", "sandbox"],
-    fallbackProvider: "sandbox",
+    providerPriority: ["chatgpt", "claude", "gemini", "perplexity", "deepseek"],
+    fallbackProvider: "gemini",
     maxWorkflowComplexity: 10,
     explainModelChoice: true,
     responseLength: "balanced", // "short" | "balanced" | "detailed"
@@ -185,14 +185,19 @@ export function validateSettings(settings) {
     merged[key] = { ...sectionDefaults, ...(settings[key] || {}) };
   }
   if (merged.account) {
-    if (merged.account.email === "operator@koda.local") {
+    if (merged.account.email && (merged.account.email.includes("koda.local") || merged.account.email === "operator@koda.local")) {
       merged.account.email = "";
     }
-    if (!merged.account.googleConnected && (merged.account.displayName === "Workspace Operator" || !merged.account.displayName)) {
-      merged.account.displayName = "Guest";
-    }
-    if (!merged.account.googleConnected && merged.account.username === "operator") {
-      merged.account.username = "guest";
+    if (!merged.account.googleConnected) {
+      if (!merged.account.displayName || merged.account.displayName === "Workspace Operator") {
+        merged.account.displayName = "Guest";
+      }
+      if (!merged.account.username || merged.account.username === "operator") {
+        merged.account.username = "guest";
+      }
+      merged.account.email = "";
+      merged.account.googleEmail = "";
+      merged.account.avatarUrl = "";
     }
   }
   return merged;

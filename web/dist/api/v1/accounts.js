@@ -52,7 +52,7 @@ export default async function handler(req, res) {
         providerId: "gemini",
         label: "Google Gemini",
         email: googleUser.email,
-        accountTier: "Google Workspace Operator",
+        accountTier: "Google Account",
         authType: "oauth_bearer",
         status: "active",
         providerStatus: "unconfigured",

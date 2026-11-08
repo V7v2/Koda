@@ -1,7 +1,7 @@
 // settings-main.js — Main application driver for Koda Settings Control Centre
 
-import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js?v=20261106_auth_top_v2";
-import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261106_auth_top_v2";
+import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js?v=20261107_v2";
+import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261107_v2";
 
 let activeSection = "account";
 let searchQuery = "";
@@ -200,7 +200,7 @@ function attachEvents() {
       const provId = discProvBtn.getAttribute("data-provider-id");
       pendingConfirm = {
         title: `Disconnect ${provId.toUpperCase()}`,
-        message: `Are you sure you want to disconnect ${provId.toUpperCase()}? Turns requiring this model will automatically fall back to Diagnostic Sandbox.`,
+        message: `Are you sure you want to disconnect ${provId.toUpperCase()}? Turns requiring this model will automatically fall back to another connected model.`,
         destructive: true,
         confirmText: "Sign Out",
         callback: () => {
@@ -364,9 +364,11 @@ function attachEvents() {
           settings.account.avatarUrl = "";
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });
+          try { fetch("/auth/logout?return_to=/settings").catch(() => {}); } catch(_) {}
+          try { fetch("/api/v1/auth/logout", { method: "POST" }).catch(() => {}); } catch(_) {}
           render();
           showToast("Logged out successfully");
-          try { fetch("/logout?return_to=/settings").catch(() => {}); } catch(_) {}
+          setTimeout(() => { window.location.href = "/settings"; }, 350);
         }
       };
       render();
@@ -423,7 +425,7 @@ function attachEvents() {
     const delAcctBtn = e.target.closest("[data-action='delete-account-click']");
     if (delAcctBtn) {
       pendingConfirm = {
-        title: "Delete Local Profile",
+        title: "Clear Account Data",
         message: "This will completely erase your local encrypted vault, profile, custom instructions, and preferences from this device.",
         destructive: true,
         confirmText: "Delete Profile",

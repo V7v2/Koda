@@ -31,6 +31,14 @@ export function initTheme() {
       document.documentElement.setAttribute("data-theme", next);
       try {
         localStorage.setItem(THEME_KEY, next);
+        localStorage.setItem("koda-theme", next);
+        const rawSettings = localStorage.getItem("koda_settings_v1");
+        if (rawSettings) {
+          const s = JSON.parse(rawSettings);
+          s.appearance = s.appearance || {};
+          s.appearance.theme = next;
+          localStorage.setItem("koda_settings_v1", JSON.stringify(s));
+        }
       } catch (e) {}
       updateThemeIcon(toggleBtn, next);
     });
@@ -54,8 +62,8 @@ export function initVideoBackground() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return;
   }
-  // Check saveData
-  if (navigator.connection && navigator.connection.saveData) {
+  // Check saveData or narrow mobile / Nokia CloudMosa screens
+  if ((navigator.connection && navigator.connection.saveData) || window.innerWidth <= 480) {
     return;
   }
 

@@ -216,10 +216,7 @@ function getModelOptionsHTML(s) {
         const val = `${p.id}:${m.id}`;
         const selected = !isAuto && !isDebate && (p.id === activeProv && m.id === activeMod);
         if (p.id === "koda-sandbox") {
-          let shortLabel = "Diagnostic Sandbox";
-          if (m.id.includes("critic")) shortLabel = "Sandbox (Critic)";
-          if (m.id.includes("synthesizer")) shortLabel = "Sandbox (Synthesizer)";
-          diagOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(m.displayName || m.id)}">${shortLabel}</option>`;
+          continue;
         } else if (isLinked) {
           const shortName = m.displayName || m.name || m.id;
           linkedOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}</option>`;
@@ -244,9 +241,7 @@ function getModelOptionsHTML(s) {
   if (cloudOptionsHTML) {
     modelOptionsHTML += `<optgroup label="AI Models">${cloudOptionsHTML}</optgroup>`;
   }
-  if (diagOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="Local Diagnostics">${diagOptionsHTML}</optgroup>`;
-  }
+  // Diagnostic Sandbox removed per user directive
 
   if (!linkedOptionsHTML && !cloudOptionsHTML) {
     modelOptionsHTML += `
@@ -260,9 +255,7 @@ function getModelOptionsHTML(s) {
         <option value="perplexity:sonar" title="Mirror your live Perplexity AI session">Perplexity Sonar (Linked App)</option>
         <option value="perplexity:sonar-pro" title="Mirror your live Perplexity AI session">Perplexity Sonar Pro (Linked App)</option>
       </optgroup>
-      <optgroup label="Local Diagnostics">
-        <option value="koda-sandbox:koda-diagnostic-v1" title="Deterministic offline diagnostic sandbox">Diagnostic Sandbox</option>
-      </optgroup>
+
     `;
   }
   return modelOptionsHTML;
@@ -2650,6 +2643,13 @@ function handleClick(e) {
       try {
         localStorage.setItem("koda-theme-v3", theme);
         localStorage.setItem("koda-theme", theme);
+        const rawSettings = localStorage.getItem("koda_settings_v1");
+        if (rawSettings) {
+          const s = JSON.parse(rawSettings);
+          s.appearance = s.appearance || {};
+          s.appearance.theme = theme;
+          localStorage.setItem("koda_settings_v1", JSON.stringify(s));
+        }
       } catch(err) {}
       showToast(`Theme set to ${theme.toUpperCase()}`, "ok", 1500);
       render();
