@@ -2,18 +2,48 @@ package billing
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
 var (
-	ErrWalletNotFound      = errors.New("wallet not found")
-	ErrInsufficientBalance = errors.New("insufficient available credit balance")
-	ErrInvalidAmount       = errors.New("amount must be strictly positive")
-	ErrInvalidReservation  = errors.New("reservation not found or already settled/released")
-	ErrDuplicatePayment    = errors.New("payment has already been processed")
-	ErrPaymentNotFound     = errors.New("payment order not found")
-	ErrInvalidSignature    = errors.New("invalid webhook signature")
+	ErrWalletNotFound                 = errors.New("wallet not found")
+	ErrInsufficientBalance            = errors.New("insufficient available credit balance")
+	ErrInvalidAmount                  = errors.New("amount must be strictly positive")
+	ErrInvalidReservation             = errors.New("reservation not found or already settled/released")
+	ErrReservationAlreadySettled      = errors.New("reservation is already settled")
+	ErrReservationAlreadyReleased     = errors.New("reservation is already released")
+	ErrSettlementAmountMismatch       = errors.New("settlement retry amount does not match previous settlement")
+	ErrDuplicatePayment               = errors.New("payment has already been processed")
+	ErrPaymentNotFound                = errors.New("payment order not found")
+	ErrPaymentForbidden               = errors.New("access to payment order is forbidden")
+	ErrInvalidPaymentTransition       = errors.New("invalid payment order status transition")
+	ErrInvalidPaymentStatusTransition = ErrInvalidPaymentTransition
+	ErrOrderAlreadyClaimed            = errors.New("payment order has already been claimed for settlement by another payment event")
+	ErrInvalidSignature               = errors.New("invalid webhook signature")
+	ErrBalanceOverflow                = errors.New("transaction exceeds maximum permitted balance (arithmetic overflow)")
+	ErrDuplicateReferenceConflict     = errors.New("transaction reference already exists with conflicting details")
+	ErrInvalidPaymentOrder            = errors.New("invalid payment order: provider_order_id must be non-empty printable ASCII and at most 128 characters")
+	ErrAmbiguousPaymentOrder          = errors.New("ambiguous payment order: reference matches multiple distinct payment orders")
 )
+
+const MaxProviderOrderIDLength = 128
+
+// ValidateProviderOrderID ensures provider_order_id is non-empty, between 1 and 128 characters,
+// and consists strictly of printable ASCII characters (0x21 '!' through 0x7E '~').
+// Whitespace, control characters, and non-ASCII Unicode characters are strictly rejected.
+func ValidateProviderOrderID(id string) error {
+	if len(id) == 0 || len(id) > MaxProviderOrderIDLength {
+		return ErrInvalidPaymentOrder
+	}
+	for i := 0; i < len(id); i++ {
+		b := id[i]
+		if b < 0x21 || b > 0x7E {
+			return ErrInvalidPaymentOrder
+		}
+	}
+	return nil
+}
 
 type TransactionType string
 
@@ -29,11 +59,70 @@ const (
 type PaymentStatus string
 
 const (
-	PaymentStatusCreated  PaymentStatus = "created"
-	PaymentStatusCaptured PaymentStatus = "captured"
-	PaymentStatusFailed   PaymentStatus = "failed"
-	PaymentStatusRefunded PaymentStatus = "refunded"
+	PaymentStatusCreated    PaymentStatus = "CREATED"
+	PaymentStatusPending    PaymentStatus = "PENDING"
+	PaymentStatusProcessing PaymentStatus = "PROCESSING"
+	PaymentStatusSucceeded  PaymentStatus = "SUCCEEDED"
+	PaymentStatusFailed     PaymentStatus = "FAILED"
+	PaymentStatusExpired    PaymentStatus = "EXPIRED"
+	PaymentStatusRefunded   PaymentStatus = "REFUNDED"
+	PaymentStatusDisputed   PaymentStatus = "DISPUTED"
+
+	// Legacy aliases kept for backward-compatibility
+	PaymentStatusLegacyCreated  PaymentStatus = "created"
+	PaymentStatusCaptured       PaymentStatus = "captured"
+	PaymentStatusLegacyFailed   PaymentStatus = "failed"
+	PaymentStatusLegacyRefunded PaymentStatus = "refunded"
 )
+
+// NormalizePaymentStatus standardizes status casing and legacy aliases.
+func NormalizePaymentStatus(s PaymentStatus) PaymentStatus {
+	switch strings.ToUpper(string(s)) {
+	case "CREATED":
+		return PaymentStatusCreated
+	case "PENDING":
+		return PaymentStatusPending
+	case "PROCESSING":
+		return PaymentStatusProcessing
+	case "SUCCEEDED", "CAPTURED":
+		return PaymentStatusSucceeded
+	case "FAILED":
+		return PaymentStatusFailed
+	case "EXPIRED":
+		return PaymentStatusExpired
+	case "REFUNDED":
+		return PaymentStatusRefunded
+	case "DISPUTED":
+		return PaymentStatusDisputed
+	default:
+		return s
+	}
+}
+
+// IsValidPaymentTransition validates whether a payment order status transition is permitted.
+func IsValidPaymentTransition(from, to PaymentStatus) bool {
+	f := NormalizePaymentStatus(from)
+	t := NormalizePaymentStatus(to)
+	if f == t {
+		return true // Idempotent same-state transition
+	}
+	switch f {
+	case PaymentStatusCreated:
+		return t == PaymentStatusPending || t == PaymentStatusProcessing || t == PaymentStatusSucceeded || t == PaymentStatusFailed || t == PaymentStatusExpired
+	case PaymentStatusPending:
+		return t == PaymentStatusProcessing || t == PaymentStatusSucceeded || t == PaymentStatusFailed || t == PaymentStatusExpired
+	case PaymentStatusProcessing:
+		return t == PaymentStatusSucceeded
+	case PaymentStatusSucceeded:
+		return t == PaymentStatusRefunded || t == PaymentStatusDisputed
+	case PaymentStatusDisputed:
+		return t == PaymentStatusRefunded || t == PaymentStatusSucceeded
+	case PaymentStatusFailed, PaymentStatusExpired, PaymentStatusRefunded:
+		return false // Terminal states
+	default:
+		return false
+	}
+}
 
 // Wallet represents an authenticated user's credit balance and reservation ledger.
 // Balance and ReservedBalance are integer credits. Floating-point arithmetic is strictly forbidden.
@@ -58,12 +147,12 @@ func (w *Wallet) AvailableBalance() int64 {
 
 // WalletSummary provides an aggregate overview for user dashboards.
 type WalletSummary struct {
-	Wallet          Wallet              `json:"wallet"`
-	Available       int64               `json:"availableBalance"`
-	TotalPurchased  int64               `json:"totalPurchased"`
-	TotalConsumed   int64               `json:"totalConsumed"`
-	RecentLedger    []WalletTransaction `json:"recentTransactions"`
-	RecentAIUsage   []AIUsage           `json:"recentUsage"`
+	Wallet         Wallet              `json:"wallet"`
+	Available      int64               `json:"availableBalance"`
+	TotalPurchased int64               `json:"totalPurchased"`
+	TotalConsumed  int64               `json:"totalConsumed"`
+	RecentLedger   []WalletTransaction `json:"recentTransactions"`
+	RecentAIUsage  []AIUsage           `json:"recentUsage"`
 }
 
 // WalletTransaction records an immutable ledger entry.

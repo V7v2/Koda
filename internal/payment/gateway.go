@@ -17,9 +17,9 @@ var (
 
 // OrderRequest parameters for creating a new checkout session.
 type OrderRequest struct {
-	UserID         string
-	Package        billing.CreditPackage
-	Receipt        string
+	UserID  string
+	Package billing.CreditPackage
+	Receipt string
 }
 
 // OrderResponse returned to frontend checkout client.

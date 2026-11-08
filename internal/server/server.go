@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,9 +22,12 @@ import (
 
 	"kodadev.in/koda/internal/agent"
 	"kodadev.in/koda/internal/auth"
+	"kodadev.in/koda/internal/billing"
 	"kodadev.in/koda/internal/config"
 	"kodadev.in/koda/internal/domain"
+	"kodadev.in/koda/internal/engine"
 	"kodadev.in/koda/internal/mcp"
+	"kodadev.in/koda/internal/payment"
 	"kodadev.in/koda/internal/provider"
 	"kodadev.in/koda/internal/security"
 	"kodadev.in/koda/internal/store"
@@ -42,20 +46,36 @@ func init() {
 	_ = mime.AddExtensionType(".ico", "image/x-icon")
 }
 
+func findPostgresDriver() string {
+	for _, d := range sql.Drivers() {
+		if d == "postgres" || d == "pgx" || d == "postgresql" {
+			return d
+		}
+	}
+	return ""
+}
+
 // Server wires HTTP REST & SSE routes, security headers, persistent store, providers, and embedded web assets.
 type Server struct {
-	cfg          config.Config
-	store        *store.Store
-	providers    *provider.Registry
-	federation   *auth.FederationManager
-	router       *provider.OmniRouter
-	agentRuntime *agent.Runtime
-	planner      *agent.Planner
-	consensus    *agent.ConsensusEngine
-	googleAuth   *auth.GoogleOAuthService
-	webFS        fs.FS
-	sessionToken string
-	mux          *http.ServeMux
+	cfg              config.Config
+	store            *store.Store
+	providers        *provider.Registry
+	federation       *auth.FederationManager
+	router           *provider.OmniRouter
+	agentRuntime     *agent.Runtime
+	planner          *agent.Planner
+	consensus        *agent.ConsensusEngine
+	googleAuth       *auth.GoogleOAuthService
+	webFS            fs.FS
+	sessionToken     string
+	operatorToken    string
+	engine           *engine.Engine
+	walletService    *billing.WalletService
+	billingRepo      billing.Repository
+	paymentEngine    *payment.PaymentEngine
+	reconcilerCancel context.CancelFunc
+	dbCloser         io.Closer
+	mux              *http.ServeMux
 }
 
 // New constructs a new Koda HTTP server instance.
@@ -64,6 +84,8 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 	if err != nil {
 		return nil, err
 	}
+
+	opTok := strings.TrimSpace(cfg.OperatorToken)
 
 	fm, err := auth.NewFederationManager(st, cfg.DataDir)
 	if err != nil {
@@ -74,23 +96,92 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 	omniRouter := provider.NewOmniRouter(prov, fm)
 	consensusEngine := agent.NewConsensusEngine(omniRouter, st)
 	googleAuth := auth.NewGoogleOAuthService(cfg, nil)
+	eng := engine.NewEngine(st, prov)
+
+	// Persistence assessment and repository wiring
+	var billingRepo billing.Repository
+	var dbCloser io.Closer
+
+	dbURL := strings.TrimSpace(cfg.DatabaseURL)
+	if dbURL == "" {
+		dbURL = strings.TrimSpace(os.Getenv("POSTGRES_URL"))
+	}
+
+	if dbURL != "" {
+		// PostgreSQL is explicitly configured: verify driver availability and connectivity
+		driverName := findPostgresDriver()
+		if driverName == "" {
+			return nil, fmt.Errorf("postgresql persistence is configured via DATABASE_URL/POSTGRES_URL, but no SQL driver (such as 'postgres' or 'pgx') is registered in the binary: cannot safely initialize persistent storage without driver dependency")
+		}
+
+		db, err := sql.Open(driverName, dbURL)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open postgresql database connection: %w", err)
+		}
+
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer pingCancel()
+		if err := db.PingContext(pingCtx); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("failed to connect to postgresql database at configured DATABASE_URL: %w", err)
+		}
+
+		db.SetMaxOpenConns(25)
+		db.SetMaxIdleConns(5)
+		db.SetConnMaxLifetime(5 * time.Minute)
+
+		billingRepo = billing.NewPostgresRepository(db)
+		dbCloser = db
+	} else {
+		// Explicit development / standalone in-memory mode
+		billingRepo = billing.NewMemoryRepository()
+	}
+
+	walletService := billing.NewWalletService(billingRepo, nil)
+	eng.SetBillingAuthorizer(engine.NewWalletBillingAdapter(walletService))
+	paymentEngine := payment.NewPaymentEngine(billingRepo, walletService, cfg.AllowSimulatedPayments())
+
+	// Reconcile any orphaned reservations on startup and start periodic recovery loop
+	reconciler := engine.NewReservationReconciler(billingRepo, walletService, eng.Repository(), 15*time.Minute)
+	_, _ = reconciler.ReconcileOrphanedReservations(context.Background())
+
+	reconcileCtx, reconcileCancel := context.WithCancel(context.Background())
+	go reconciler.RunPeriodic(reconcileCtx, 5*time.Minute)
 
 	s := &Server{
-		cfg:          cfg,
-		store:        st,
-		providers:    prov,
-		federation:   fm,
-		router:       omniRouter,
-		agentRuntime: rt,
-		planner:      agent.NewPlanner(st, rt),
-		consensus:    consensusEngine,
-		googleAuth:   googleAuth,
-		webFS:        webFS,
-		sessionToken: tok,
-		mux:          http.NewServeMux(),
+		cfg:              cfg,
+		store:            st,
+		providers:        prov,
+		federation:       fm,
+		router:           omniRouter,
+		agentRuntime:     rt,
+		planner:          agent.NewPlanner(st, rt),
+		consensus:        consensusEngine,
+		googleAuth:       googleAuth,
+		engine:           eng,
+		walletService:    walletService,
+		billingRepo:      billingRepo,
+		paymentEngine:    paymentEngine,
+		reconcilerCancel: reconcileCancel,
+		dbCloser:         dbCloser,
+		webFS:            webFS,
+		sessionToken:     tok,
+		operatorToken:    opTok,
+		mux:              http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s, nil
+}
+
+// Close gracefully terminates background loops and database connections.
+func (s *Server) Close() error {
+	if s.reconcilerCancel != nil {
+		s.reconcilerCancel()
+	}
+	if s.dbCloser != nil {
+		return s.dbCloser.Close()
+	}
+	return nil
 }
 
 // SetGoogleAuth allows injecting a mock or configured GoogleOAuthService (for unit/integration testing).
@@ -98,9 +189,16 @@ func (s *Server) SetGoogleAuth(svc *auth.GoogleOAuthService) {
 	s.googleAuth = svc
 }
 
-// SessionToken returns the server's ephemeral session token for local operator authentication.
+// SessionToken returns the server's ephemeral session token for local workspace operations.
 func (s *Server) SessionToken() string {
 	return s.sessionToken
+}
+
+// OperatorToken returns the server's private operator authorization token.
+// This credential is only available to server administrative callers and tests.
+// It is never exposed via HTTP responses or bootstrap payloads.
+func (s *Server) OperatorToken() string {
+	return s.operatorToken
 }
 
 // isAllowedHost verifies that r.Host is loopback or an explicitly configured host to block DNS rebinding.
@@ -186,12 +284,16 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 
-		// 3. Mutating Method Session Token Enforcement
-		if strings.HasPrefix(r.URL.Path, "/api/v1/") && isMutatingMethod(r.Method) {
+		// 3. Session Token Enforcement for Protected Endpoints
+		if s.isProtectedEndpoint(r) {
+			if s.operatorToken == "" && strings.TrimSpace(r.Header.Get("X-Koda-Operator-Token")) != "" {
+				writeError(w, http.StatusServiceUnavailable, "OPERATOR_AUTH_UNCONFIGURED", "Operator administration is not configured on this server instance (set KODA_OPERATOR_TOKEN or --operator-token)")
+				return
+			}
 			if !s.validateSessionAuth(r) {
-				s.store.RecordAudit("security_guard", "security.unauthorized_mutation_blocked", r.URL.Path,
+				s.store.RecordAudit("security_guard", "security.unauthorized_access_blocked", r.URL.Path,
 					fmt.Sprintf("Blocked unauthenticated %s %s", r.Method, r.URL.Path))
-				writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid X-Koda-Session-Token header is required for workspace mutations")
+				writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid session authentication is required to access protected workspace resources")
 				return
 			}
 		}
@@ -200,27 +302,170 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// validateSessionAuth verifies X-Koda-Session-Token, Authorization Bearer, or koda_session cookie.
+func (s *Server) isProtectedEndpoint(r *http.Request) bool {
+	p := r.URL.Path
+
+	// 1. All engine endpoints require authentication
+	if strings.HasPrefix(p, "/api/engine/") {
+		return true
+	}
+
+	// 2. Chat endpoint requires authentication
+	if p == "/api/chat" || strings.HasPrefix(p, "/api/chat/") {
+		return true
+	}
+
+	// 3. All wallet, billing, and payment endpoints require authentication
+	if strings.HasPrefix(p, "/api/v1/wallet/") || p == "/api/v1/wallet" {
+		return true
+	}
+	if strings.HasPrefix(p, "/api/v1/payments/") || p == "/api/v1/payments" {
+		return true
+	}
+
+	// 4. Mutating workspace API calls require authentication
+	if strings.HasPrefix(p, "/api/v1/") && isMutatingMethod(r.Method) {
+		if strings.HasPrefix(p, "/api/v1/auth/") && !strings.Contains(p, "logout") {
+			return false
+		}
+		return true
+	}
+
+	return false
+}
+
+// extractSessionCandidate extracts the user session token candidate from the request headers or cookies.
+// It enforces header precedence and rejects conflicting credentials:
+//  1. If both X-Koda-Session-Token and Authorization: Bearer are provided with different non-empty values, an error is returned.
+//  2. If any explicit auth header is provided (X-Koda-Session-Token or Authorization Bearer),
+//     it does NOT fall back to ambient cookies or query parameters.
+//  3. Ambient cookie (koda_session) and URL query (?token=) are checked only if no authentication headers were provided.
+func extractSessionCandidate(r *http.Request) (string, error) {
+	sessionHeader := strings.TrimSpace(r.Header.Get("X-Koda-Session-Token"))
+	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+
+	var bearerToken string
+	hasAuthHeader := authHeader != ""
+	if hasAuthHeader {
+		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			bearerToken = strings.TrimSpace(authHeader[7:])
+		} else {
+			return "", errors.New("unauthorized: invalid authorization header")
+		}
+	}
+
+	// Conflict detection if both headers are present
+	if sessionHeader != "" && bearerToken != "" {
+		if sessionHeader != bearerToken {
+			return "", errors.New("unauthorized: conflicting authentication credentials in request headers")
+		}
+	}
+
+	if sessionHeader != "" {
+		return sessionHeader, nil
+	}
+	if bearerToken != "" {
+		return bearerToken, nil
+	}
+	if hasAuthHeader {
+		// Authorization header was present but token was empty
+		return "", errors.New("unauthorized: empty bearer token")
+	}
+
+	// Fallback to cookie only if no explicit token headers were provided
+	if c, err := r.Cookie("koda_session"); err == nil && c != nil {
+		if val := strings.TrimSpace(c.Value); val != "" {
+			return val, nil
+		}
+	}
+
+	// Fallback to URL query parameter
+	if qTok := strings.TrimSpace(r.URL.Query().Get("token")); qTok != "" {
+		return qTok, nil
+	}
+
+	return "", errors.New("unauthorized: missing session token")
+}
+
+// resolveUserID returns the authenticated user identifier for the request, or an error if unauthenticated.
+func (s *Server) resolveUserID(r *http.Request) (string, error) {
+	// 1. Check dedicated operator token header
+	if opCandidate := strings.TrimSpace(r.Header.Get("X-Koda-Operator-Token")); opCandidate != "" {
+		if s.operatorToken != "" && security.ValidateSessionToken(s.operatorToken, opCandidate) {
+			prof := s.store.GetProfile()
+			if prof.ID != "" {
+				return prof.ID, nil
+			}
+			return "user_primary", nil
+		}
+		return "", errors.New("unauthorized: invalid operator token")
+	}
+
+	// 2. Extract session candidate with strict header precedence and conflict checks
+	candidate, err := extractSessionCandidate(r)
+	if err != nil {
+		return "", err
+	}
+
+	// Check if candidate matches operator token (if passed in Bearer or Session-Token)
+	if s.operatorToken != "" && security.ValidateSessionToken(s.operatorToken, candidate) {
+		prof := s.store.GetProfile()
+		if prof.ID != "" {
+			return prof.ID, nil
+		}
+		return "user_primary", nil
+	}
+
+	// Check ordinary desktop session token
+	if security.ValidateSessionToken(s.sessionToken, candidate) {
+		prof := s.store.GetProfile()
+		if prof.ID != "" {
+			return prof.ID, nil
+		}
+		return "user_primary", nil
+	}
+
+	// Check persistent application session in store
+	if sess, ok := s.store.GetSession(candidate); ok && sess != nil {
+		if sess.ExpiresAt.After(time.Now().UTC()) {
+			if sess.GoogleSub != "" {
+				return sess.GoogleSub, nil
+			}
+			if sess.GoogleUser != nil && sess.GoogleUser.Subject != "" {
+				return sess.GoogleUser.Subject, nil
+			}
+			if sess.GoogleUser != nil && sess.GoogleUser.Email != "" {
+				return sess.GoogleUser.Email, nil
+			}
+			return sess.ID, nil
+		}
+	}
+
+	return "", errors.New("unauthorized: invalid or expired session")
+}
+
+// validateSessionAuth verifies X-Koda-Operator-Token, X-Koda-Session-Token, Authorization Bearer, or koda_session cookie.
 func (s *Server) validateSessionAuth(r *http.Request) bool {
-	candidate := strings.TrimSpace(r.Header.Get("X-Koda-Session-Token"))
-	if candidate == "" {
-		if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-			candidate = strings.TrimSpace(auth[7:])
+	if opCandidate := strings.TrimSpace(r.Header.Get("X-Koda-Operator-Token")); opCandidate != "" {
+		if s.operatorToken != "" && security.ValidateSessionToken(s.operatorToken, opCandidate) {
+			return true
 		}
-	}
-	if candidate == "" {
-		if c, err := r.Cookie("koda_session"); err == nil && c != nil {
-			candidate = strings.TrimSpace(c.Value)
-		}
-	}
-	if candidate == "" {
 		return false
+	}
+
+	candidate, err := extractSessionCandidate(r)
+	if err != nil {
+		return false
+	}
+
+	if s.operatorToken != "" && security.ValidateSessionToken(s.operatorToken, candidate) {
+		return true
 	}
 	if security.ValidateSessionToken(s.sessionToken, candidate) {
 		return true
 	}
 	if sess, ok := s.store.GetSession(candidate); ok && sess != nil {
-		return true
+		return sess.ExpiresAt.After(time.Now().UTC())
 	}
 	return false
 }
@@ -243,6 +488,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /auth/google/callback", s.handleGoogleCallback)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /auth/logout", s.handleLogout)
+	s.mux.HandleFunc("GET /logout", s.handleLogout)
+	s.mux.HandleFunc("POST /logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 
 	// Projects & Context
@@ -310,7 +557,38 @@ func (s *Server) registerRoutes() {
 	// Model Context Protocol (MCP 2024-11-05) Server
 	mcpServer := mcp.NewServer(s.store, s.providers)
 	s.mux.HandleFunc("POST /api/v1/mcp", mcpServer.ServeHTTP)
+
+	// Central Koda Autonomous Engine Endpoints
+	s.mux.HandleFunc("POST /api/engine/tasks", s.handleCreateEngineTask)
+	s.mux.HandleFunc("GET /api/engine/tasks", s.handleListEngineTasks)
+	s.mux.HandleFunc("GET /api/engine/tasks/{id}", s.handleGetEngineTask)
+	s.mux.HandleFunc("POST /api/engine/tasks/{id}/cancel", s.handleCancelEngineTask)
+	s.mux.HandleFunc("POST /api/engine/tasks/{id}/approve", s.handleApproveEngineTask)
+	s.mux.HandleFunc("GET /api/engine/tasks/{id}/events", s.handleStreamEngineTaskEvents)
+
+	s.mux.HandleFunc("GET /api/engine/models", s.handleGetEngineModels)
+	s.mux.HandleFunc("GET /api/engine/capabilities", s.handleGetEngineCapabilities)
+
+	s.mux.HandleFunc("GET /api/engine/settings", s.handleGetEngineSettings)
+	s.mux.HandleFunc("PUT /api/engine/settings", s.handleUpdateEngineSettings)
+
+	s.mux.HandleFunc("POST /api/engine/companion/pair", s.handlePairCompanion)
+	s.mux.HandleFunc("POST /api/engine/companion/connect", s.handleConnectCompanion)
+
+	// Unified Chat Completion Endpoint (Autonomous by default, Manual override)
+	s.mux.HandleFunc("POST /api/chat", s.handleUnifiedChat)
 	s.mux.HandleFunc("OPTIONS /api/v1/mcp", mcpServer.ServeHTTP)
+
+	// Koda Wallet & Billing Endpoints
+	s.mux.HandleFunc("GET /api/v1/wallet/summary", s.handleGetWalletSummary)
+	s.mux.HandleFunc("GET /api/v1/wallet/balance", s.handleGetWalletSummary)
+	s.mux.HandleFunc("POST /api/v1/wallet/topup", s.handleTopUpWallet)
+	s.mux.HandleFunc("GET /api/v1/wallet/transactions", s.handleListWalletTransactions)
+
+	// Koda Payment Engine Endpoints
+	s.mux.HandleFunc("POST /api/v1/payments/orders", s.handleCreatePaymentOrder)
+	s.mux.HandleFunc("GET /api/v1/payments/orders/", s.handleGetPaymentOrder)
+	s.mux.HandleFunc("POST /api/v1/payments/simulate/complete", s.handleSimulatePaymentComplete)
 
 	if s.webFS != nil {
 		fileServer := http.FileServer(http.FS(s.webFS))
@@ -437,6 +715,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	prof := s.store.GetProfile()
+	var tools any = []any{}
+	if s.agentRuntime != nil {
+		tools = s.agentRuntime.ListTools()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"runtime": s.cfg.SafeSummary(),
 		"profile": prof,
@@ -452,7 +734,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"debateTargets":      s.router.ListActiveRouteTargets(),
 		"projects":           s.store.ListProjects(),
 		"conversations":      s.store.ListConversations(""),
-		"tools":              s.agentRuntime.ListTools(),
+		"tools":              tools,
 		"toolApprovals":      s.store.ListToolApprovals(""),
 		"auditLog":           s.store.ListAuditEvents(40),
 		"evidenceLedger":     s.getEvidenceLedger(),
@@ -2168,13 +2450,20 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.store.ClearGoogleIdentity()
 
-	// Clear session cookie
+	// Clear session and identity cookies
 	http.SetCookie(w, &http.Cookie{
 		Name:     "koda_session",
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "koda_google_user",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
 		SameSite: http.SameSiteLaxMode,
 	})
 

@@ -1085,4 +1085,3 @@ func TestEvidenceLedgerAndSnapshotVerification(t *testing.T) {
 		t.Fatalf("expected verify sha256 %s, got %s", shaHeader, verifyResp.SHA256)
 	}
 }
-

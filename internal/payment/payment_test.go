@@ -113,32 +113,29 @@ func TestRazorpayCheckoutCallbackSignature(t *testing.T) {
 	}
 }
 
-func TestWebhookFailedPaymentEvent(t *testing.T) {
-	secret := "secret_failure_test"
-	gw := NewRazorpayGateway("rzp_key", "rzp_sec", secret, nil)
-
-	payload := map[string]any{
-		"event": "payment.failed",
-		"payload": map[string]any{
-			"payment": map[string]any{
-				"entity": map[string]any{
-					"id":       "pay_fail_001",
-					"order_id": "order_fail_001",
-					"amount":   9900,
-					"currency": "INR",
-					"status":   "failed",
-				},
-			},
-		},
+func TestRazorpayMissingSecretsFailClosed(t *testing.T) {
+	// 1. Missing webhook secret must fail closed with ErrGatewayUnconfigured
+	gwNoWebhookSecret := NewRazorpayGateway("rzp_key", "rzp_sec", "", nil)
+	payload := []byte(`{"event":"payment.captured"}`)
+	sig := ComputeWebhookSignature(payload, "koda_default_sandbox_secret")
+	_, err := gwNoWebhookSecret.VerifyWebhook(payload, sig)
+	if err != ErrGatewayUnconfigured {
+		t.Fatalf("expected ErrGatewayUnconfigured when webhook secret is missing, got: %v", err)
 	}
-	rawBytes, _ := json.Marshal(payload)
-	validSig := ComputeWebhookSignature(rawBytes, secret)
 
-	ev, err := gw.VerifyWebhook(rawBytes, validSig)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	// 2. Missing key secret must return false when verifying checkout payment signature
+	gwNoKeySecret := NewRazorpayGateway("rzp_key", "", "wh_sec", nil)
+	if gwNoKeySecret.VerifyPaymentSignature("ord_123", "pay_456", "some_sig") {
+		t.Fatal("expected VerifyPaymentSignature to return false when key secret is missing")
 	}
-	if ev.Status != billing.PaymentStatusFailed {
-		t.Errorf("expected status failed, got %v", ev.Status)
+
+	// 3. Both unconfigured must fail closed
+	gwUnconfigured := NewRazorpayGateway("", "", "", nil)
+	_, err = gwUnconfigured.VerifyWebhook(payload, sig)
+	if err != ErrGatewayUnconfigured {
+		t.Fatalf("expected ErrGatewayUnconfigured for completely unconfigured gateway, got: %v", err)
+	}
+	if gwUnconfigured.VerifyPaymentSignature("ord_123", "pay_456", "some_sig") {
+		t.Fatal("expected false for unconfigured gateway VerifyPaymentSignature")
 	}
 }

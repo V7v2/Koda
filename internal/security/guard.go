@@ -179,4 +179,3 @@ func VerifyPayload(token string, key []byte) ([]byte, error) {
 	}
 	return data, nil
 }
-

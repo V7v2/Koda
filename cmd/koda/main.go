@@ -31,12 +31,16 @@ func main() {
 	portFlag := flag.Int("port", cfg.Port, "HTTP bind port")
 	dataDirFlag := flag.String("data-dir", cfg.DataDir, "Persistent workspace data directory")
 	allowedHostsFlag := flag.String("allowed-hosts", "", "Comma-separated list of additional allowed Host header values")
+	operatorTokenFlag := flag.String("operator-token", "", "Dedicated authorization token for administrative operator actions")
 	mcpFlag := flag.Bool("mcp", false, "Run in Model Context Protocol (MCP 2024-11-05) stdio mode for Claude Desktop, Cursor, or Gemini CLI")
 	flag.Parse()
 
 	cfg.Host = *hostFlag
 	cfg.Port = *portFlag
 	cfg.DataDir = *dataDirFlag
+	if *operatorTokenFlag != "" {
+		cfg.OperatorToken = *operatorTokenFlag
+	}
 	if *allowedHostsFlag != "" {
 		for _, h := range strings.Split(*allowedHostsFlag, ",") {
 			if trimmed := strings.TrimSpace(h); trimmed != "" {
@@ -46,6 +50,12 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if cfg.OperatorToken == "" {
+		logger.Info("operator administration is unconfigured; administrative wallet top-up endpoints are disabled (set KODA_OPERATOR_TOKEN or --operator-token to enable)")
+	} else {
+		logger.Info("operator administration is enabled with configured authorization credential")
+	}
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -82,6 +92,11 @@ func main() {
 		logger.Error("failed to construct HTTP server", "error", err)
 		os.Exit(1)
 	}
+	defer func() {
+		if err := srv.Close(); err != nil {
+			logger.Error("failed to gracefully close server resources", "error", err)
+		}
+	}()
 
 	addr := cfg.Host + ":" + strconv.Itoa(cfg.Port)
 	httpServer := &http.Server{

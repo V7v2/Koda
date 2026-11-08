@@ -11,33 +11,36 @@ import (
 // Config holds server-only runtime configuration and provider credentials.
 // Credentials must never be serialized to client responses.
 type Config struct {
-	Host               string   `json:"-"`
-	Port               int      `json:"-"`
-	DataDir            string   `json:"-"`
-	OpenAIAPIKey       string   `json:"-"`
-	OpenAIBaseURL      string   `json:"-"`
-	AnthropicAPIKey    string   `json:"-"`
-	AnthropicBaseURL   string   `json:"-"`
-	GeminiAPIKey       string   `json:"-"`
-	GeminiBaseURL      string   `json:"-"`
-	DeepSeekAPIKey     string   `json:"-"`
-	DeepSeekBaseURL    string   `json:"-"`
-	GrokAPIKey         string   `json:"-"`
-	GrokBaseURL        string   `json:"-"`
-	PerplexityAPIKey   string   `json:"-"`
-	PerplexityBaseURL  string   `json:"-"`
-	MistralAPIKey      string   `json:"-"`
-	MistralBaseURL     string   `json:"-"`
-	MetaAPIKey         string   `json:"-"`
-	MetaBaseURL        string   `json:"-"`
-	GoogleClientID     string   `json:"-"`
-	GoogleClientSecret string   `json:"-"`
-	GoogleRedirectURL  string   `json:"-"`
-	RazorpayKeyID      string   `json:"-"`
-	RazorpayKeySecret  string   `json:"-"`
-	RazorpayWebhookSecret string `json:"-"`
-	DatabaseURL        string   `json:"-"`
-	AllowedHosts       []string `json:"-"`
+	Host                    string   `json:"-"`
+	Port                    int      `json:"-"`
+	DataDir                 string   `json:"-"`
+	OpenAIAPIKey            string   `json:"-"`
+	OpenAIBaseURL           string   `json:"-"`
+	AnthropicAPIKey         string   `json:"-"`
+	AnthropicBaseURL        string   `json:"-"`
+	GeminiAPIKey            string   `json:"-"`
+	GeminiBaseURL           string   `json:"-"`
+	DeepSeekAPIKey          string   `json:"-"`
+	DeepSeekBaseURL         string   `json:"-"`
+	GrokAPIKey              string   `json:"-"`
+	GrokBaseURL             string   `json:"-"`
+	PerplexityAPIKey        string   `json:"-"`
+	PerplexityBaseURL       string   `json:"-"`
+	MistralAPIKey           string   `json:"-"`
+	MistralBaseURL          string   `json:"-"`
+	MetaAPIKey              string   `json:"-"`
+	MetaBaseURL             string   `json:"-"`
+	GoogleClientID          string   `json:"-"`
+	GoogleClientSecret      string   `json:"-"`
+	GoogleRedirectURL       string   `json:"-"`
+	RazorpayKeyID           string   `json:"-"`
+	RazorpayKeySecret       string   `json:"-"`
+	RazorpayWebhookSecret   string   `json:"-"`
+	DatabaseURL             string   `json:"-"`
+	AllowedHosts            []string `json:"-"`
+	OperatorToken           string   `json:"-"`
+	Environment             string   `json:"-"`
+	EnableSimulatedPayments bool     `json:"-"`
 }
 
 // SafeRuntimeSummary is safe to expose to the workspace UI. It contains zero secret material.
@@ -139,35 +142,78 @@ func Load(workDir string) Config {
 		metaBase = strings.TrimRight(strings.TrimSpace(os.Getenv("META_BASE_URL")), "/")
 	}
 
-	return Config{
-		Host:               host,
-		Port:               port,
-		DataDir:            dataDir,
-		OpenAIAPIKey:       strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
-		OpenAIBaseURL:      openAIBase,
-		AnthropicAPIKey:    strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
-		AnthropicBaseURL:   anthropicBase,
-		GeminiAPIKey:       strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
-		GeminiBaseURL:      geminiBase,
-		DeepSeekAPIKey:     strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
-		DeepSeekBaseURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("DEEPSEEK_BASE_URL")), "/"),
-		GrokAPIKey:         strings.TrimSpace(os.Getenv("GROK_API_KEY")),
-		GrokBaseURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("GROK_BASE_URL")), "/"),
-		PerplexityAPIKey:   strings.TrimSpace(os.Getenv("PERPLEXITY_API_KEY")),
-		PerplexityBaseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv("PERPLEXITY_BASE_URL")), "/"),
-		MistralAPIKey:      strings.TrimSpace(os.Getenv("MISTRAL_API_KEY")),
-		MistralBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("MISTRAL_BASE_URL")), "/"),
-		MetaAPIKey:            metaKey,
-		MetaBaseURL:           metaBase,
-		GoogleClientID:        googleClientID,
-		GoogleClientSecret:    googleClientSecret,
-		GoogleRedirectURL:     googleRedirect,
-		RazorpayKeyID:         strings.TrimSpace(os.Getenv("RAZORPAY_KEY_ID")),
-		RazorpayKeySecret:     strings.TrimSpace(os.Getenv("RAZORPAY_KEY_SECRET")),
-		RazorpayWebhookSecret: strings.TrimSpace(os.Getenv("RAZORPAY_WEBHOOK_SECRET")),
-		DatabaseURL:           strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		AllowedHosts:          allowedHosts,
+	env := strings.TrimSpace(os.Getenv("KODA_ENV"))
+	if env == "" {
+		env = strings.TrimSpace(os.Getenv("APP_ENV"))
 	}
+	if env == "" {
+		env = strings.TrimSpace(os.Getenv("ENV"))
+	}
+	if env == "" {
+		env = "development"
+	}
+
+	rawSim := strings.ToLower(strings.TrimSpace(os.Getenv("KODA_ENABLE_SIMULATED_PAYMENTS")))
+	if rawSim == "" {
+		rawSim = strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYMENTS")))
+	}
+	enableSim := rawSim == "true" || rawSim == "1" || rawSim == "yes"
+
+	return Config{
+		Host:                    host,
+		Port:                    port,
+		DataDir:                 dataDir,
+		Environment:             env,
+		EnableSimulatedPayments: enableSim,
+		OpenAIAPIKey:            strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
+		OpenAIBaseURL:           openAIBase,
+		AnthropicAPIKey:         strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
+		AnthropicBaseURL:        anthropicBase,
+		GeminiAPIKey:            strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		GeminiBaseURL:           geminiBase,
+		DeepSeekAPIKey:          strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
+		DeepSeekBaseURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("DEEPSEEK_BASE_URL")), "/"),
+		GrokAPIKey:              strings.TrimSpace(os.Getenv("GROK_API_KEY")),
+		GrokBaseURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("GROK_BASE_URL")), "/"),
+		PerplexityAPIKey:        strings.TrimSpace(os.Getenv("PERPLEXITY_API_KEY")),
+		PerplexityBaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("PERPLEXITY_BASE_URL")), "/"),
+		MistralAPIKey:           strings.TrimSpace(os.Getenv("MISTRAL_API_KEY")),
+		MistralBaseURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("MISTRAL_BASE_URL")), "/"),
+		MetaAPIKey:              metaKey,
+		MetaBaseURL:             metaBase,
+		GoogleClientID:          googleClientID,
+		GoogleClientSecret:      googleClientSecret,
+		GoogleRedirectURL:       googleRedirect,
+		RazorpayKeyID:           strings.TrimSpace(os.Getenv("RAZORPAY_KEY_ID")),
+		RazorpayKeySecret:       strings.TrimSpace(os.Getenv("RAZORPAY_KEY_SECRET")),
+		RazorpayWebhookSecret:   strings.TrimSpace(os.Getenv("RAZORPAY_WEBHOOK_SECRET")),
+		DatabaseURL:             strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		AllowedHosts:            allowedHosts,
+		OperatorToken:           loadOperatorToken(),
+	}
+}
+
+// IsProduction reports whether the server is configured in a production environment.
+func (c Config) IsProduction() bool {
+	env := strings.ToLower(strings.TrimSpace(c.Environment))
+	return env == "production" || env == "prod"
+}
+
+// AllowSimulatedPayments reports whether simulated payment endpoints and provider are permitted.
+// In production, this always returns false regardless of configuration flags.
+func (c Config) AllowSimulatedPayments() bool {
+	if c.IsProduction() {
+		return false
+	}
+	return c.EnableSimulatedPayments
+}
+
+func loadOperatorToken() string {
+	tok := strings.TrimSpace(os.Getenv("KODA_OPERATOR_TOKEN"))
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("OPERATOR_TOKEN"))
+	}
+	return tok
 }
 
 // SafeSummary returns non-sensitive runtime metadata for UI inspection.

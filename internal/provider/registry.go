@@ -104,6 +104,7 @@ func NewRegistry(cfg config.Config, httpClient *http.Client) *Registry {
 			"meta":         metaAdapter,
 			"llama":        metaAdapter, // alias
 			"koda-sandbox": sandboxAdapter,
+			"sandbox":      sandboxAdapter, // alias
 		},
 		order: []string{"chatgpt", "claude", "perplexity", "gemini", "grok", "deepseek", "mistral", "meta", "koda-sandbox"},
 	}

@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"time"
 )
 
 // Repository specifies the exact storage contract required for the wallet and billing engine.
@@ -14,6 +15,7 @@ type Repository interface {
 	ReserveCredits(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error)
 	SettleReservation(ctx context.Context, userID string, reserveTxID string, actualAmount int64, refID, desc string) (*WalletTransaction, error)
 	ReleaseReservation(ctx context.Context, userID string, reserveTxID string, refID, desc string) (*WalletTransaction, error)
+	ListUnsettledReservations(ctx context.Context, olderThan time.Duration) ([]WalletTransaction, error)
 	TopUpWallet(ctx context.Context, userID string, amount int64, refID, desc string, metadata map[string]any) (*WalletTransaction, error)
 	RefundWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error)
 	AdjustWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error)
@@ -27,6 +29,7 @@ type Repository interface {
 	CreatePayment(ctx context.Context, payment Payment) (*Payment, error)
 	GetPaymentByProviderPaymentID(ctx context.Context, paymentID string) (*Payment, error)
 	GetPaymentByOrderID(ctx context.Context, orderID string) (*Payment, error)
+	ClaimPaymentOrderForSettlement(ctx context.Context, orderID, paymentID string) (*Payment, error)
 	UpdatePaymentStatus(ctx context.Context, orderID, paymentID string, status PaymentStatus, signature string) (*Payment, error)
 
 	// AI Usage Tracking

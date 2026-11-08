@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // WalletService coordinates wallet operations, payment lifecycle, and AI billing enforcement.
@@ -60,6 +61,11 @@ func (s *WalletService) Settle(ctx context.Context, userID string, reserveTxID s
 // Release completely cancels an active reservation (e.g. if request was rejected or failed before completion).
 func (s *WalletService) Release(ctx context.Context, userID string, reserveTxID string, refID, desc string) (*WalletTransaction, error) {
 	return s.repo.ReleaseReservation(ctx, userID, reserveTxID, refID, desc)
+}
+
+// ListUnsettledReservations queries the repository for active reservations created before the given cutoff.
+func (s *WalletService) ListUnsettledReservations(ctx context.Context, olderThan time.Duration) ([]WalletTransaction, error) {
+	return s.repo.ListUnsettledReservations(ctx, olderThan)
 }
 
 // TopUp adds credits from a verified payment or administrative grant.

@@ -21,6 +21,23 @@ func NewSandboxAdapter() *SandboxAdapter {
 		delay: 14 * time.Millisecond,
 		models: []domain.ModelSpec{
 			{
+				ID:          "koda-sandbox-v1",
+				ProviderID:  "koda-sandbox",
+				DisplayName: "Koda Autonomous Diagnostic Sandbox",
+				Description: "Deterministic local diagnostic responder for offline verification.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      false,
+					AudioInput:       false,
+					AudioOutput:      false,
+					SystemPrompt:     true,
+					ReasoningTier:    "diagnostic",
+					MaxContextTokens: 32768,
+					MaxOutputTokens:  4096,
+				},
+			},
+			{
 				ID:          "koda-diagnostic-v1",
 				ProviderID:  "koda-sandbox",
 				DisplayName: "Koda Local Diagnostic v1 (Simulated)",

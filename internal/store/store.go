@@ -150,6 +150,13 @@ func Open(dataDir string) (*Store, error) {
 	return s, nil
 }
 
+// DataDir returns the root data directory holding the store files.
+func (s *Store) DataDir() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return filepath.Dir(s.filePath)
+}
+
 // Close releases the cross-process directory lock held by this store.
 func (s *Store) Close() error {
 	s.mu.Lock()

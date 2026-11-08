@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -128,6 +129,10 @@ func (p *PostgresRepository) ReserveCredits(ctx context.Context, userID string, 
 		return nil, ErrInsufficientBalance
 	}
 
+	if w.ReservedBalance > math.MaxInt64-amount {
+		return nil, ErrBalanceOverflow
+	}
+
 	w.ReservedBalance += amount
 	now := time.Now().UTC()
 
@@ -199,8 +204,31 @@ func (p *PostgresRepository) SettleReservation(ctx context.Context, userID strin
 	if len(metaJSON) > 0 {
 		_ = json.Unmarshal(metaJSON, &meta)
 	}
-	if meta != nil && (meta["settled"] == true || meta["released"] == true) {
-		return nil, ErrInvalidReservation
+	if meta != nil {
+		if meta["released"] == true {
+			return nil, ErrReservationAlreadyReleased
+		}
+		if meta["settled"] == true {
+			var prevSettled int64
+			if v, ok := meta["settledAmount"].(float64); ok {
+				prevSettled = int64(v)
+			}
+			if prevSettled != actualAmount {
+				return nil, fmt.Errorf("%w: requested %d but previously settled for %d", ErrSettlementAmountMismatch, actualAmount, prevSettled)
+			}
+			resTxIDStr, _ := meta["resolutionTxId"].(string)
+			if resTxIDStr != "" {
+				var prevTx WalletTransaction
+				err = tx.QueryRowContext(ctx, `
+					SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, created_at
+					FROM wallet_transactions WHERE id = $1
+				`, resTxIDStr).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevTx.CreatedAt)
+				if err == nil {
+					return &prevTx, nil
+				}
+			}
+			return nil, ErrReservationAlreadySettled
+		}
 	}
 
 	var w Wallet
@@ -270,6 +298,10 @@ func (p *PostgresRepository) SettleReservation(ctx context.Context, userID strin
 		return nil, err
 	}
 
+	meta["resolutionTxId"] = capTx.ID
+	updatedMetaWithRes, _ := json.Marshal(meta)
+	_, _ = tx.ExecContext(ctx, `UPDATE wallet_transactions SET metadata = $1 WHERE id = $2`, updatedMetaWithRes, reserveTxID)
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -305,8 +337,24 @@ func (p *PostgresRepository) ReleaseReservation(ctx context.Context, userID stri
 	if len(metaJSON) > 0 {
 		_ = json.Unmarshal(metaJSON, &meta)
 	}
-	if meta != nil && (meta["settled"] == true || meta["released"] == true) {
-		return nil, ErrInvalidReservation
+	if meta != nil {
+		if meta["settled"] == true {
+			return nil, ErrReservationAlreadySettled
+		}
+		if meta["released"] == true {
+			resTxIDStr, _ := meta["resolutionTxId"].(string)
+			if resTxIDStr != "" {
+				var prevTx WalletTransaction
+				err = tx.QueryRowContext(ctx, `
+					SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, created_at
+					FROM wallet_transactions WHERE id = $1
+				`, resTxIDStr).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevTx.CreatedAt)
+				if err == nil {
+					return &prevTx, nil
+				}
+			}
+			return nil, ErrReservationAlreadyReleased
+		}
 	}
 
 	var w Wallet
@@ -356,10 +404,56 @@ func (p *PostgresRepository) ReleaseReservation(ctx context.Context, userID stri
 		return nil, err
 	}
 
+	meta["resolutionTxId"] = relTx.ID
+	updatedMetaWithRes, _ := json.Marshal(meta)
+	_, _ = tx.ExecContext(ctx, `UPDATE wallet_transactions SET metadata = $1 WHERE id = $2`, updatedMetaWithRes, reserveTxID)
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &relTx, nil
+}
+
+// ListUnsettledReservations queries PostgreSQL for all reserve transactions created before cutoff that have not been settled or released.
+func (p *PostgresRepository) ListUnsettledReservations(ctx context.Context, olderThan time.Duration) ([]WalletTransaction, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+
+	cutoff := time.Now().UTC().Add(-olderThan)
+	rows, err := p.db.QueryContext(ctx, `
+		SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+		FROM wallet_transactions
+		WHERE transaction_type = $1
+		  AND created_at <= $2
+		  AND (metadata->>'settled' IS NULL OR metadata->>'settled' != 'true')
+		  AND (metadata->>'released' IS NULL OR metadata->>'released' != 'true')
+		ORDER BY created_at ASC
+	`, string(TxReserve), cutoff)
+	if err != nil {
+		return nil, fmt.Errorf("query unsettled reservations: %w", err)
+	}
+	defer rows.Close()
+
+	var result []WalletTransaction
+	for rows.Next() {
+		var tx WalletTransaction
+		var metaJSON []byte
+		if err := rows.Scan(&tx.ID, &tx.UserID, &tx.WalletID, &tx.TransactionType, &tx.Amount, &tx.BalanceAfter, &tx.ReservedAfter, &tx.ReferenceID, &tx.Description, &metaJSON, &tx.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan unsettled reservation: %w", err)
+		}
+		if len(metaJSON) > 0 {
+			var meta map[string]any
+			if err := json.Unmarshal(metaJSON, &meta); err == nil {
+				tx.Metadata = meta
+			}
+		}
+		result = append(result, tx)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amount int64, refID, desc string, metadata map[string]any) (*WalletTransaction, error) {
@@ -375,6 +469,33 @@ func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amo
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	cleanedRef := strings.TrimSpace(refID)
+	if cleanedRef != "" {
+		var prevTx WalletTransaction
+		var prevMetaJSON []byte
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+			FROM wallet_transactions
+			WHERE reference_id = $1 AND transaction_type = 'TOPUP'
+			FOR UPDATE
+		`, cleanedRef).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevMetaJSON, &prevTx.CreatedAt)
+
+		if err == nil {
+			if prevTx.UserID == userID && prevTx.Amount == amount {
+				// Legitimate idempotent retry: return original transaction
+				if len(prevMetaJSON) > 0 {
+					_ = json.Unmarshal(prevMetaJSON, &prevTx.Metadata)
+				}
+				_ = tx.Rollback()
+				return &prevTx, nil
+			}
+			return nil, fmt.Errorf("%w: reference %q already processed for user %q with amount %d",
+				ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 
 	var w Wallet
 	err = tx.QueryRowContext(ctx, `
@@ -403,6 +524,10 @@ func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amo
 		return nil, err
 	}
 
+	if w.Balance > math.MaxInt64-amount {
+		return nil, ErrBalanceOverflow
+	}
+
 	w.Balance += amount
 	_, err = tx.ExecContext(ctx, `
 		UPDATE wallets SET balance = $1, updated_at = $2 WHERE id = $3
@@ -422,6 +547,7 @@ func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amo
 		ReservedAfter:   w.ReservedBalance,
 		ReferenceID:     refID,
 		Description:     desc,
+		Metadata:        metadata,
 		CreatedAt:       now,
 	}
 
@@ -430,22 +556,156 @@ func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amo
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 	`, topTx.ID, topTx.UserID, topTx.WalletID, string(topTx.TransactionType), topTx.Amount, topTx.BalanceAfter, topTx.ReservedAfter, topTx.ReferenceID, topTx.Description, metaJSON, topTx.CreatedAt)
 	if err != nil {
+		if cleanedRef != "" && isUniqueViolation(err) {
+			// A concurrent request won the missing-row race and inserted the same top-up reference.
+			// Abort the losing transaction immediately to revert uncommitted balance mutation.
+			_ = tx.Rollback()
+
+			// Query the winning committed transaction
+			var prevTx WalletTransaction
+			var prevMetaJSON []byte
+			qErr := p.db.QueryRowContext(ctx, `
+				SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+				FROM wallet_transactions
+				WHERE reference_id = $1 AND transaction_type = 'TOPUP'
+			`, cleanedRef).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevMetaJSON, &prevTx.CreatedAt)
+			if qErr == nil {
+				if prevTx.UserID == userID && prevTx.Amount == amount {
+					if len(prevMetaJSON) > 0 {
+						_ = json.Unmarshal(prevMetaJSON, &prevTx.Metadata)
+					}
+					return &prevTx, nil
+				}
+				return nil, fmt.Errorf("%w: reference %q already processed for user %q with amount %d",
+					ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+			}
+		}
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		if cleanedRef != "" && isUniqueViolation(err) {
+			var prevTx WalletTransaction
+			var prevMetaJSON []byte
+			qErr := p.db.QueryRowContext(ctx, `
+				SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+				FROM wallet_transactions
+				WHERE reference_id = $1 AND transaction_type = 'TOPUP'
+			`, cleanedRef).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevMetaJSON, &prevTx.CreatedAt)
+			if qErr == nil {
+				if prevTx.UserID == userID && prevTx.Amount == amount {
+					if len(prevMetaJSON) > 0 {
+						_ = json.Unmarshal(prevMetaJSON, &prevTx.Metadata)
+					}
+					return &prevTx, nil
+				}
+				return nil, fmt.Errorf("%w: reference %q already processed for user %q with amount %d",
+					ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+			}
+		}
+		return nil, err
+	}
+	return &topTx, nil
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "23505") ||
+		strings.Contains(msg, "uq_wallet_transactions_topup_ref")
+}
+
+func isProviderOrderUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	isUnique := strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "23505")
+	if !isUnique {
+		return false
+	}
+	return strings.Contains(msg, "uq_payments_provider_order_id") ||
+		strings.Contains(msg, "provider_order_id")
+}
+
+func (p *PostgresRepository) RefundWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	if amount <= 0 {
+		return nil, ErrInvalidAmount
+	}
+
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var w Wallet
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, balance, reserved_balance FROM wallets WHERE user_id = $1 FOR UPDATE
+	`, userID).Scan(&w.ID, &w.Balance, &w.ReservedBalance)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrWalletNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if w.Balance > math.MaxInt64-amount {
+		return nil, ErrBalanceOverflow
+	}
+
+	now := time.Now().UTC()
+	w.Balance += amount
+	_, err = tx.ExecContext(ctx, `
+		UPDATE wallets SET balance = $1, updated_at = $2 WHERE id = $3
+	`, w.Balance, now, w.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	refTx := WalletTransaction{
+		ID:              generateID("tx_ref"),
+		UserID:          userID,
+		WalletID:        w.ID,
+		TransactionType: TxRefund,
+		Amount:          amount,
+		BalanceAfter:    w.Balance,
+		ReservedAfter:   w.ReservedBalance,
+		ReferenceID:     refID,
+		Description:     desc,
+		CreatedAt:       now,
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO wallet_transactions (id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+	`, refTx.ID, refTx.UserID, refTx.WalletID, string(refTx.TransactionType), refTx.Amount, refTx.BalanceAfter, refTx.ReservedAfter, refTx.ReferenceID, refTx.Description, refTx.CreatedAt)
+	if err != nil {
 		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &topTx, nil
-}
-
-func (p *PostgresRepository) RefundWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
-	return p.TopUpWallet(ctx, userID, amount, refID, desc, map[string]any{"refund": true})
+	return &refTx, nil
 }
 
 func (p *PostgresRepository) AdjustWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
 	if p.db == nil {
 		return nil, ErrPostgresUnconfigured
+	}
+	if amount == 0 {
+		return nil, ErrInvalidAmount
 	}
 
 	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -460,12 +720,25 @@ func (p *PostgresRepository) AdjustWallet(ctx context.Context, userID string, am
 		return nil, err
 	}
 
-	if amount < 0 && (w.Balance-w.ReservedBalance) < -amount {
-		return nil, ErrInsufficientBalance
+	if amount > 0 {
+		if w.Balance > math.MaxInt64-amount {
+			return nil, ErrBalanceOverflow
+		}
+	} else {
+		if amount == math.MinInt64 {
+			return nil, ErrInvalidAmount
+		}
+		deduct := -amount
+		if (w.Balance - w.ReservedBalance) < deduct {
+			return nil, ErrInsufficientBalance
+		}
 	}
 
 	now := time.Now().UTC()
 	w.Balance += amount
+	if w.Balance < 0 {
+		w.Balance = 0
+	}
 	_, err = tx.ExecContext(ctx, `UPDATE wallets SET balance = $1, updated_at = $2 WHERE id = $3`, w.Balance, now, w.ID)
 	if err != nil {
 		return nil, err
@@ -550,6 +823,10 @@ func (p *PostgresRepository) GetTransaction(ctx context.Context, txID string) (*
 }
 
 func (p *PostgresRepository) CreatePayment(ctx context.Context, payment Payment) (*Payment, error) {
+	if err := ValidateProviderOrderID(payment.ProviderOrderID); err != nil {
+		return nil, err
+	}
+
 	if p.db == nil {
 		return nil, ErrPostgresUnconfigured
 	}
@@ -567,6 +844,9 @@ func (p *PostgresRepository) CreatePayment(ctx context.Context, payment Payment)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`, payment.ID, payment.UserID, payment.Gateway, payment.ProviderOrderID, payment.ProviderPaymentID, payment.AmountMinor, payment.Currency, payment.CreditsGranted, string(payment.Status), payment.Signature, metaJSON, payment.CreatedAt, payment.UpdatedAt)
 	if err != nil {
+		if isProviderOrderUniqueViolation(err) {
+			return nil, ErrDuplicatePayment
+		}
 		return nil, fmt.Errorf("insert payment: %w", err)
 	}
 	return &payment, nil
@@ -598,20 +878,126 @@ func (p *PostgresRepository) GetPaymentByOrderID(ctx context.Context, orderID st
 		return nil, ErrPostgresUnconfigured
 	}
 
-	var pay Payment
-	var status string
-	err := p.db.QueryRowContext(ctx, `
+	rows, err := p.db.QueryContext(ctx, `
 		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
-		FROM payments WHERE provider_order_id = $1
-	`, orderID).Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &status, &pay.CreatedAt, &pay.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrPaymentNotFound
-	}
+		FROM payments
+		WHERE id = $1 OR provider_order_id = $1
+		LIMIT 2
+	`, orderID)
 	if err != nil {
 		return nil, err
 	}
-	pay.Status = PaymentStatus(status)
-	return &pay, nil
+	defer rows.Close()
+
+	var matches []Payment
+	for rows.Next() {
+		var pay Payment
+		var status string
+		if err := rows.Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &status, &pay.CreatedAt, &pay.UpdatedAt); err != nil {
+			return nil, err
+		}
+		pay.Status = PaymentStatus(status)
+		matches = append(matches, pay)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(matches) == 0 {
+		return nil, ErrPaymentNotFound
+	}
+	if len(matches) > 1 {
+		return nil, ErrAmbiguousPaymentOrder
+	}
+	return &matches[0], nil
+}
+
+func (p *PostgresRepository) ClaimPaymentOrderForSettlement(ctx context.Context, orderID, paymentID string) (*Payment, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
+		FROM payments
+		WHERE id = $1 OR provider_order_id = $1
+		FOR UPDATE
+	`, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var matches []Payment
+	for rows.Next() {
+		var pay Payment
+		var st string
+		if err := rows.Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &st, &pay.CreatedAt, &pay.UpdatedAt); err != nil {
+			return nil, err
+		}
+		pay.Status = PaymentStatus(st)
+		matches = append(matches, pay)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(matches) == 0 {
+		return nil, ErrPaymentNotFound
+	}
+	if len(matches) > 1 {
+		// Ambiguity detected: reference matches multiple distinct records.
+		// Abort immediately with zero mutations on either record.
+		return nil, ErrAmbiguousPaymentOrder
+	}
+
+	target := matches[0]
+	normStatus := NormalizePaymentStatus(target.Status)
+
+	if normStatus == PaymentStatusFailed || normStatus == PaymentStatusExpired || normStatus == PaymentStatusRefunded {
+		return nil, ErrInvalidPaymentTransition
+	}
+
+	if normStatus == PaymentStatusSucceeded {
+		if target.ProviderPaymentID == paymentID {
+			return &target, nil
+		}
+		return nil, ErrDuplicatePayment
+	}
+
+	if normStatus == PaymentStatusProcessing {
+		if target.ProviderPaymentID == paymentID {
+			return &target, nil
+		}
+		return nil, ErrDuplicatePayment
+	}
+
+	if normStatus == PaymentStatusCreated || normStatus == PaymentStatusPending {
+		now := time.Now().UTC()
+		_, err = tx.ExecContext(ctx, `
+			UPDATE payments
+			SET status = 'PROCESSING', provider_payment_id = $1, updated_at = $2
+			WHERE id = $3
+		`, paymentID, now, target.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		target.Status = PaymentStatusProcessing
+		target.ProviderPaymentID = paymentID
+		target.UpdatedAt = now
+		return &target, nil
+	}
+
+	return nil, ErrInvalidPaymentTransition
 }
 
 func (p *PostgresRepository) UpdatePaymentStatus(ctx context.Context, orderID, paymentID string, status PaymentStatus, signature string) (*Payment, error) {
@@ -619,23 +1005,80 @@ func (p *PostgresRepository) UpdatePaymentStatus(ctx context.Context, orderID, p
 		return nil, ErrPostgresUnconfigured
 	}
 
-	now := time.Now().UTC()
-	var pay Payment
-	var st string
-	err := p.db.QueryRowContext(ctx, `
-		UPDATE payments
-		SET status = $1, provider_payment_id = COALESCE(NULLIF($2, ''), provider_payment_id), signature = COALESCE(NULLIF($3, ''), signature), updated_at = $4
-		WHERE provider_order_id = $5
-		RETURNING id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
-	`, string(status), paymentID, signature, now, orderID).Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &st, &pay.CreatedAt, &pay.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrPaymentNotFound
-	}
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, err
 	}
-	pay.Status = PaymentStatus(st)
-	return &pay, nil
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
+		FROM payments
+		WHERE id = $1 OR provider_order_id = $1
+		FOR UPDATE
+	`, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var matches []Payment
+	for rows.Next() {
+		var pay Payment
+		var st string
+		if err := rows.Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &st, &pay.CreatedAt, &pay.UpdatedAt); err != nil {
+			return nil, err
+		}
+		pay.Status = PaymentStatus(st)
+		matches = append(matches, pay)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(matches) == 0 {
+		return nil, ErrPaymentNotFound
+	}
+	if len(matches) > 1 {
+		// Ambiguity detected: abort immediately with zero mutations.
+		return nil, ErrAmbiguousPaymentOrder
+	}
+
+	target := matches[0]
+	normTarget := NormalizePaymentStatus(status)
+	normCurr := NormalizePaymentStatus(target.Status)
+
+	if normCurr == normTarget {
+		return &target, nil
+	}
+
+	if !IsValidPaymentTransition(normCurr, normTarget) {
+		return nil, ErrInvalidPaymentTransition
+	}
+
+	now := time.Now().UTC()
+	_, err = tx.ExecContext(ctx, `
+		UPDATE payments
+		SET status = $1, provider_payment_id = COALESCE(NULLIF($2, ''), provider_payment_id), signature = COALESCE(NULLIF($3, ''), signature), updated_at = $4
+		WHERE id = $5
+	`, string(normTarget), paymentID, signature, now, target.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	target.Status = normTarget
+	if paymentID != "" {
+		target.ProviderPaymentID = paymentID
+	}
+	if signature != "" {
+		target.Signature = signature
+	}
+	target.UpdatedAt = now
+	return &target, nil
 }
 
 func (p *PostgresRepository) RecordAIUsage(ctx context.Context, usage AIUsage) error {

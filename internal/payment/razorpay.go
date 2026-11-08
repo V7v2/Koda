@@ -148,7 +148,7 @@ func (r *RazorpayGateway) VerifyWebhook(payload []byte, signature string) (*Webh
 
 	secret := r.webhookSecret
 	if secret == "" {
-		secret = "koda_default_sandbox_secret"
+		return nil, ErrGatewayUnconfigured
 	}
 
 	expectedSig := ComputeWebhookSignature(payload, secret)
@@ -225,7 +225,7 @@ func (r *RazorpayGateway) VerifyPaymentSignature(orderID, paymentID, signature s
 
 	secret := r.keySecret
 	if secret == "" {
-		secret = "koda_default_sandbox_secret"
+		return false
 	}
 
 	data := orderID + "|" + paymentID
