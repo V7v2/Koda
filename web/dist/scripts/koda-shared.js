@@ -180,6 +180,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
 // 7. Hero Sticky Parallax Scroll Effect (Kiro.dev style)
 export function initHeroScrollEffect() {
+  if (document.getElementById('landing-scrollytelling') || document.querySelector('script[src*="landing-scrollytelling"]')) {
+    return; // landing-scrollytelling.js handles the smooth 3D scrub
+  }
   if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return;
   }

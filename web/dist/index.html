@@ -16,6 +16,101 @@
       } catch(e) {}
     })();
   </script>
+  <script src="/scripts/lenis.min.js"></script>
+  <style id="landing-scrollytelling-styles">
+    /* Continuous scrollytelling canvas: eliminates the "drawer sliding into another page" look */
+    .page-sheet {
+      position: relative !important;
+      z-index: 10 !important;
+      background-color: transparent !important;
+      border-top: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      margin-top: 0 !important;
+      padding-top: var(--space-4) !important;
+    }
+
+    /* Hero elements hardware acceleration */
+    .hero {
+      position: relative;
+      z-index: 5;
+    }
+
+    .hero__content {
+      will-change: transform, opacity;
+      transform-origin: center left;
+    }
+
+    .hero-live-panel {
+      will-change: transform, box-shadow;
+      transform-style: preserve-3d;
+      transform-origin: center center;
+    }
+
+    /* Kinetic Masked Typography (Simple Studio style) */
+    .kinetic-masked {
+      overflow: hidden !important;
+      display: block;
+    }
+
+    .kinetic-line-inner {
+      display: inline-block;
+      transform: translate3d(0, 105%, 0);
+      opacity: 0;
+      transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: transform, opacity;
+    }
+
+    .kinetic-masked.is-in-view .kinetic-line-inner {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+    }
+
+    /* Spring Cards (3 Value Pillars & Panels) */
+    .kinetic-card {
+      opacity: 0;
+      transform: translate3d(0, 24px, 0) scale(0.965);
+      transition: opacity 0.65s cubic-bezier(0.16, 1, 0.3, 1), transform 0.65s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.35s ease, box-shadow 0.35s ease;
+      will-change: transform, opacity;
+    }
+
+    .kinetic-card.is-revealed {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+
+    .kinetic-card:hover {
+      border-color: rgba(255, 255, 255, 0.3) !important;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+    }
+
+    /* Luxury Ambient Cursor Spotlight (Desktop only) */
+    .landing-spotlight {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 700px;
+      height: 700px;
+      margin-top: -350px;
+      margin-left: -350px;
+      pointer-events: none;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.012) 35%, transparent 70%);
+      border-radius: 50%;
+      z-index: 2;
+      will-change: transform;
+    }
+
+    /* Subtle breathing glow on live indicator dots */
+    .status-dot--approved {
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.4);
+      animation: landing-pulse-dot 3s ease-in-out infinite;
+    }
+
+    @keyframes landing-pulse-dot {
+      0%, 100% { box-shadow: 0 0 6px rgba(16, 185, 129, 0.3); opacity: 1; }
+      50% { box-shadow: 0 0 14px rgba(16, 185, 129, 0.7); opacity: 0.85; }
+    }
+  </style>
 </head>
 <body>
 
@@ -432,7 +527,8 @@
     </div>
   </footer>
 
-  <script type="module" src="/scripts/koda-shared.js?v=20261030"></script>
+    <script type="module" src="/scripts/koda-shared.js?v=20261030"></script>
+  <script type="module" id="landing-scrollytelling" src="/scripts/landing-scrollytelling.js?v=20261109"></script>
 </body>
 </html>
 
