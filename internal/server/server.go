@@ -1140,7 +1140,7 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	provID := strings.TrimSpace(body.ProviderID)
-	if provID == "" {
+	if provID == "" || provID == "auto" {
 		provID = "gemini"
 	}
 	ad, err := s.providers.GetAdapter(provID)
@@ -1149,7 +1149,7 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	modelID := strings.TrimSpace(body.ModelID)
-	if modelID == "" && len(ad.Info().Models) > 0 {
+	if (modelID == "" || modelID == "auto") && len(ad.Info().Models) > 0 {
 		modelID = ad.Info().Models[0].ID
 	}
 	if _, ok := ad.SupportsModel(modelID); !ok {

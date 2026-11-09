@@ -32,8 +32,13 @@ func main() {
 	dataDirFlag := flag.String("data-dir", cfg.DataDir, "Persistent workspace data directory")
 	allowedHostsFlag := flag.String("allowed-hosts", "", "Comma-separated list of additional allowed Host header values")
 	operatorTokenFlag := flag.String("operator-token", "", "Dedicated authorization token for administrative operator actions")
+	simFlag := flag.Bool("enable-simulated-payments", cfg.EnableSimulatedPayments, "Enable simulated payment orders in non-production")
 	mcpFlag := flag.Bool("mcp", false, "Run in Model Context Protocol (MCP 2024-11-05) stdio mode for Claude Desktop, Cursor, or Gemini CLI")
 	flag.Parse()
+
+	if *simFlag {
+		cfg.EnableSimulatedPayments = true
+	}
 
 	cfg.Host = *hostFlag
 	cfg.Port = *portFlag

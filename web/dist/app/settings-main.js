@@ -533,7 +533,8 @@ function attachEvents() {
       const amountCents = pkg === "pro_5000" ? 45000 : (pkg === "team_20000" ? 160000 : 9900);
       showToast("Simulating secure payment...", "ok");
       kodaAPI.createPaymentOrder(pkg, amountCents, "INR").then(order => {
-        return kodaAPI.simulatePaymentComplete(order.id, "success");
+        const orderId = order?.order?.id || order?.id || order?.orderId;
+        return kodaAPI.simulatePaymentComplete(orderId, "success");
       }).then(() => {
         return Promise.all([kodaAPI.getWalletSummary(), kodaAPI.getWalletUsage()]);
       }).then(([summary, usage]) => {

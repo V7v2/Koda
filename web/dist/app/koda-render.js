@@ -2152,7 +2152,8 @@ function handleClick(e) {
       showToast("Simulating secure top-up order...", "ok", 1500);
       if (kodaAPI.createPaymentOrder && kodaAPI.simulatePaymentComplete) {
         kodaAPI.createPaymentOrder(pkg, amountCents, "INR").then(order => {
-          return kodaAPI.simulatePaymentComplete(order.id, "success");
+          const orderId = order?.order?.id || order?.id || order?.orderId;
+          return kodaAPI.simulatePaymentComplete(orderId, "success");
         }).then(() => {
           return Promise.all([kodaAPI.getWalletSummary(), kodaAPI.getWalletUsage(), kodaAPI.getWalletTransactions()]);
         }).then(([summary, usage, txs]) => {

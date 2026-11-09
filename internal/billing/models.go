@@ -291,6 +291,14 @@ func PredefinedPackages() []CreditPackage {
 
 // GetPackageByID looks up a credit package by ID.
 func GetPackageByID(id string) (CreditPackage, bool) {
+	aliasMap := map[string]string{
+		"starter_1000": "pkg_starter",
+		"pro_5000":     "pkg_builder",
+		"team_20000":   "pkg_pro",
+	}
+	if canonical, ok := aliasMap[id]; ok {
+		id = canonical
+	}
 	for _, p := range PredefinedPackages() {
 		if p.ID == id {
 			return p, true

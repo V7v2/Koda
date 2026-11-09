@@ -158,6 +158,9 @@ func Load(workDir string) Config {
 		rawSim = strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYMENTS")))
 	}
 	enableSim := rawSim == "true" || rawSim == "1" || rawSim == "yes"
+	if rawSim == "" && env != "production" {
+		enableSim = true
+	}
 
 	return Config{
 		Host:                    host,
