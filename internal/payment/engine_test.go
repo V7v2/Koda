@@ -562,7 +562,7 @@ func TestPaymentEngine_CreateOrderRejectsInvalidProviderOrderID(t *testing.T) {
 	ctx := context.Background()
 	engine, _, _ := setupTestEngine(t, true)
 
-	badIDs := []string{"", "   ", "  order_sp  ", strings.Repeat("z", 130)}
+	badIDs := []string{"", "   ", "  order_sp  ", strings.Repeat("z", 130), "pay_order_reserved"}
 
 	for _, badID := range badIDs {
 		p := &mockInvalidProvider{name: "bad_prov", returnedOrderID: badID}
@@ -575,39 +575,36 @@ func TestPaymentEngine_CreateOrderRejectsInvalidProviderOrderID(t *testing.T) {
 	}
 }
 
+// ambiguousRepoWrapper wraps a billing.Repository to simulate ambiguous reference resolution
+// during payment settlement tests without needing any production validation bypasses.
+type ambiguousRepoWrapper struct {
+	billing.Repository
+	ambiguousRef string
+}
+
+func (w *ambiguousRepoWrapper) GetPaymentByOrderID(ctx context.Context, orderID string) (*billing.Payment, error) {
+	if orderID == w.ambiguousRef {
+		return nil, billing.ErrAmbiguousPaymentOrder
+	}
+	return w.Repository.GetPaymentByOrderID(ctx, orderID)
+}
+
+func (w *ambiguousRepoWrapper) ClaimPaymentOrderForSettlement(ctx context.Context, orderID, paymentID string) (*billing.Payment, error) {
+	if orderID == w.ambiguousRef {
+		return nil, billing.ErrAmbiguousPaymentOrder
+	}
+	return w.Repository.ClaimPaymentOrderForSettlement(ctx, orderID, paymentID)
+}
+
 func TestPaymentEngine_AmbiguousOrderReference_RejectionAndZeroCredits(t *testing.T) {
 	ctx := context.Background()
-	engine, repo, walletService := setupTestEngine(t, true)
-
-	// Create Order A with ID: "shared_collision", ProviderOrderID: "prov_order_A"
-	payA := billing.Payment{
-		ID:              "shared_collision",
-		UserID:          "user_A",
-		Gateway:         "simulated",
-		ProviderOrderID: "prov_order_A",
-		AmountMinor:     9900,
-		Currency:        "INR",
-		CreditsGranted:  1000,
-		Status:          billing.PaymentStatusCreated,
+	baseRepo := billing.NewMemoryRepository()
+	walletService := billing.NewWalletService(baseRepo, nil)
+	fakeRepo := &ambiguousRepoWrapper{
+		Repository:   baseRepo,
+		ambiguousRef: "shared_collision",
 	}
-	if _, err := repo.CreatePayment(ctx, payA); err != nil {
-		t.Fatalf("failed to create order A: %v", err)
-	}
-
-	// Create Order B with ID: "pay_B", ProviderOrderID: "shared_collision"
-	payB := billing.Payment{
-		ID:              "pay_B",
-		UserID:          "user_B",
-		Gateway:         "simulated",
-		ProviderOrderID: "shared_collision",
-		AmountMinor:     9900,
-		Currency:        "INR",
-		CreditsGranted:  1000,
-		Status:          billing.PaymentStatusCreated,
-	}
-	if _, err := repo.CreatePayment(ctx, payB); err != nil {
-		t.Fatalf("failed to create order B: %v", err)
-	}
+	engine := NewPaymentEngine(fakeRepo, walletService, true)
 
 	// ProcessVerifiedPayment with ambiguous reference "shared_collision" must fail with ErrAmbiguousPaymentOrder
 	_, _, err := engine.ProcessVerifiedPayment(ctx, "simulated", "shared_collision", "token_ambig", 9900, "INR", nil)

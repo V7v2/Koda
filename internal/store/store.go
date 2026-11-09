@@ -895,8 +895,13 @@ func (s *Store) GetConversation(convID string) (domain.Conversation, error) {
 	return domain.Conversation{}, ErrNotFound
 }
 
-// CreateConversation creates a new conversation thread in a project.
+// CreateConversation creates a new conversation thread in a project without a specific user owner.
 func (s *Store) CreateConversation(projectID, title, providerID, modelID string) (domain.Conversation, error) {
+	return s.CreateConversationForUser("", projectID, title, providerID, modelID)
+}
+
+// CreateConversationForUser creates a new conversation thread in a project bound to a specific user.
+func (s *Store) CreateConversationForUser(userID, projectID, title, providerID, modelID string) (domain.Conversation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	projExists := false
@@ -918,6 +923,7 @@ func (s *Store) CreateConversation(projectID, title, providerID, modelID string)
 	now := time.Now().UTC()
 	conv := domain.Conversation{
 		ID:         newID("conv"),
+		UserID:     userID,
 		ProjectID:  projectID,
 		Title:      title,
 		ProviderID: providerID,
@@ -927,11 +933,26 @@ func (s *Store) CreateConversation(projectID, title, providerID, modelID string)
 		UpdatedAt:  now,
 	}
 	s.state.Conversations = append(s.state.Conversations, conv)
-	s.recordAuditLocked("operator", "conversation.created", conv.ID, fmt.Sprintf("Created conversation %q (%s/%s)", title, providerID, modelID))
+	s.recordAuditLocked("operator", "conversation.created", conv.ID, fmt.Sprintf("Created conversation %q for user %q (%s/%s)", title, userID, providerID, modelID))
 	if err := s.saveLocked(); err != nil {
 		return domain.Conversation{}, err
 	}
 	return conv, nil
+}
+
+// AssignConversationUser sets or changes the user owner of a conversation.
+func (s *Store) AssignConversationUser(convID, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.state.Conversations {
+		if s.state.Conversations[i].ID == convID {
+			s.state.Conversations[i].UserID = userID
+			s.state.Conversations[i].UpdatedAt = time.Now().UTC()
+			return s.saveLocked()
+		}
+	}
+	return ErrNotFound
 }
 
 // UpdateConversation updates a conversation's title, providerId, or modelId.

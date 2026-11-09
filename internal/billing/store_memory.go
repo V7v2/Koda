@@ -19,10 +19,13 @@ func generateID(prefix string) string {
 }
 
 type resResolution struct {
-	txID      string
-	operation TransactionType // TxCapture or TxRelease
-	amount    int64
-	userID    string
+	txID         string
+	operation    TransactionType // TxCapture or TxRelease
+	actualCharge int64           // Actual requested customer charge (A)
+	collected    int64           // Amount actually collected from wallet balance
+	deficit      int64           // Uncollected overage
+	released     int64           // Reserved amount released
+	userID       string
 }
 
 // MemoryRepository provides a concurrency-safe, in-memory implementation of billing.Repository.
@@ -40,6 +43,10 @@ type MemoryRepository struct {
 	settledRes        map[string]bool               // reserveTxID -> settled/released
 	resolutions       map[string]resResolution      // reserveTxID -> resResolution
 	topupRefs         map[string]string             // referenceID -> txID (scoped to TxTopUp)
+	reserveRefs       map[string]string             // referenceID -> txID (scoped to TxReserve)
+	attempts          map[string]*ProviderAttempt   // attemptID -> ProviderAttempt
+	attemptsByRes     map[string]string             // reservationID -> attemptID
+	userAttempts      map[string][]string           // userID -> []attemptID
 }
 
 // NewMemoryRepository initializes an empty in-memory billing repository.
@@ -56,6 +63,10 @@ func NewMemoryRepository() *MemoryRepository {
 		settledRes:        make(map[string]bool),
 		resolutions:       make(map[string]resResolution),
 		topupRefs:         make(map[string]string),
+		reserveRefs:       make(map[string]string),
+		attempts:          make(map[string]*ProviderAttempt),
+		attemptsByRes:     make(map[string]string),
+		userAttempts:      make(map[string][]string),
 	}
 }
 
@@ -106,6 +117,27 @@ func (m *MemoryRepository) ReserveCredits(ctx context.Context, userID string, am
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// 1. Idempotency Check on reference_id
+	cleanedRef := strings.TrimSpace(refID)
+	if cleanedRef != "" {
+		if prevTxID, exists := m.reserveRefs[cleanedRef]; exists {
+			if prevTx, found := m.transactions[prevTxID]; found {
+				if prevTx.UserID != userID {
+					return nil, fmt.Errorf("%w: reference %q already exists for another user", ErrDuplicateReferenceConflict, cleanedRef)
+				}
+				if res, resolved := m.resolutions[prevTxID]; resolved {
+					return nil, fmt.Errorf("%w: reference %q has already been resolved (%s)", ErrDuplicateReferenceConflict, cleanedRef, res.operation)
+				}
+				if prevTx.Amount != amount {
+					return nil, fmt.Errorf("%w: reference %q already reserved with amount %d, requested %d", ErrDuplicateReferenceConflict, cleanedRef, prevTx.Amount, amount)
+				}
+				// Exact match idempotent replay
+				txCopy := *prevTx
+				return &txCopy, nil
+			}
+		}
+	}
+
 	w, ok := m.wallets[userID]
 	if !ok {
 		now := time.Now().UTC()
@@ -152,6 +184,9 @@ func (m *MemoryRepository) ReserveCredits(ctx context.Context, userID string, am
 
 	m.transactions[tx.ID] = tx
 	m.userTxMap[userID] = append(m.userTxMap[userID], tx.ID)
+	if cleanedRef != "" {
+		m.reserveRefs[cleanedRef] = tx.ID
+	}
 
 	txCopy := *tx
 	return &txCopy, nil
@@ -174,8 +209,8 @@ func (m *MemoryRepository) SettleReservation(ctx context.Context, userID string,
 			if res.userID != userID {
 				return nil, ErrInvalidReservation
 			}
-			if res.amount != actualAmount {
-				return nil, fmt.Errorf("%w: requested %d but previously settled for %d", ErrSettlementAmountMismatch, actualAmount, res.amount)
+			if res.actualCharge != actualAmount {
+				return nil, fmt.Errorf("%w: requested %d but previously settled for %d", ErrSettlementAmountMismatch, actualAmount, res.actualCharge)
 			}
 			// Idempotent retry: return previously generated capture transaction
 			if prevTx, ok := m.transactions[res.txID]; ok {
@@ -197,20 +232,42 @@ func (m *MemoryRepository) SettleReservation(ctx context.Context, userID string,
 	}
 
 	reservedAmt := reserveTx.Amount
-	if actualAmount > reservedAmt {
-		// Prevent settlement exceeding reservation buffer
-		actualAmount = reservedAmt
+	var collected int64
+	var released int64
+	var deficit int64
+
+	if actualAmount <= reservedAmt {
+		collected = actualAmount
+		released = reservedAmt - actualAmount
+		deficit = 0
+	} else {
+		overage := actualAmount - reservedAmt
+		var unreserved int64
+		if w.Balance > w.ReservedBalance {
+			unreserved = w.Balance - w.ReservedBalance
+		}
+		additional := overage
+		if additional > unreserved {
+			additional = unreserved
+		}
+		collected = reservedAmt + additional
+		released = 0
+		deficit = actualAmount - collected
 	}
 
-	// Release reserved portion and deduct actual amount
+	// Release reserved portion and deduct collected amount
 	w.ReservedBalance -= reservedAmt
 	if w.ReservedBalance < 0 {
 		w.ReservedBalance = 0
 	}
 
-	w.Balance -= actualAmount
+	w.Balance -= collected
 	if w.Balance < 0 {
 		w.Balance = 0
+	}
+
+	if w.ReservedBalance > w.Balance {
+		return nil, fmt.Errorf("invariant violation: reserved_balance (%d) exceeds balance (%d)", w.ReservedBalance, w.Balance)
 	}
 
 	now := time.Now().UTC()
@@ -222,16 +279,19 @@ func (m *MemoryRepository) SettleReservation(ctx context.Context, userID string,
 		UserID:          userID,
 		WalletID:        w.ID,
 		TransactionType: TxCapture,
-		Amount:          -actualAmount,
+		Amount:          -collected,
 		BalanceAfter:    w.Balance,
 		ReservedAfter:   w.ReservedBalance,
 		ReferenceID:     refID,
 		Description:     desc,
 		Metadata: map[string]any{
-			"reserveTxId":    reserveTxID,
-			"reservedAmount": reservedAmt,
-			"settledAmount":  actualAmount,
-			"releasedAmount": reservedAmt - actualAmount,
+			"reserveTxId":         reserveTxID,
+			"reservedAmount":      reservedAmt,
+			"actualChargeCredits": actualAmount,
+			"collectedCredits":    collected,
+			"deficitCredits":      deficit,
+			"releasedCredits":     released,
+			"settledAmount":       collected,
 		},
 		CreatedAt: now,
 	}
@@ -239,10 +299,13 @@ func (m *MemoryRepository) SettleReservation(ctx context.Context, userID string,
 	m.transactions[tx.ID] = tx
 	m.userTxMap[userID] = append(m.userTxMap[userID], tx.ID)
 	m.resolutions[reserveTxID] = resResolution{
-		txID:      tx.ID,
-		operation: TxCapture,
-		amount:    actualAmount,
-		userID:    userID,
+		txID:         tx.ID,
+		operation:    TxCapture,
+		actualCharge: actualAmount,
+		collected:    collected,
+		deficit:      deficit,
+		released:     released,
+		userID:       userID,
 	}
 
 	txCopy := *tx
@@ -311,10 +374,13 @@ func (m *MemoryRepository) ReleaseReservation(ctx context.Context, userID string
 	m.transactions[tx.ID] = tx
 	m.userTxMap[userID] = append(m.userTxMap[userID], tx.ID)
 	m.resolutions[reserveTxID] = resResolution{
-		txID:      tx.ID,
-		operation: TxRelease,
-		amount:    0,
-		userID:    userID,
+		txID:         tx.ID,
+		operation:    TxRelease,
+		actualCharge: 0,
+		collected:    0,
+		deficit:      0,
+		released:     reservedAmt,
+		userID:       userID,
 	}
 
 	txCopy := *tx
@@ -567,6 +633,12 @@ func (m *MemoryRepository) resolvePaymentLocked(ref string) (*Payment, error) {
 }
 
 func (m *MemoryRepository) CreatePayment(ctx context.Context, payment Payment) (*Payment, error) {
+	if payment.ID == "" {
+		payment.ID = generateID("pay")
+	}
+	if err := ValidateInternalPaymentID(payment.ID); err != nil {
+		return nil, err
+	}
 	if err := ValidateProviderOrderID(payment.ProviderOrderID); err != nil {
 		return nil, err
 	}
@@ -574,19 +646,23 @@ func (m *MemoryRepository) CreatePayment(ctx context.Context, payment Payment) (
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// Same-column uniqueness
 	if _, exists := m.paymentsByOrderID[payment.ProviderOrderID]; exists {
 		return nil, ErrDuplicatePayment
 	}
-	if payment.ID != "" {
-		if _, exists := m.paymentsByID[payment.ID]; exists {
-			return nil, ErrDuplicatePayment
-		}
+	if _, exists := m.paymentsByID[payment.ID]; exists {
+		return nil, ErrDuplicatePayment
+	}
+
+	// Cross-column collision prevention (defense-in-depth)
+	if _, exists := m.paymentsByID[payment.ProviderOrderID]; exists {
+		return nil, ErrDuplicatePayment
+	}
+	if _, exists := m.paymentsByOrderID[payment.ID]; exists {
+		return nil, ErrDuplicatePayment
 	}
 
 	now := time.Now().UTC()
-	if payment.ID == "" {
-		payment.ID = generateID("pay")
-	}
 	payment.CreatedAt = now
 	payment.UpdatedAt = now
 
@@ -722,11 +798,21 @@ func (m *MemoryRepository) RecordAIUsage(ctx context.Context, usage AIUsage) err
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.aiUsage == nil {
+		m.aiUsage = make(map[string][]AIUsage)
+	}
+
 	if usage.ID == "" {
 		usage.ID = generateID("use")
 	}
 	if usage.CreatedAt.IsZero() {
 		usage.CreatedAt = time.Now().UTC()
+	}
+
+	for _, existing := range m.aiUsage[usage.UserID] {
+		if existing.ID == usage.ID {
+			return nil // Idempotent: already recorded
+		}
 	}
 
 	m.aiUsage[usage.UserID] = append(m.aiUsage[usage.UserID], usage)
@@ -791,4 +877,263 @@ func (m *MemoryRepository) GetWalletSummary(ctx context.Context, userID string) 
 		RecentLedger:   txs,
 		RecentAIUsage:  usages,
 	}, nil
+}
+
+
+func cloneProviderAttempt(a *ProviderAttempt) *ProviderAttempt {
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	if a.Metadata != nil {
+		cp.Metadata = make(map[string]any, len(a.Metadata))
+		for k, v := range a.Metadata {
+		cp.Metadata[k] = v
+		}
+	}
+	return &cp
+}
+
+func (m *MemoryRepository) CreateAttempt(ctx context.Context, attempt ProviderAttempt) (*ProviderAttempt, error) {
+	if strings.TrimSpace(attempt.UserID) == "" {
+		return nil, fmt.Errorf("user_id cannot be empty")
+	}
+	if strings.TrimSpace(attempt.TaskID) == "" {
+		return nil, fmt.Errorf("task_id cannot be empty")
+	}
+	if attempt.ID == "" {
+		attempt.ID = generateID("att")
+	}
+
+	attempt.Status = NormalizeAttemptStatus(attempt.Status)
+	if attempt.Status == "" {
+		attempt.Status = AttemptStatusRequestCreated
+	}
+	if !IsKnownAttemptStatus(attempt.Status) {
+		return nil, fmt.Errorf("%w: unknown status %s", ErrInvalidAttemptTransition, attempt.Status)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, exists := m.attempts[attempt.ID]; exists {
+		return nil, ErrDuplicateAttempt
+	}
+
+	resID := strings.TrimSpace(attempt.ReservationID)
+	if resID != "" {
+		if existingAttID, exists := m.attemptsByRes[resID]; exists {
+			if existingAttID != attempt.ID {
+				return nil, ErrDuplicateReservationAssociation
+			}
+		}
+	}
+
+	now := time.Now().UTC()
+	if attempt.CreatedAt.IsZero() {
+		attempt.CreatedAt = now
+	}
+	attempt.UpdatedAt = now
+
+	cp := cloneProviderAttempt(&attempt)
+	m.attempts[attempt.ID] = cp
+	if resID != "" {
+		m.attemptsByRes[resID] = attempt.ID
+	}
+	m.userAttempts[attempt.UserID] = append(m.userAttempts[attempt.UserID], attempt.ID)
+
+	return cloneProviderAttempt(cp), nil
+}
+
+func (m *MemoryRepository) GetAttempt(ctx context.Context, attemptID string) (*ProviderAttempt, error) {
+	if strings.TrimSpace(attemptID) == "" {
+		return nil, ErrAttemptNotFound
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	att, ok := m.attempts[attemptID]
+	if !ok {
+		return nil, ErrAttemptNotFound
+	}
+	return cloneProviderAttempt(att), nil
+}
+
+func (m *MemoryRepository) GetAttemptByReservationID(ctx context.Context, reservationID string) (*ProviderAttempt, error) {
+	resID := strings.TrimSpace(reservationID)
+	if resID == "" {
+		return nil, ErrAttemptNotFound
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	attID, ok := m.attemptsByRes[resID]
+	if !ok {
+		return nil, ErrAttemptNotFound
+	}
+	att, ok := m.attempts[attID]
+	if !ok {
+		return nil, ErrAttemptNotFound
+	}
+	return cloneProviderAttempt(att), nil
+}
+
+func (m *MemoryRepository) UpdateAttemptStatus(ctx context.Context, attemptID string, fromStatus, toStatus AttemptStatus, update AttemptUpdate) (*ProviderAttempt, error) {
+	if strings.TrimSpace(attemptID) == "" {
+		return nil, ErrAttemptNotFound
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	att, ok := m.attempts[attemptID]
+	if !ok {
+		return nil, ErrAttemptNotFound
+	}
+
+	if fromStatus != "" {
+		normFrom := NormalizeAttemptStatus(fromStatus)
+		if att.Status != normFrom {
+			return nil, fmt.Errorf("%w: expected status %s, current is %s", ErrInvalidAttemptTransition, normFrom, att.Status)
+		}
+	}
+
+	targetStatus := NormalizeAttemptStatus(toStatus)
+	if targetStatus == "" {
+		targetStatus = att.Status
+	}
+	if !IsValidAttemptTransition(att.Status, targetStatus) {
+		return nil, fmt.Errorf("%w: cannot transition from %s to %s", ErrInvalidAttemptTransition, att.Status, targetStatus)
+	}
+
+	if update.ReservationID != nil {
+		newRes := strings.TrimSpace(*update.ReservationID)
+		if newRes != "" {
+			if existingAttID, exists := m.attemptsByRes[newRes]; exists && existingAttID != att.ID {
+				return nil, ErrDuplicateReservationAssociation
+			}
+			m.attemptsByRes[newRes] = att.ID
+		}
+		att.ReservationID = newRes
+	}
+	if update.ProviderAttemptID != nil {
+		att.ProviderAttemptID = *update.ProviderAttemptID
+	}
+	if update.EstimatedCredits != nil {
+		att.EstimatedCredits = *update.EstimatedCredits
+	}
+	if update.ActualCredits != nil {
+		att.ActualCredits = *update.ActualCredits
+	}
+	if update.SettlementTxID != nil {
+		att.SettlementTxID = *update.SettlementTxID
+	}
+	if update.InputTokens != nil {
+		att.InputTokens = *update.InputTokens
+	}
+	if update.OutputTokens != nil {
+		att.OutputTokens = *update.OutputTokens
+	}
+	if update.TotalTokens != nil {
+		att.TotalTokens = *update.TotalTokens
+	}
+	if update.CachedTokens != nil {
+		att.CachedTokens = *update.CachedTokens
+	}
+	if update.UsageReconciled != nil {
+		att.UsageReconciled = *update.UsageReconciled
+	}
+	if update.ErrorNote != nil {
+		att.ErrorNote = *update.ErrorNote
+	}
+	if update.ReconciliationStatus != nil {
+		att.ReconciliationStatus = *update.ReconciliationStatus
+	}
+	if update.ReconciliationNote != nil {
+		att.ReconciliationNote = *update.ReconciliationNote
+	}
+	if update.SubmittedAt != nil {
+		att.SubmittedAt = update.SubmittedAt
+	}
+	if update.CompletedAt != nil {
+		att.CompletedAt = update.CompletedAt
+	}
+	if update.SettledAt != nil {
+		att.SettledAt = update.SettledAt
+	}
+	if update.Metadata != nil {
+		if att.Metadata == nil {
+			att.Metadata = make(map[string]any)
+		}
+		for k, v := range update.Metadata {
+			att.Metadata[k] = v
+		}
+	}
+
+	att.Status = targetStatus
+	att.UpdatedAt = time.Now().UTC()
+
+	return cloneProviderAttempt(att), nil
+}
+
+func (m *MemoryRepository) ListUnsettledAttempts(ctx context.Context, olderThan time.Duration) ([]ProviderAttempt, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	now := time.Now().UTC()
+	var result []ProviderAttempt
+	for _, att := range m.attempts {
+		if att.Status == AttemptStatusSettled || att.Status == AttemptStatusReleased {
+			continue
+		}
+		if olderThan > 0 && now.Sub(att.CreatedAt) < olderThan {
+			continue
+		}
+		result = append(result, *cloneProviderAttempt(att))
+	}
+	return result, nil
+}
+
+func (m *MemoryRepository) ListAttempts(ctx context.Context, userID string, limit int) ([]ProviderAttempt, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if limit <= 0 {
+		limit = 50
+	}
+
+	var matched []*ProviderAttempt
+	if userID != "" {
+		ids := m.userAttempts[userID]
+		for _, id := range ids {
+			if att, ok := m.attempts[id]; ok {
+				matched = append(matched, att)
+			}
+		}
+	} else {
+		for _, att := range m.attempts {
+			matched = append(matched, att)
+		}
+	}
+
+	// Sort descending by CreatedAt
+	for i := 0; i < len(matched)-1; i++ {
+		for j := i + 1; j < len(matched); j++ {
+			if matched[i].CreatedAt.Before(matched[j].CreatedAt) {
+				matched[i], matched[j] = matched[j], matched[i]
+			}
+		}
+	}
+
+	if len(matched) > limit {
+		matched = matched[:limit]
+	}
+
+	result := make([]ProviderAttempt, len(matched))
+	for i, att := range matched {
+		result[i] = *cloneProviderAttempt(att)
+	}
+	return result, nil
 }

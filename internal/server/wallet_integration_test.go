@@ -17,6 +17,7 @@ import (
 	"kodadev.in/koda/internal/domain"
 	"kodadev.in/koda/internal/engine"
 	"kodadev.in/koda/internal/provider"
+	"kodadev.in/koda/internal/billing"
 	"kodadev.in/koda/internal/store"
 )
 
@@ -898,5 +899,98 @@ func TestWalletTopUpConcurrentHTTP_CaseB_20Workers(t *testing.T) {
 	}
 	if conflictCount != workers-1 {
 		t.Fatalf("expected %d conflicts among conflicting requests, got %d", workers-1, conflictCount)
+	}
+}
+
+
+func TestWalletUsageAnalytics(t *testing.T) {
+	tmpDir := t.TempDir()
+	st, err := store.Open(tmpDir)
+	if err != nil {
+		t.Fatalf("failed to open store: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_usage"}
+	provReg := provider.NewRegistry(cfg, http.DefaultClient)
+	srv, err := New(cfg, st, provReg, nil, nil)
+	if err != nil {
+		t.Fatalf("failed to create server: %v", err)
+	}
+	defer srv.Close()
+
+	handler := srv.Handler()
+	ctx := context.Background()
+	userID := "user_primary"
+
+	// 1. Record AI usage
+	_ = srv.WalletService().RecordUsage(ctx, billing.AIUsage{
+		ID:             "use_1",
+		UserID:         userID,
+		Provider:       "openai",
+		Model:          "gpt-4o",
+		InputTokens:    50,
+		OutputTokens:   100,
+		TotalTokens:    150,
+		CreditsCharged: 350,
+		CreatedAt:      time.Now().UTC(),
+	})
+	_ = srv.WalletService().RecordUsage(ctx, billing.AIUsage{
+		ID:             "use_2",
+		UserID:         userID,
+		Provider:       "claude",
+		Model:          "claude-3-5-sonnet",
+		InputTokens:    80,
+		OutputTokens:   120,
+		TotalTokens:    200,
+		CreditsCharged: 500,
+		CreatedAt:      time.Now().UTC(),
+	})
+
+	// 2. Query usage endpoint
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/v1/wallet/usage", nil)
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("X-Koda-Session-Token", srv.SessionToken())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("failed to unmarshal usage response: %v", err)
+	}
+
+	tot := res["totalCreditsConsumed"].(float64)
+	if tot != 850 {
+		t.Errorf("expected totalCreditsConsumed 850, got %v", tot)
+	}
+
+	byProv := res["byProvider"].([]any)
+	if len(byProv) < 5 {
+		t.Errorf("expected standard providers in byProvider, got %d", len(byProv))
+	}
+
+	var foundOpenAI, foundAnthropic bool
+	for _, pItem := range byProv {
+		pMap := pItem.(map[string]any)
+		pName := pMap["displayName"].(string)
+		if pName == "OpenAI" {
+			foundOpenAI = true
+			if pMap["creditsUsed"].(float64) != 350 {
+				t.Errorf("expected 350 credits for OpenAI, got %v", pMap["creditsUsed"])
+			}
+		}
+		if pName == "Anthropic" {
+			foundAnthropic = true
+			if pMap["creditsUsed"].(float64) != 500 {
+				t.Errorf("expected 500 credits for Anthropic, got %v", pMap["creditsUsed"])
+			}
+		}
+	}
+	if !foundOpenAI || !foundAnthropic {
+		t.Errorf("missing OpenAI or Anthropic in breakdown: openai=%v, anthropic=%v", foundOpenAI, foundAnthropic)
 	}
 }

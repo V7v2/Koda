@@ -152,8 +152,8 @@ function renderRail(s) {
       </a>
       <button type="button" class="rail__collapse-toggle" data-action="toggle-sidebar" title="${isExpanded ? 'Collapse sidebar' : 'Expand sidebar'}" aria-label="${isExpanded ? 'Collapse sidebar' : 'Expand sidebar'}">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          ${isExpanded 
-            ? `<path d="m15 18-6-6 6-6"/>` 
+          ${isExpanded
+            ? `<path d="m15 18-6-6 6-6"/>`
             : `<path d="m9 18 6-6-6-6"/>`}
         </svg>
       </button>
@@ -167,6 +167,10 @@ function renderRail(s) {
       <button class="rail__btn" type="button" data-action="open-search-modal" title="Search" aria-label="Search">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <span class="rail__btn-label">Search</span>
+      </button>
+      <button class="rail__btn" type="button" data-action="open-wallet-modal" title="Wallet & Credits" aria-label="Wallet & Credits">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+        <span class="rail__btn-label">Wallet</span>
       </button>
       <button class="rail__btn ${s.vaultOpen ? 'is-active' : ''}" type="button" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
@@ -183,6 +187,10 @@ function renderRail(s) {
       `).join("")}
     </div>
 
+    <div class="rail__wallet-pill" data-action="open-wallet-modal" title="Open Koda Wallet" style="margin: 0 10px 8px; padding: 6px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
+      <span style="color: var(--text-muted); font-weight: 500;">Credits</span>
+      <span class="num" style="color: #10b981; font-weight: 700;">${fmt((s.wallet && s.wallet.availableBalance) ?? 10000)}</span>
+    </div>
     <div class="rail__footer">
       <button class="rail__btn" type="button" data-action="toggle-theme" title="Toggle Theme" aria-label="Toggle Theme">
         ${isDark
@@ -200,65 +208,51 @@ function renderRail(s) {
 
 // ─── Model options helper ───────────────────────────────────────────────────
 function getModelOptionsHTML(s) {
-  const mode = (s.router && s.router.mode) || "auto";
-  const isAuto = mode === "auto";
-  const isDebate = mode === "debate";
-  let activeProv = s.selectedProviderId || "auto";
-  let activeMod = s.selectedModelId || "auto";
+  let activeProv = s.selectedProviderId || "gemini";
+  let activeMod = s.selectedModelId || "gemini-2.0-flash";
 
-  let linkedOptionsHTML = "";
-  let cloudOptionsHTML = "";
-  let diagOptionsHTML = "";
-  if (s.providers && s.providers.length > 0) {
-    for (const p of s.providers) {
-      const isLinked = p.integrationMechanism === "local_bridge" || p.id === "chatgpt" || p.id === "claude" || p.id === "gemini" || p.id === "perplexity";
-      for (const m of (p.models || [])) {
-        const val = `${p.id}:${m.id}`;
-        const selected = !isAuto && !isDebate && (p.id === activeProv && m.id === activeMod);
-        if (p.id === "koda-sandbox") {
-          continue;
-        } else if (isLinked) {
-          const shortName = m.displayName || m.name || m.id;
-          linkedOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}</option>`;
-        } else {
-          let shortName = m.displayName || m.name || m.id;
-          if (shortName.length > 32) shortName = shortName.slice(0, 30) + "…";
-          cloudOptionsHTML += `<option value="${esc(val)}" ${selected ? "selected" : ""} title="${esc(p.displayName || p.name || p.id)}: ${esc(m.displayName || m.id)}">${shortName}</option>`;
-        }
-      }
+  // Catalog of known backend executable models
+  const catalog = [
+    { provider: "claude", model: "claude-3-7-sonnet-latest", name: "Claude 3.7 Sonnet", tag: "Coding & Design" },
+    { provider: "claude", model: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet", tag: "Coding" },
+    { provider: "gemini", model: "gemini-2.0-flash", name: "Gemini 2.0 Flash", tag: "Fast / Multimodal" },
+    { provider: "gemini", model: "gemini-2.5-pro", name: "Gemini 2.5 Pro", tag: "Deep Reasoning" },
+    { provider: "chatgpt", model: "gpt-4o", name: "ChatGPT 4o", tag: "Frontier Logic" },
+    { provider: "chatgpt", model: "o3-mini", name: "OpenAI o3-mini", tag: "STEM & Code" },
+    { provider: "perplexity", model: "sonar", name: "Perplexity Sonar", tag: "Web Search" },
+    { provider: "perplexity", model: "sonar-pro", name: "Perplexity Sonar Pro", tag: "Deep Search" },
+    { provider: "deepseek", model: "deepseek-chat", name: "DeepSeek V3", tag: "Cost-Effective" },
+    { provider: "deepseek", model: "deepseek-reasoner", name: "DeepSeek R1", tag: "Math & Logic" }
+  ];
+
+  // Filter to user-enabled models from settings (or all default if none disabled)
+  const enabledSet = new Set(s.settings?.ai?.enabledModels || catalog.map(c => `${c.provider}:${c.model}`));
+  const available = catalog.filter(c => enabledSet.has(`${c.provider}:${c.model}`));
+
+  // Group by provider
+  const groups = {};
+  for (const item of available) {
+    const provName = item.provider === "claude" ? "Anthropic Claude" :
+                     item.provider === "chatgpt" ? "OpenAI ChatGPT" :
+                     item.provider === "gemini" ? "Google Gemini" :
+                     item.provider === "perplexity" ? "Perplexity AI" :
+                     item.provider === "deepseek" ? "DeepSeek" : item.provider;
+    if (!groups[provName]) groups[provName] = [];
+    groups[provName].push(item);
+  }
+
+  let html = "";
+  for (const [groupName, items] of Object.entries(groups)) {
+    html += `<optgroup label="${esc(groupName)}">`;
+    for (const m of items) {
+      const val = `${m.provider}:${m.model}`;
+      const isSel = (m.provider === activeProv && m.model === activeMod);
+      html += `<option value="${esc(val)}" ${isSel ? "selected" : ""}>${esc(m.name)} · ${esc(m.tag)}</option>`;
     }
+    html += `</optgroup>`;
   }
 
-  const debateOpt = isDebate ? `<option value="debate:multi" selected>Debate: Multi-Model Consensus</option>` : "";
-  let modelOptionsHTML = `
-    <option value="auto:auto" ${isAuto ? "selected" : ""}>Auto: Koda chooses</option>
-    ${debateOpt}
-  `;
-
-  if (linkedOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="Linked AI (Zero-Key Mirror)">${linkedOptionsHTML}</optgroup>`;
-  }
-  if (cloudOptionsHTML) {
-    modelOptionsHTML += `<optgroup label="AI Models">${cloudOptionsHTML}</optgroup>`;
-  }
-  // Diagnostic Sandbox removed per user directive
-
-  if (!linkedOptionsHTML && !cloudOptionsHTML) {
-    modelOptionsHTML += `
-      <optgroup label="Linked AI (Zero-Key Mirror)">
-        <option value="chatgpt:linked-app" title="Mirror your live ChatGPT session">ChatGPT (Linked App)</option>
-        <option value="claude:linked-app" title="Mirror your live Claude session">Claude 3.5 Sonnet (Linked App)</option>
-        <option value="gemini:flash-3.8" title="Mirror your live Gemini session">Gemini 3.8 Flash (Linked App)</option>
-        <option value="gemini:3.5-flash-lite" title="Mirror your live Gemini session">Gemini 3.5 Flash Lite (Linked App)</option>
-        <option value="gemini:3.1-pro" title="Mirror your live Gemini session">Gemini 3.1 Pro (Linked App)</option>
-        <option value="gemini:argon-4" title="Mirror your live Gemini session">Gemini Argon 4 (Linked App)</option>
-        <option value="perplexity:sonar" title="Mirror your live Perplexity AI session">Perplexity Sonar (Linked App)</option>
-        <option value="perplexity:sonar-pro" title="Mirror your live Perplexity AI session">Perplexity Sonar Pro (Linked App)</option>
-      </optgroup>
-
-    `;
-  }
-  return modelOptionsHTML;
+  return html;
 }
 function renderRouterPanel(s) {
   return "";
@@ -341,7 +335,7 @@ function renderTurnCard(item, participants) {
     </div>` : "";
 
   return `
-  <article class="turn-card surface ${stateClass} ${isComplete ? "is-complete" : ""}" 
+  <article class="turn-card surface ${stateClass} ${isComplete ? "is-complete" : ""}"
            data-participant="${esc(item.participant_id)}" data-round="${item.round}"
            aria-label="${esc(modelName)} — ${esc(item.state)}"
            aria-live="${item.state === 'streaming' ? 'polite' : 'off'}"
@@ -464,12 +458,12 @@ function renderConversationMessage(m) {
   if (m.orchestrationWorkflow) {
     const wf = m.orchestrationWorkflow;
     const isWfComplete = wf.state === "COMPLETED";
-    
+
     const stepsHTML = (wf.steps || []).map((step, idx) => {
       const isCurrent = idx === wf.currentStepIndex;
       const isDone = step.status === "COMPLETED";
       const isNeedsApproval = step.status === "NEEDS_APPROVAL";
-      
+
       let badgeClass = "workflow-badge";
       if (step.providerId === "gemini") badgeClass += " workflow-badge--gemini";
       else if (step.providerId === "claude") badgeClass += " workflow-badge--claude";
@@ -1175,13 +1169,26 @@ function renderComposer(s) {
   const isLocked  = c.state === "locked";
   const isEmpty   = !c.draft || !c.draft.trim();
   const sendDisabled = isEmpty || isSending || isLocked;
+  const isAuto = (s.routingMode === "auto") || (s.router && s.router.mode === "auto") || (!s.routingMode && (!s.router || s.router.mode !== "manual"));
 
   return `
   <section class="comp" id="koda-composer" aria-label="Composer">
     <div class="composer-bar">
-      <select id="model-select" name="model-select" class="model-select" data-action="select-model" title="Select AI Model" aria-label="Select AI Model">
-        ${getModelOptionsHTML(s)}
-      </select>
+      ${isAuto ? `
+        <button type="button" class="composer-mode-badge" data-action="switch-to-manual-mode" title="Routing: Auto (Koda chooses). Click to switch to Manual mode." aria-label="Auto: Koda chooses" style="background:rgba(255,255,255,0.06);border:1px solid var(--panel-border);color:var(--text);font-size:12px;font-weight:600;padding:6px 12px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+          <span style="width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block;"></span>
+          Auto: Koda chooses
+        </button>
+      ` : `
+        <div class="composer-manual-wrap" style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+          <select id="model-select" name="model-select" class="model-select" data-action="select-model" title="Select Model" aria-label="Select Model" style="font-size:12px;padding:6px 10px;background:rgba(255,255,255,0.05);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);">
+            ${getModelOptionsHTML(s)}
+          </select>
+          <button type="button" class="btn-icon" data-action="switch-to-auto-mode" title="Switch back to Auto Mode" aria-label="Switch back to Auto Mode" style="font-size:11px;padding:4px 8px;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);color:var(--text-muted);border-radius:6px;cursor:pointer;">
+            Auto ↺
+          </button>
+        </div>
+      `}
 
       <textarea
         id="koda-textarea"
@@ -1984,7 +1991,7 @@ function _patchComposer(s) {
 function _patchOverlays(s) {
   const el = document.getElementById("koda-overlays");
   if (!el) return;
-  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderClaudeAuthModal(s) + renderChatGPTAuthModal(s) + renderSnapshotVerifyModal(s);
+  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderClaudeAuthModal(s) + renderChatGPTAuthModal(s) + renderSnapshotVerifyModal(s) + renderWalletModal(s);
 }
 
 function _patchTraceProgress(s) {
@@ -2081,6 +2088,7 @@ function handleClick(e) {
       searchModalOpen: false,
       snapshotVerifyModalOpen: false,
       showAddAccountForm: false,
+      walletModalOpen: false,
     });
     render();
     return;
@@ -2096,6 +2104,67 @@ function handleClick(e) {
   if (!action) return;
 
   switch (action) {
+    case "open-wallet-modal": {
+      Promise.all([
+        kodaAPI.getWalletSummary ? kodaAPI.getWalletSummary() : Promise.resolve({ availableBalance: 10000, reservedBalance: 0, balance: 10000, currency: "CREDITS" }),
+        kodaAPI.getWalletUsage ? kodaAPI.getWalletUsage() : Promise.resolve({ totalCreditsConsumed: 0, byProvider: [] }),
+        kodaAPI.getWalletTransactions ? kodaAPI.getWalletTransactions() : Promise.resolve([])
+      ]).then(([summary, usage, txs]) => {
+        setState({ wallet: summary, walletUsage: usage, walletTransactions: txs || [], walletModalOpen: true });
+        render();
+      }).catch(() => {
+        setState({ walletModalOpen: true });
+        render();
+      });
+      break;
+    }
+    case "close-wallet-modal": {
+      setState({ walletModalOpen: false });
+      render();
+      break;
+    }
+    case "switch-to-manual-mode": {
+      const s = getState();
+      setState({
+        routingMode: "manual",
+        router: { ...(s.router || {}), mode: "single" }
+      });
+      showToast("Switched to Manual Model Selection", "ok", 1500);
+      render();
+      break;
+    }
+    case "switch-to-auto-mode": {
+      const s = getState();
+      setState({
+        routingMode: "auto",
+        selectedProviderId: "auto",
+        selectedModelId: "auto",
+        router: { ...(s.router || {}), mode: "auto" }
+      });
+      showToast("Mode: Auto (Koda chooses)", "ok", 1500);
+      render();
+      break;
+    }
+    case "simulate-topup": {
+      const btn = e.target.closest("[data-action='simulate-topup']");
+      const pkg = btn?.dataset.pkg || "starter_1000";
+      const amountCents = pkg === "pro_5000" ? 45000 : (pkg === "team_20000" ? 160000 : 9900);
+      showToast("Simulating secure top-up order...", "ok", 1500);
+      if (kodaAPI.createPaymentOrder && kodaAPI.simulatePaymentComplete) {
+        kodaAPI.createPaymentOrder(pkg, amountCents, "INR").then(order => {
+          return kodaAPI.simulatePaymentComplete(order.id, "success");
+        }).then(() => {
+          return Promise.all([kodaAPI.getWalletSummary(), kodaAPI.getWalletUsage(), kodaAPI.getWalletTransactions()]);
+        }).then(([summary, usage, txs]) => {
+          setState({ wallet: summary, walletUsage: usage, walletTransactions: txs || [] });
+          showToast("Simulation complete: Credits added to wallet!", "ok", 3000);
+          render();
+        }).catch(err => {
+          showToast("Top-up simulation error: " + err.message, "err", 4000);
+        });
+      }
+      break;
+    }
     case "toggle-theme": {
       const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
       const next = cur === "dark" ? "light" : "dark";
@@ -3199,3 +3268,118 @@ export function autoScroll() {
   if (feed) { feed.scrollTop = feed.scrollHeight; }
 }
 
+// ─── Koda Wallet Modal & Pricing Simulation ──────────────────────────────────
+function renderWalletModal(s) {
+  if (!s.walletModalOpen) return "";
+  const w = s.wallet || { availableBalance: 10000, reservedBalance: 0, balance: 10000, currency: "CREDITS" };
+  const usage = s.walletUsage || { totalCreditsConsumed: 0, byProvider: [] };
+  const txs = s.walletTransactions || [];
+
+  return `
+  <div class="modal-backdrop" data-action="close-wallet-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.85);backdrop-filter:blur(10px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div class="modal-window" onclick="event.stopPropagation()" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.9);">
+
+      <!-- Modal Header -->
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;border-bottom:1px solid var(--line);padding-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:36px;height:36px;border-radius:10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);display:flex;align-items:center;justify-content:center;font-size:18px;">🪙</div>
+          <div>
+            <h2 style="font-size:17px;font-weight:700;margin:0;">Koda Wallet & Credit Balance</h2>
+            <div style="font-size:12px;color:var(--text-muted);">Real-time account balance, pre-flight reservation holds, and provider settlement ledger.</div>
+          </div>
+        </div>
+        <button type="button" class="btn-icon" data-action="close-wallet-modal" title="Close" aria-label="Close" style="font-size:18px;width:32px;height:32px;">&times;</button>
+      </div>
+
+      <!-- Credit Stat Cards -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:24px;">
+        <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
+          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Available Balance</div>
+          <div class="num" style="font-size:26px;font-weight:800;color:#10b981;margin-top:4px;">${fmt(w.availableBalance ?? 0)} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">credits</span></div>
+        </div>
+        <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
+          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Reserved in Flight</div>
+          <div class="num" style="font-size:26px;font-weight:800;color:var(--text);margin-top:4px;">${fmt(w.reservedBalance ?? 0)} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">credits</span></div>
+        </div>
+        <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
+          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Total Consumed</div>
+          <div class="num" style="font-size:26px;font-weight:800;color:var(--text-muted);margin-top:4px;">${fmt(usage.totalCreditsConsumed ?? 0)} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">credits</span></div>
+        </div>
+      </div>
+
+      <!-- Top-Up Packages & Pricing Calculation -->
+      <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:24px;">
+        <h3 style="font-size:14px;font-weight:700;margin:0 0 6px;">Credit Top-Up & Transparent Quote Calculation</h3>
+        <p style="font-size:12px;color:var(--text-muted);margin:0 0 14px;line-height:1.45;">
+          Credits are integer units used for model execution. Koda converts provider wholesale costs cleanly without arbitrary subscription markups.
+        </p>
+
+        <!-- Pricing Scenario Display -->
+        <div style="padding:12px 14px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;color:var(--text);margin-bottom:14px;line-height:1.6;">
+          <div style="color:var(--text-muted);margin-bottom:4px;font-weight:600;">ILLUSTRATIVE PRICING QUOTE BREAKDOWN:</div>
+          <div>· Intended Value: $100.00 USD</div>
+          <div>· Illustrative INR Conversion: ₹9,403.70</div>
+          <div>· Customer Quote: ₹9,600.00</div>
+          <div>· Conversion Buffer & Network Processing: ₹196.30</div>
+          <div style="margin-top:4px;color:#10b981;">→ Yields 15,000 Credits (Direct 1:1 settlement with zero token markups)</div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;margin-bottom:14px;">
+          <div style="padding:12px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);text-align:center;">
+            <div style="font-size:13px;font-weight:700;">Starter Boost</div>
+            <div class="num" style="font-size:18px;font-weight:800;color:#10b981;margin:4px 0;">1,000 Credits</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">₹99.00 ($1.20)</div>
+            <button type="button" class="btn btn--primary" data-action="simulate-topup" data-pkg="pkg_starter" style="width:100%;font-size:11px;padding:6px;">Simulate Top-Up</button>
+          </div>
+          <div style="padding:12px;border:1px solid rgba(16,185,129,0.3);border-radius:8px;background:rgba(16,185,129,0.03);text-align:center;">
+            <div style="font-size:13px;font-weight:700;">Builder Pack <span class="badge" style="background:#10b981;color:#000;font-size:9px;padding:1px 4px;">Popular</span></div>
+            <div class="num" style="font-size:18px;font-weight:800;color:#10b981;margin:4px 0;">6,000 Credits</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">₹499.00 ($6.00)</div>
+            <button type="button" class="btn btn--primary" data-action="simulate-topup" data-pkg="pkg_builder" style="width:100%;font-size:11px;padding:6px;">Simulate Top-Up</button>
+          </div>
+          <div style="padding:12px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);text-align:center;">
+            <div style="font-size:13px;font-weight:700;">Pro Fleet</div>
+            <div class="num" style="font-size:18px;font-weight:800;color:#10b981;margin:4px 0;">15,000 Credits</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">₹999.00 ($12.00)</div>
+            <button type="button" class="btn btn--primary" data-action="simulate-topup" data-pkg="pkg_pro" style="width:100%;font-size:11px;padding:6px;">Simulate Top-Up</button>
+          </div>
+        </div>
+
+        <div style="font-size:11px;color:#f59e0b;display:flex;align-items:center;gap:6px;">
+          <span>ℹ️</span>
+          <span>Simulation Active: Real card/gateway payment collection is not enabled for this milestone. Simulated top-ups credit your wallet immediately for testing.</span>
+        </div>
+      </div>
+
+      <!-- Per-Provider Usage Breakdown -->
+      <div style="margin-bottom:20px;">
+        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Per-Provider Usage Analytics</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--line);color:var(--text-muted);">
+              <th style="padding:8px 6px;">Provider</th>
+              <th style="padding:8px 6px;text-align:right;">Credits Used</th>
+              <th style="padding:8px 6px;text-align:right;">Requests</th>
+              <th style="padding:8px 6px;text-align:right;">Total Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(usage.byProvider && usage.byProvider.length > 0) ? usage.byProvider.map(p => `
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+                <td style="padding:8px 6px;font-weight:600;">${esc(p.displayName || p.provider)}</td>
+                <td class="num" style="padding:8px 6px;text-align:right;color:${p.creditsUsed > 0 ? '#10b981' : 'var(--text-muted)'};">${fmt(p.creditsUsed || 0)}</td>
+                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${fmt(p.requestCount || 0)}</td>
+                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${fmt(p.totalTokens || 0)}</td>
+              </tr>
+            `).join("") : `
+              <tr>
+                <td colspan="4" style="padding:16px;text-align:center;color:var(--text-muted);font-size:12px;">No billable usage recorded yet. Start chatting to see real token deductions.</td>
+              </tr>
+            `}
+          </tbody>
+        </table>
+      </div>
+
+    </div>
+  </div>`;
+}

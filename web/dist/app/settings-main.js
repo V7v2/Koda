@@ -1,3 +1,4 @@
+import { kodaAPI } from "./api.js";
 // settings-main.js — Main application driver for Koda Settings Control Centre
 
 import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js?v=20261107_v2";
@@ -68,6 +69,14 @@ function navigateTo(sectionId, updateHistory = true) {
     window.history.pushState({ section: sectionId }, "", `/settings/${sectionId}`);
   }
   render();
+  kodaAPI.getWalletSummary().then(w => {
+    window.__koda_wallet = w;
+    render();
+  }).catch(() => {});
+  kodaAPI.getWalletUsage().then(u => {
+    window.__koda_wallet_usage = u;
+    render();
+  }).catch(() => {});
 }
 
 function render() {
@@ -75,6 +84,8 @@ function render() {
   if (!mount) return;
 
   const settings = getSettings();
+  if (window.__koda_wallet) settings.wallet = window.__koda_wallet;
+  if (window.__koda_wallet_usage) settings.walletUsage = window.__koda_wallet_usage;
   mount.innerHTML = renderSettingsPage(activeSection, settings, searchQuery);
 
   if (pendingConfirm) {
@@ -514,10 +525,55 @@ function attachEvents() {
       render();
       return;
     }
+
+    // Top-up simulation in settings
+    const topupBtn = e.target.closest("[data-action='simulate-settings-topup']") || e.target.closest("[data-action='open-wallet-topup']");
+    if (topupBtn) {
+      const pkg = topupBtn.dataset.pkg || "starter_1000";
+      const amountCents = pkg === "pro_5000" ? 45000 : (pkg === "team_20000" ? 160000 : 9900);
+      showToast("Simulating secure payment...", "ok");
+      kodaAPI.createPaymentOrder(pkg, amountCents, "INR").then(order => {
+        return kodaAPI.simulatePaymentComplete(order.id, "success");
+      }).then(() => {
+        return Promise.all([kodaAPI.getWalletSummary(), kodaAPI.getWalletUsage()]);
+      }).then(([summary, usage]) => {
+        window.__koda_wallet = summary;
+        window.__koda_wallet_usage = usage;
+        showToast("Simulation complete: Credits added to wallet!", "ok");
+        render();
+      }).catch(err => {
+        showToast("Top-up simulation error: " + err.message, "err");
+      });
+      return;
+    }
   });
 
   // Toggle Checkbox changes
   document.addEventListener("change", (e) => {
+    const modelToggle = e.target.closest("[data-action='toggle-model-enabled']");
+    if (modelToggle) {
+      const modelId = modelToggle.dataset.modelId;
+      const isChecked = modelToggle.checked;
+      const currentSettings = getSettings();
+      const currentEnabled = currentSettings.ai?.enabledModels || [];
+      let newEnabled = [...currentEnabled];
+      if (isChecked) {
+        if (!newEnabled.includes(modelId)) newEnabled.push(modelId);
+      } else {
+        if (newEnabled.length > 1) {
+          newEnabled = newEnabled.filter(m => m !== modelId);
+        } else {
+          modelToggle.checked = true;
+          showToast("At least one model must remain enabled", "warn");
+          return;
+        }
+      }
+      updateSection("ai", { enabledModels: newEnabled });
+      showToast("Model preference saved", "ok");
+      render();
+      return;
+    }
+
     const toggle = e.target.closest("[data-action='toggle-setting']");
     if (toggle) {
       const section = toggle.getAttribute("data-setting-section");
@@ -615,6 +671,14 @@ export function initSettings() {
   subscribe(() => render());
   attachEvents();
   render();
+  kodaAPI.getWalletSummary().then(w => {
+    window.__koda_wallet = w;
+    render();
+  }).catch(() => {});
+  kodaAPI.getWalletUsage().then(u => {
+    window.__koda_wallet_usage = u;
+    render();
+  }).catch(() => {});
 }
 
 if (typeof document !== "undefined") {

@@ -35,4 +35,12 @@ type Repository interface {
 	// AI Usage Tracking
 	RecordAIUsage(ctx context.Context, usage AIUsage) error
 	ListAIUsage(ctx context.Context, userID string, limit int) ([]AIUsage, error)
+
+	// Durable Provider Attempts
+	CreateAttempt(ctx context.Context, attempt ProviderAttempt) (*ProviderAttempt, error)
+	GetAttempt(ctx context.Context, attemptID string) (*ProviderAttempt, error)
+	GetAttemptByReservationID(ctx context.Context, reservationID string) (*ProviderAttempt, error)
+	UpdateAttemptStatus(ctx context.Context, attemptID string, fromStatus, toStatus AttemptStatus, update AttemptUpdate) (*ProviderAttempt, error)
+	ListUnsettledAttempts(ctx context.Context, olderThan time.Duration) ([]ProviderAttempt, error)
+	ListAttempts(ctx context.Context, userID string, limit int) ([]ProviderAttempt, error)
 }

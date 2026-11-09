@@ -39,6 +39,19 @@ export const DEFAULT_SETTINGS = {
   // ── 3. AI & Model Settings ────────────────────────────────────────────────
   ai: {
     routingMode: "auto", // "auto" | "manual"
+    enabledModels: [
+      "chatgpt:gpt-4o",
+      "chatgpt:o3-mini",
+      "claude:claude-3-7-sonnet-latest",
+      "claude:claude-3-5-sonnet-20241022",
+      "gemini:gemini-2.0-flash",
+      "gemini:gemini-2.5-pro",
+      "perplexity:sonar",
+      "perplexity:sonar-pro",
+      "deepseek:deepseek-chat",
+      "deepseek:deepseek-reasoner"
+    ],
+    preferredManualModel: "gemini:gemini-2.0-flash",
     defaultProvider: "chatgpt", // "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity"
     defaultModel: "ChatGPT 4o (Demo)",
     taskRouting: {

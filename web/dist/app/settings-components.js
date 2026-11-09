@@ -105,7 +105,23 @@ export function renderStatusBadge({ status, text }) {
   </span>`;
 }
 
-export function renderProviderCard({ id, name, category, status, badgeText, models = [], defaultModel, onTest = true }) {
+export function renderProviderCard({ id, name, category, status, badgeText, models = [], enabledModels = [], defaultModel, onTest = true }) {
+  const modelItemsHTML = models.map(m => {
+    const modelObj = typeof m === "string" ? { id: `${id}:${m.toLowerCase().replace(/[^a-z0-9.-]/g, "_")}`, name: m } : m;
+    const isEnabled = enabledModels.length === 0 || enabledModels.includes(modelObj.id);
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.03);">
+        <div style="font-size:12.5px;color:var(--text);display:flex;align-items:center;gap:6px;">
+          <span style="width:5px;height:5px;border-radius:50%;background:${isEnabled ? '#10b981' : '#6b7280'};display:inline-block;"></span>
+          ${esc(modelObj.name)}
+        </div>
+        <label class="toggle" style="transform:scale(0.85);margin:0;">
+          <input type="checkbox" data-action="toggle-model-enabled" data-model-id="${esc(modelObj.id)}" ${isEnabled ? "checked" : ""}>
+          <span class="toggle-slider"></span>
+        </label>
+      </div>`;
+  }).join("");
+
   return `
   <div class="provider-card" style="background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;padding:16px;margin-bottom:12px;">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
@@ -123,9 +139,17 @@ export function renderProviderCard({ id, name, category, status, badgeText, mode
       </div>
     </div>
 
+    <!-- Models List with Enable/Disable -->
+    <div style="margin:10px 0;background:rgba(0,0,0,0.2);border-radius:8px;padding:8px 12px;">
+      <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;font-family:var(--font-mono);">
+        Available Models (${models.length})
+      </div>
+      ${modelItemsHTML}
+    </div>
+
     <div style="display:flex;align-items:center;justify-content:space-between;border-top:1px solid rgba(255,255,255,0.06);padding-top:10px;margin-top:10px;flex-wrap:wrap;gap:10px;">
       <div style="font-size:12px;color:var(--text-muted);">
-        Default Model: <strong style="color:var(--text);">${esc(defaultModel || models[0] || "Default")}</strong>
+        Default Model: <strong style="color:var(--text);">${esc(defaultModel || (typeof models[0] === 'string' ? models[0] : models[0]?.name) || "Default")}</strong>
       </div>
       <div style="display:flex;gap:8px;">
         ${onTest ? `<button type="button" class="btn btn-secondary" data-action="test-provider-connection" data-provider-id="${esc(id)}" style="font-size:11.5px;padding:4px 10px;">Test</button>` : ''}
@@ -566,64 +590,99 @@ function renderAppearanceSection(s) {
 // ── Section 3: AI & Model Settings
 function renderAISettings(s) {
   const ai = s.ai || {};
+  const enabledModels = ai.enabledModels || [];
+  const isManual = ai.routingMode === "manual";
+
+  // Provider catalog definition
+  const providers = [
+    {
+      id: "chatgpt",
+      name: "OpenAI ChatGPT",
+      category: "Frontier Reasoning & General Intelligence",
+      status: "connected_zero_key",
+      badgeText: "Connected (Zero-Key)",
+      models: [
+        { id: "chatgpt:gpt-4o", name: "ChatGPT 4o (Frontier)" },
+        { id: "chatgpt:o1-mini", name: "o1-mini (Reasoning)" },
+        { id: "chatgpt:o3-mini", name: "o3-mini (High-Speed)" }
+      ],
+      defaultModel: "ChatGPT 4o"
+    },
+    {
+      id: "claude",
+      name: "Anthropic Claude",
+      category: "Complex Code Synthesis & Deep Nuance",
+      status: "connected_zero_key",
+      badgeText: "Connected (Zero-Key)",
+      models: [
+        { id: "claude:claude-3-7-sonnet-latest", name: "Claude 3.7 Sonnet (Hybrid)" },
+        { id: "claude:claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet (Latest)" },
+        { id: "claude:claude-3-5-haiku-20241022", name: "Claude 3.5 Haiku (Fast)" }
+      ],
+      defaultModel: "Claude 3.5 Sonnet"
+    },
+    {
+      id: "gemini",
+      name: "Google Gemini",
+      category: "Multimodal Analysis & Ultra Long Context",
+      status: "connected",
+      badgeText: "Connected",
+      models: [
+        { id: "gemini:gemini-2.0-flash", name: "Gemini 2.0 Flash (Speed)" },
+        { id: "gemini:gemini-2.5-pro", name: "Gemini 2.5 Pro (Thinking)" }
+      ],
+      defaultModel: "Gemini 2.0 Flash"
+    },
+    {
+      id: "perplexity",
+      name: "Perplexity AI",
+      category: "Real-time Web Search & Synthesis",
+      status: "connected",
+      badgeText: "Connected",
+      models: [
+        { id: "perplexity:sonar", name: "Sonar Small (Web Grounded)" },
+        { id: "perplexity:sonar-pro", name: "Sonar Pro 32k (Deep Research)" }
+      ],
+      defaultModel: "Sonar Pro 32k"
+    },
+    {
+      id: "deepseek",
+      name: "DeepSeek",
+      category: "Open Weights & Code Reasoning",
+      status: "connected",
+      badgeText: "Connected",
+      models: [
+        { id: "deepseek:deepseek-chat", name: "DeepSeek V3 (Chat)" },
+        { id: "deepseek:deepseek-reasoner", name: "DeepSeek R1 (Chain of Thought)" }
+      ],
+      defaultModel: "DeepSeek R1"
+    }
+  ];
+
+  // Options for preferred manual model
+  const allModelsFlat = [];
+  providers.forEach(p => {
+    p.models.forEach(m => {
+      if (enabledModels.length === 0 || enabledModels.includes(m.id)) {
+        allModelsFlat.push({ value: m.id, label: `${p.name} — ${m.name}` });
+      }
+    });
+  });
+
   return `
   <div class="settings-group">
     <div style="margin-bottom:16px;">
-      <h3 style="font-size:14px;font-weight:700;color:var(--text);margin:0 0 4px;">Provider Fleet & Zero-Key Status</h3>
-      <p style="font-size:12px;color:var(--text-muted);margin:0;">Koda orchestrates multiple AI models concurrently. Connect accounts or test live mirrors with zero API key dependencies.</p>
+      <h3 style="font-size:14px;font-weight:700;color:var(--text);margin:0 0 4px;">Provider Fleet & Model Management</h3>
+      <p style="font-size:12px;color:var(--text-muted);margin:0;">Koda orchestrates multiple AI models concurrently. Enable the models you want available for routing, or switch to Manual mode to pin your preferred model.</p>
     </div>
 
-    <!-- 5 Live AI Providers (Diagnostic Sandbox removed) -->
+    <!-- Live Providers Fleet (No Diagnostic Sandbox) -->
     <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:20px;">
-      ${renderProviderCard({
-        id: "chatgpt",
-        name: "OpenAI ChatGPT",
-        category: "Frontier Reasoning & General Intelligence",
-        status: "connected_zero_key",
-        badgeText: "Connected (Zero-Key)",
-        models: ["ChatGPT 4o (Demo)", "o1-mini (Demo)", "o3-mini (Demo)"],
-        defaultModel: "ChatGPT 4o (Demo)"
-      })}
-
-      ${renderProviderCard({
-        id: "claude",
-        name: "Anthropic Claude",
-        category: "Complex Code Synthesis & Deep Nuance",
-        status: "connected_zero_key",
-        badgeText: "Connected (Zero-Key)",
-        models: ["Claude 3.5 Sonnet (Demo)", "Claude 3.5 Haiku (Demo)"],
-        defaultModel: "Claude 3.5 Sonnet (Demo)"
-      })}
-
-      ${renderProviderCard({
-        id: "gemini",
-        name: "Google Gemini",
-        category: "Multimodal Analysis & Ultra Long Context",
-        status: "connected",
-        badgeText: "Connected",
-        models: ["Gemini 2.0 Flash", "Gemini 1.5 Pro"],
-        defaultModel: "Gemini 2.0 Flash"
-      })}
-
-      ${renderProviderCard({
-        id: "perplexity",
-        name: "Perplexity AI",
-        category: "Real-time Web Search & Synthesis",
-        status: "connected",
-        badgeText: "Connected",
-        models: ["Sonar Small", "Sonar Large 32k"],
-        defaultModel: "Sonar Large 32k"
-      })}
-
-      ${renderProviderCard({
-        id: "deepseek",
-        name: "DeepSeek",
-        category: "Open Weights & Code Reasoning",
-        status: "connected",
-        badgeText: "Connected",
-        models: ["DeepSeek V3", "DeepSeek R1"],
-        defaultModel: "DeepSeek R1"
-      })}
+      ${providers.map(p => renderProviderCard({
+        ...p,
+        enabledModels: enabledModels,
+        onTest: true
+      })).join("")}
     </div>
 
     ${renderSettingRow({
@@ -640,6 +699,18 @@ function renderAISettings(s) {
         ]
       })
     })}
+
+    ${isManual ? renderSettingRow({
+      label: "Preferred Manual Model",
+      helper: "Select which model to pin when Manual mode is active. Only models you have enabled above are listed.",
+      control: renderSelect({
+        id: "ai-preferred-manual-model",
+        section: "ai",
+        key: "preferredManualModel",
+        value: ai.preferredManualModel || allModelsFlat[0]?.value,
+        options: allModelsFlat
+      })
+    }) : ""}
 
     ${renderSettingRow({
       label: "Allow Koda to Create Workflows Automatically",
@@ -1467,44 +1538,136 @@ function renderDeveloperSection(s) {
 
 // ── Section 11: Usage, Limits & Billing
 function renderUsageSection(s) {
+  const w = s.wallet || { availableBalance: 10000, reservedBalance: 0, balance: 10000, currency: "CREDITS" };
+  const usage = s.walletUsage || { totalCreditsConsumed: 0, byProvider: [] };
+  const providers = [
+    { id: "OpenAI", name: "OpenAI ChatGPT", models: "gpt-4o, o3-mini", reqs: 0, tokens: "0", credits: 0 },
+    { id: "Anthropic", name: "Anthropic Claude", models: "claude-3-5-sonnet", reqs: 0, tokens: "0", credits: 0 },
+    { id: "Google", name: "Google Gemini", models: "gemini-2.0-flash", reqs: 0, tokens: "0", credits: 0 },
+    { id: "Perplexity AI", name: "Perplexity AI", models: "sonar, sonar-pro", reqs: 0, tokens: "0", credits: 0 },
+    { id: "DeepSeek", name: "DeepSeek", models: "deepseek-chat, deepseek-reasoner", reqs: 0, tokens: "0", credits: 0 }
+  ];
+
+  // Merge real usage stats if available
+  if (usage.byProvider && Array.isArray(usage.byProvider)) {
+    usage.byProvider.forEach(p => {
+      const match = providers.find(x => x.id.toLowerCase() === (p.provider || "").toLowerCase() || x.name.toLowerCase().includes((p.provider || "").toLowerCase()));
+      if (match) {
+        match.reqs = p.requests || 0;
+        match.tokens = (p.totalTokens || 0).toLocaleString();
+        match.credits = p.creditsConsumed || 0;
+      }
+    });
+  }
+
+  const tableRows = providers.map(p => `
+    <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+      <td style="padding:10px 12px;font-weight:600;color:var(--text);">${esc(p.name)}</td>
+      <td style="padding:10px 12px;color:var(--text-muted);font-family:var(--font-mono);font-size:11.5px;">${esc(p.models)}</td>
+      <td style="padding:10px 12px;text-align:right;font-family:var(--font-mono);">${p.reqs}</td>
+      <td style="padding:10px 12px;text-align:right;font-family:var(--font-mono);">${p.tokens}</td>
+      <td style="padding:10px 12px;text-align:right;font-family:var(--font-mono);color:#10b981;font-weight:700;">${p.credits}</td>
+    </tr>
+  `).join("");
+
   return `
   <div class="settings-group">
-    <!-- Current Plan Banner -->
-    <div style="padding:18px;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-      <div>
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
-          <strong style="font-size:16px;color:var(--text);">Koda Community Edition</strong>
-          <span class="badge" style="background:#10b981;color:#000;font-weight:700;font-size:10px;padding:2px 6px;border-radius:4px;">Active</span>
+    <!-- Koda Wallet Live Balances -->
+    <div style="padding:20px;background:linear-gradient(135deg, rgba(16,185,129,0.06), rgba(255,255,255,0.02));border:1px solid rgba(16,185,129,0.25);border-radius:12px;margin-bottom:24px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;">
+        <div>
+          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:#10b981;letter-spacing:1px;display:block;margin-bottom:4px;">Koda Wallet · Managed AI Account</span>
+          <h2 style="font-size:32px;font-weight:800;color:var(--text);margin:0;font-family:var(--font-mono);">
+            ${(w.availableBalance || 0).toLocaleString()} <span style="font-size:14px;color:var(--text-muted);font-weight:500;">CREDITS</span>
+          </h2>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:6px;">
+            Total Balance: ${(w.balance || 0).toLocaleString()} credits | Reserved: ${(w.reservedBalance || 0).toLocaleString()} credits
+          </div>
         </div>
-        <div style="font-size:12.5px;color:var(--text-muted);">Free and open-source forever. Zero subscription markups, zero platform token fees.</div>
-      </div>
-      <div style="text-align:right;">
-        <span style="font-size:22px;font-weight:800;color:var(--text);font-family:var(--font-mono);">$0.00</span>
-        <span style="display:block;font-size:11px;color:var(--text-muted);">Estimated Platform Spend</span>
-      </div>
-    </div>
-
-    <!-- Honest Usage Metrics (Hard Rule: Never invent fake numbers) -->
-    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:20px;">
-      <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:8px;">
-        <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);text-transform:uppercase;">Total Conversations</span>
-        <div style="font-size:20px;font-weight:700;color:var(--text);margin-top:4px;">${s.conversations?.length || 1}</div>
-      </div>
-      <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:8px;">
-        <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);text-transform:uppercase;">Workflow Executions</span>
-        <div style="font-size:20px;font-weight:700;color:var(--text);margin-top:4px;">0</div>
-      </div>
-      <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:8px;">
-        <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);text-transform:uppercase;">Token Usage</span>
-        <div style="font-size:14px;font-weight:600;color:var(--text-muted);margin-top:8px;">Zero cloud tokens charged</div>
+        <div style="display:flex;gap:10px;">
+          <button type="button" class="btn btn-primary" data-action="open-wallet-topup" style="background:#10b981;color:#000;font-weight:700;font-size:12.5px;padding:8px 16px;">
+            + Add Credits (Simulated)
+          </button>
+        </div>
       </div>
     </div>
 
-    <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;margin-bottom:20px;">
-      <h4 style="font-size:14px;color:var(--text);margin:0 0 6px;">Billing History &amp; Payment Methods</h4>
-      <p style="font-size:12px;color:var(--text-muted);margin:0;line-height:1.45;">
-        No payment methods required. Koda runs locally on your machine and communicates directly with your connected provider sessions without intermediate cloud billing.
+    <!-- Transparent Pricing & Currency Conversion Details -->
+    <div style="padding:16px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;margin-bottom:24px;">
+      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 6px;">Transparent Pricing &amp; Currency Protection</h4>
+      <p style="font-size:12px;color:var(--text-muted);line-height:1.5;margin:0 0 12px;">
+        Koda never adds hidden subscription markups or inflates token usage. Real provider costs are converted using live exchange rates with transparent quoting:
       </p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;background:rgba(0,0,0,0.2);padding:12px;border-radius:8px;font-size:12px;">
+        <div>
+          <span style="color:var(--text-muted);display:block;">Illustrative Provider Cost:</span>
+          <strong style="color:var(--text);">$100.00 USD</strong>
+        </div>
+        <div>
+          <span style="color:var(--text-muted);display:block;">Live Forex (RBI Ref):</span>
+          <strong style="color:var(--text);">₹9,403.70 INR</strong>
+        </div>
+        <div>
+          <span style="color:var(--text-muted);display:block;">Transparent Quote:</span>
+          <strong style="color:#10b981;">₹9,600.00 INR</strong>
+        </div>
+        <div>
+          <span style="color:var(--text-muted);display:block;">Unused Buffer Refunded:</span>
+          <strong style="color:#38bdf8;">₹196.30 INR</strong>
+        </div>
+      </div>
+    </div>
+
+    <!-- Simulated Top-Up Credit Packs -->
+    <div style="margin-bottom:24px;">
+      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Top-Up Credit Packages (Simulated Checkout)</h4>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:12px;">
+        <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
+          <div style="font-weight:700;font-size:14px;color:var(--text);">Starter Pack</div>
+          <div style="font-size:20px;font-weight:800;color:#10b981;margin:6px 0;">1,000 Credits</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">₹99.00 INR (Zero setup fee)</div>
+          <button type="button" class="btn btn-secondary" data-action="simulate-settings-topup" data-pkg="starter_1000" style="width:100%;font-size:12px;padding:6px 0;">
+            Simulate Top-Up
+          </button>
+        </div>
+        <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid rgba(16,185,129,0.3);border-radius:10px;">
+          <div style="font-weight:700;font-size:14px;color:var(--text);">Developer Pack</div>
+          <div style="font-size:20px;font-weight:800;color:#10b981;margin:6px 0;">5,000 Credits</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">₹450.00 INR (10% bonus)</div>
+          <button type="button" class="btn btn-secondary" data-action="simulate-settings-topup" data-pkg="pro_5000" style="width:100%;font-size:12px;padding:6px 0;">
+            Simulate Top-Up
+          </button>
+        </div>
+        <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
+          <div style="font-weight:700;font-size:14px;color:var(--text);">Team Fleet</div>
+          <div style="font-size:20px;font-weight:800;color:#10b981;margin:6px 0;">20,000 Credits</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">₹1,600.00 INR (20% bonus)</div>
+          <button type="button" class="btn btn-secondary" data-action="simulate-settings-topup" data-pkg="team_20000" style="width:100%;font-size:12px;padding:6px 0;">
+            Simulate Top-Up
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Per-Provider Usage Analytics Table -->
+    <div>
+      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Per-Provider Usage Analytics</h4>
+      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;background:rgba(255,255,255,0.01);">
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:11px;text-transform:uppercase;">
+              <th style="padding:10px 12px;">Provider</th>
+              <th style="padding:10px 12px;">Models Used</th>
+              <th style="padding:10px 12px;text-align:right;">Requests</th>
+              <th style="padding:10px 12px;text-align:right;">Total Tokens</th>
+              <th style="padding:10px 12px;text-align:right;">Credits Used</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRows}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>`;
 }

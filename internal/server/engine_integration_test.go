@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +49,7 @@ func newTestReq(method, target string, body *bytes.Buffer) *http.Request {
 }
 
 func TestEngineAPI_EndToEndWorkflow(t *testing.T) {
-	srv, _, cleanup := setupTestServerWithEngine(t)
+	srv, st, cleanup := setupTestServerWithEngine(t)
 	defer cleanup()
 
 	tok := srv.SessionToken()
@@ -133,7 +135,12 @@ func TestEngineAPI_EndToEndWorkflow(t *testing.T) {
 	}
 
 	// 6. POST /api/chat (Unified Autonomous Chat)
-	chatPayload := bytes.NewBufferString(`{"prompt": "Hello Koda, explain your autonomous engine architecture", "mode": "autonomous"}`)
+	_, _ = srv.WalletService().TopUp(context.Background(), "user_primary", 10000, "top_seed", "Seed balance", nil)
+	conv, err := st.CreateConversationForUser("user_primary", "proj_genesis01", "Chat Test", "gemini", "gemini-2.0-flash")
+	if err != nil {
+		t.Fatalf("failed to create test conversation: %v", err)
+	}
+	chatPayload := bytes.NewBufferString(fmt.Sprintf(`{"conversationId": %q, "prompt": "Hello Koda, explain your autonomous engine architecture", "mode": "autonomous"}`, conv.ID))
 	reqChat := newTestReq(http.MethodPost, "/api/chat", chatPayload)
 	reqChat.Header.Set("Content-Type", "application/json")
 	reqChat.Header.Set("X-Koda-Session-Token", tok)

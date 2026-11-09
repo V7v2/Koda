@@ -242,6 +242,7 @@ type Message struct {
 // Conversation represents a persistent thread of messages bound to a project.
 type Conversation struct {
 	ID         string    `json:"id"`
+	UserID     string    `json:"userId,omitempty"`
 	ProjectID  string    `json:"projectId"`
 	Title      string    `json:"title"`
 	ProviderID string    `json:"providerId"`

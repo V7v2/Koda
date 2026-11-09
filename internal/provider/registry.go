@@ -124,6 +124,12 @@ func (r *Registry) ListProviders() []domain.ProviderInfo {
 
 // GetAdapter retrieves a provider adapter by ID, resolving legacy aliases.
 // Never silently substitutes another provider if the requested provider is missing or unavailable.
+// RegisterAdapter registers or overrides a provider adapter.
+func (r *Registry) RegisterAdapter(id string, ad ProviderAdapter) {
+	norm := strings.ToLower(strings.TrimSpace(id))
+	r.adapters[norm] = ad
+}
+
 func (r *Registry) GetAdapter(providerID string) (ProviderAdapter, error) {
 	norm := strings.ToLower(strings.TrimSpace(providerID))
 	if norm == "openai" {

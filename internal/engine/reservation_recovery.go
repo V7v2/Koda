@@ -7,17 +7,19 @@ import (
 	"log"
 	"sync"
 	"time"
+	"strings"
 
 	"kodadev.in/koda/internal/billing"
 )
 
 // ReservationReconciler inspects unsettled credit reservations and safely cleans up orphaned locks.
 type ReservationReconciler struct {
-	billingRepo   billing.Repository
-	walletService *billing.WalletService
-	taskRepo      TaskRepository
-	staleAge      time.Duration
-	mu            sync.Mutex
+	billingRepo    billing.Repository
+	walletService  *billing.WalletService
+	attemptTracker *billing.AttemptTracker
+	taskRepo       TaskRepository
+	staleAge       time.Duration
+	mu             sync.Mutex
 }
 
 // NewReservationReconciler constructs a new reconciler.
@@ -25,11 +27,16 @@ func NewReservationReconciler(repo billing.Repository, ws *billing.WalletService
 	if staleAge <= 0 {
 		staleAge = 15 * time.Minute
 	}
+	var tracker *billing.AttemptTracker
+	if repo != nil && ws != nil {
+		tracker = billing.NewAttemptTracker(repo, ws)
+	}
 	return &ReservationReconciler{
-		billingRepo:   repo,
-		walletService: ws,
-		taskRepo:      tasks,
-		staleAge:      staleAge,
+		billingRepo:    repo,
+		walletService:  ws,
+		attemptTracker: tracker,
+		taskRepo:       tasks,
+		staleAge:       staleAge,
 	}
 }
 
@@ -57,7 +64,60 @@ func (r *ReservationReconciler) ReconcileOrphanedReservations(ctx context.Contex
 		shouldRelease := false
 		reason := ""
 
-		if r.taskRepo != nil && taskID != "" {
+		// Financial Safety Invariant: Check if an attempt is associated with this reservation
+		var att *billing.ProviderAttempt
+		var attErr error
+		att, attErr = r.billingRepo.GetAttemptByReservationID(ctx, tx.ID)
+		if (attErr != nil || att == nil) && strings.HasPrefix(tx.ReferenceID, "res_") {
+			// Orphan reservation fallback: correlated via reference "res_" + attemptID
+			attemptID := strings.TrimPrefix(tx.ReferenceID, "res_")
+			att, attErr = r.billingRepo.GetAttempt(ctx, attemptID)
+			if attErr != nil || att == nil {
+				// Safety invariant: reference indicates an attempt, but attempt not found in persistence.
+				// Fail-closed: NEVER release speculative or unverified reservations.
+				log.Printf("[BillingReconciler] Reservation %s has attempt reference %s but attempt not found; preserving lock", tx.ID, tx.ReferenceID)
+				continue
+			}
+			// Security validation: verify user ownership matches
+			if att.UserID != tx.UserID {
+				log.Printf("[BillingReconciler] Security violation: User mismatch for reservation %s (user %s) vs attempt %s (user %s)", tx.ID, tx.UserID, att.ID, att.UserID)
+				continue
+			}
+			// Reconcile missing reservation ID on the attempt
+			if att.ReservationID == "" {
+				resID := tx.ID
+				_, _ = r.billingRepo.UpdateAttemptStatus(ctx, att.ID, att.Status, att.Status, billing.AttemptUpdate{
+					ReservationID: &resID,
+				})
+				att.ReservationID = resID
+			}
+		}
+
+		if att != nil {
+			// If the attempt was submitted, completed, partial, or has unknown outcome: NEVER release automatically!
+			if att.Status == billing.AttemptStatusAttemptSubmitted ||
+				att.Status == billing.AttemptStatusOutcomeUnknown ||
+				att.Status == billing.AttemptStatusReconciliationRequired ||
+				att.Status == billing.AttemptStatusCompleted ||
+				att.Status == billing.AttemptStatusPartial ||
+				att.Status == billing.AttemptStatusSettlement {
+				// Invariant: Funds remain locked against uncertain provider dispatch / pending settlement
+				continue
+			}
+			if att.Status == billing.AttemptStatusReleased {
+				shouldRelease = true
+				reason = fmt.Sprintf("Auto-reconciled: attempt %s was released (%s)", att.ID, att.ErrorNote)
+			} else if att.Status == billing.AttemptStatusReservationAcquired || att.Status == billing.AttemptStatusRequestCreated {
+				shouldRelease = true
+				reason = fmt.Sprintf("Auto-reconciled: attempt %s was pre-dispatch but never executed", att.ID)
+				_, _ = r.billingRepo.UpdateAttemptStatus(ctx, att.ID, att.Status, billing.AttemptStatusReleased, billing.AttemptUpdate{
+					ErrorNote: &reason,
+				})
+			}
+		} else if strings.HasPrefix(tx.ReferenceID, "res_") {
+			// res_ reference but no valid attempt found: fail-closed, preserve lock
+			continue
+		} else if r.taskRepo != nil && taskID != "" {
 			task, err := r.taskRepo.GetTask(ctx, taskID)
 			if err == nil && task != nil {
 				// Safety invariant: NEVER release reservations for actively running or approval-blocked tasks

@@ -23,17 +23,46 @@ var (
 	ErrInvalidSignature               = errors.New("invalid webhook signature")
 	ErrBalanceOverflow                = errors.New("transaction exceeds maximum permitted balance (arithmetic overflow)")
 	ErrDuplicateReferenceConflict     = errors.New("transaction reference already exists with conflicting details")
-	ErrInvalidPaymentOrder            = errors.New("invalid payment order: provider_order_id must be non-empty printable ASCII and at most 128 characters")
+	ErrInvalidPaymentOrder            = errors.New("invalid payment order: provider_order_id must be non-empty printable ASCII, at most 128 characters, and not begin with reserved prefix 'pay_'")
+	ErrInvalidInternalPaymentID       = errors.New("invalid internal payment ID: must begin with reserved prefix 'pay_' and be at most 64 characters")
 	ErrAmbiguousPaymentOrder          = errors.New("ambiguous payment order: reference matches multiple distinct payment orders")
+	ErrAttemptNotFound                 = errors.New("provider attempt not found")
+	ErrInvalidAttemptTransition        = errors.New("invalid provider attempt state transition")
+	ErrDuplicateAttempt                = errors.New("provider attempt already exists")
+	ErrDuplicateReservationAssociation = errors.New("reservation is already associated with another attempt")
+	ErrConflictingSettlement           = errors.New("conflicting settlement parameters for attempt")
+	ErrCannotReleaseSubmittedAttempt   = errors.New("cannot release reservation for submitted attempt: outcome unknown or already in flight")
+	ErrCannotReleaseReconciliation     = errors.New("cannot release reservation for attempt requiring reconciliation: non-dispatch cannot be automatically verified; manual reconciliation required")
+	ErrMissingUsagePendingReconciliation = errors.New("cannot settle attempt with missing provider usage: pending reconciliation")
 )
 
-const MaxProviderOrderIDLength = 128
+const (
+	InternalPaymentIDPrefix    = "pay_"
+	MaxInternalPaymentIDLength = 64
+	MaxProviderOrderIDLength   = 128
+)
+
+// ValidateInternalPaymentID ensures the internal payment ID is non-empty,
+// at most 64 characters, and begins with the literal prefix "pay_".
+func ValidateInternalPaymentID(id string) error {
+	if len(id) < len(InternalPaymentIDPrefix) || len(id) > MaxInternalPaymentIDLength {
+		return ErrInvalidInternalPaymentID
+	}
+	if !strings.HasPrefix(id, InternalPaymentIDPrefix) {
+		return ErrInvalidInternalPaymentID
+	}
+	return nil
+}
 
 // ValidateProviderOrderID ensures provider_order_id is non-empty, between 1 and 128 characters,
-// and consists strictly of printable ASCII characters (0x21 '!' through 0x7E '~').
+// consists strictly of printable ASCII characters (0x21 '!' through 0x7E '~'),
+// and does NOT begin with the reserved internal payment ID prefix "pay_".
 // Whitespace, control characters, and non-ASCII Unicode characters are strictly rejected.
 func ValidateProviderOrderID(id string) error {
 	if len(id) == 0 || len(id) > MaxProviderOrderIDLength {
+		return ErrInvalidPaymentOrder
+	}
+	if strings.HasPrefix(id, InternalPaymentIDPrefix) {
 		return ErrInvalidPaymentOrder
 	}
 	for i := 0; i < len(id); i++ {
@@ -268,4 +297,149 @@ func GetPackageByID(id string) (CreditPackage, bool) {
 		}
 	}
 	return CreditPackage{}, false
+}
+
+
+// AttemptStatus defines the lifecycle states of a provider execution attempt.
+type AttemptStatus string
+
+const (
+	AttemptStatusRequestCreated         AttemptStatus = "REQUEST_CREATED"
+	AttemptStatusReservationAcquired    AttemptStatus = "RESERVATION_ACQUIRED"
+	AttemptStatusAttemptSubmitted       AttemptStatus = "ATTEMPT_SUBMITTED"
+	AttemptStatusCompleted              AttemptStatus = "COMPLETED"
+	AttemptStatusPartial                AttemptStatus = "PARTIAL"
+	AttemptStatusOutcomeUnknown         AttemptStatus = "OUTCOME_UNKNOWN"
+	AttemptStatusSettlement             AttemptStatus = "SETTLEMENT"
+	AttemptStatusSettled                AttemptStatus = "SETTLED"
+	AttemptStatusReconciliationRequired AttemptStatus = "RECONCILIATION_REQUIRED"
+	AttemptStatusReleased               AttemptStatus = "RELEASED"
+)
+
+// NormalizeAttemptStatus converts attempt status string to canonical AttemptStatus.
+func NormalizeAttemptStatus(s AttemptStatus) AttemptStatus {
+	switch strings.ToUpper(strings.TrimSpace(string(s))) {
+	case "REQUEST_CREATED":
+		return AttemptStatusRequestCreated
+	case "RESERVATION_ACQUIRED":
+		return AttemptStatusReservationAcquired
+	case "ATTEMPT_SUBMITTED":
+		return AttemptStatusAttemptSubmitted
+	case "COMPLETED":
+		return AttemptStatusCompleted
+	case "PARTIAL":
+		return AttemptStatusPartial
+	case "OUTCOME_UNKNOWN":
+		return AttemptStatusOutcomeUnknown
+	case "SETTLEMENT":
+		return AttemptStatusSettlement
+	case "SETTLED":
+		return AttemptStatusSettled
+	case "RECONCILIATION_REQUIRED":
+		return AttemptStatusReconciliationRequired
+	case "RELEASED":
+		return AttemptStatusReleased
+	default:
+		return s
+	}
+}
+
+// IsKnownAttemptStatus reports whether the status is a recognized AttemptStatus.
+func IsKnownAttemptStatus(s AttemptStatus) bool {
+	switch NormalizeAttemptStatus(s) {
+	case AttemptStatusRequestCreated,
+		AttemptStatusReservationAcquired,
+		AttemptStatusAttemptSubmitted,
+		AttemptStatusCompleted,
+		AttemptStatusPartial,
+		AttemptStatusOutcomeUnknown,
+		AttemptStatusSettlement,
+		AttemptStatusSettled,
+		AttemptStatusReconciliationRequired,
+		AttemptStatusReleased:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsValidAttemptTransition validates whether a provider attempt status transition is permitted.
+func IsValidAttemptTransition(from, to AttemptStatus) bool {
+	f := NormalizeAttemptStatus(from)
+	t := NormalizeAttemptStatus(to)
+	if f == t {
+		return true // Idempotent same-state transition
+	}
+	switch f {
+	case AttemptStatusRequestCreated:
+		return t == AttemptStatusReservationAcquired || t == AttemptStatusReleased
+	case AttemptStatusReservationAcquired:
+		return t == AttemptStatusAttemptSubmitted || t == AttemptStatusReleased || t == AttemptStatusOutcomeUnknown
+	case AttemptStatusAttemptSubmitted:
+		return t == AttemptStatusCompleted || t == AttemptStatusPartial || t == AttemptStatusOutcomeUnknown
+	case AttemptStatusCompleted:
+		return t == AttemptStatusSettlement || t == AttemptStatusSettled || t == AttemptStatusReconciliationRequired
+	case AttemptStatusPartial:
+		return t == AttemptStatusSettlement || t == AttemptStatusSettled || t == AttemptStatusReconciliationRequired
+	case AttemptStatusOutcomeUnknown:
+		return t == AttemptStatusSettlement || t == AttemptStatusSettled || t == AttemptStatusReconciliationRequired
+	case AttemptStatusSettlement:
+		return t == AttemptStatusSettled || t == AttemptStatusReconciliationRequired
+	case AttemptStatusReconciliationRequired:
+		return t == AttemptStatusSettlement || t == AttemptStatusSettled || t == AttemptStatusReleased
+	case AttemptStatusSettled, AttemptStatusReleased:
+		return false // Terminal states
+	default:
+		return false
+	}
+}
+
+// ProviderAttempt records a durable, crash-safe provider execution and billing attempt.
+type ProviderAttempt struct {
+	ID                   string         `json:"id"`
+	UserID               string         `json:"userId"`
+	TaskID               string         `json:"taskId"`
+	Provider             string         `json:"provider"`
+	Model                string         `json:"model"`
+	Status               AttemptStatus  `json:"status"`
+	ReservationID        string         `json:"reservationId,omitempty"`
+	ProviderAttemptID    string         `json:"providerAttemptId,omitempty"`
+	EstimatedCredits     int64          `json:"estimatedCredits"`
+	ActualCredits        int64          `json:"actualCredits"`
+	SettlementTxID       string         `json:"settlementTxId,omitempty"`
+	InputTokens          int64          `json:"inputTokens"`
+	OutputTokens         int64          `json:"outputTokens"`
+	TotalTokens          int64          `json:"totalTokens"`
+	CachedTokens         int64          `json:"cachedTokens"`
+	UsageReconciled      bool           `json:"usageReconciled"`
+	ErrorNote            string         `json:"errorNote,omitempty"`
+	ReconciliationStatus string         `json:"reconciliationStatus,omitempty"`
+	ReconciliationNote   string         `json:"reconciliationNote,omitempty"`
+	Metadata             map[string]any `json:"metadata,omitempty"`
+	SubmittedAt          *time.Time     `json:"submittedAt,omitempty"`
+	CompletedAt          *time.Time     `json:"completedAt,omitempty"`
+	SettledAt            *time.Time     `json:"settledAt,omitempty"`
+	CreatedAt            time.Time      `json:"createdAt"`
+	UpdatedAt            time.Time      `json:"updatedAt"`
+}
+
+// AttemptUpdate captures fields to update during an attempt state transition or metadata refresh.
+type AttemptUpdate struct {
+	ReservationID        *string
+	ProviderAttemptID    *string
+	EstimatedCredits     *int64
+	ActualCredits        *int64
+	SettlementTxID       *string
+	InputTokens          *int64
+	OutputTokens         *int64
+	TotalTokens          *int64
+	CachedTokens         *int64
+	UsageReconciled      *bool
+	ErrorNote            *string
+	ReconciliationStatus *string
+	ReconciliationNote   *string
+	Metadata             map[string]any
+	SubmittedAt          *time.Time
+	CompletedAt          *time.Time
+	SettledAt            *time.Time
 }

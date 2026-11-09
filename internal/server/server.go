@@ -18,6 +18,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"kodadev.in/koda/internal/agent"
@@ -72,10 +73,12 @@ type Server struct {
 	engine           *engine.Engine
 	walletService    *billing.WalletService
 	billingRepo      billing.Repository
+	attemptTracker   *billing.AttemptTracker
 	paymentEngine    *payment.PaymentEngine
 	reconcilerCancel context.CancelFunc
 	dbCloser         io.Closer
 	mux              *http.ServeMux
+	idempotencyRequests sync.Map
 }
 
 // New constructs a new Koda HTTP server instance.
@@ -138,6 +141,7 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 	}
 
 	walletService := billing.NewWalletService(billingRepo, nil)
+	attemptTracker := billing.NewAttemptTracker(billingRepo, walletService)
 	eng.SetBillingAuthorizer(engine.NewWalletBillingAdapter(walletService))
 	paymentEngine := payment.NewPaymentEngine(billingRepo, walletService, cfg.AllowSimulatedPayments())
 
@@ -161,6 +165,7 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 		engine:           eng,
 		walletService:    walletService,
 		billingRepo:      billingRepo,
+		attemptTracker:   attemptTracker,
 		paymentEngine:    paymentEngine,
 		reconcilerCancel: reconcileCancel,
 		dbCloser:         dbCloser,
@@ -171,6 +176,25 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 	}
 	s.registerRoutes()
 	return s, nil
+}
+
+// AttemptTracker returns the billing attempt tracker.
+func (s *Server) AttemptTracker() *billing.AttemptTracker {
+	return s.attemptTracker
+}
+
+// WalletService returns the billing wallet service.
+func (s *Server) WalletService() *billing.WalletService {
+	return s.walletService
+}
+
+// BillingRepo returns the billing repository.
+func (s *Server) BillingRepo() billing.Repository {
+	return s.billingRepo
+}
+
+func (s *Server) Engine() *engine.Engine {
+	return s.engine
 }
 
 // Close gracefully terminates background loops and database connections.
@@ -582,6 +606,7 @@ func (s *Server) registerRoutes() {
 	// Koda Wallet & Billing Endpoints
 	s.mux.HandleFunc("GET /api/v1/wallet/summary", s.handleGetWalletSummary)
 	s.mux.HandleFunc("GET /api/v1/wallet/balance", s.handleGetWalletSummary)
+	s.mux.HandleFunc("GET /api/v1/wallet/usage", s.handleGetWalletUsage)
 	s.mux.HandleFunc("POST /api/v1/wallet/topup", s.handleTopUpWallet)
 	s.mux.HandleFunc("GET /api/v1/wallet/transactions", s.handleListWalletTransactions)
 
@@ -1132,7 +1157,8 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	conv, err := s.store.CreateConversation(body.ProjectID, title, provID, modelID)
+	userID, _ := s.resolveUserID(r)
+	conv, err := s.store.CreateConversationForUser(userID, body.ProjectID, title, provID, modelID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", err.Error())
 		return
@@ -1334,11 +1360,37 @@ func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		// Managed AI execution: check if server has configured provider credentials
+		if !provActive {
+			if ad, err := s.providers.GetAdapter(provID); err == nil && ad.Info().AuthConfigured {
+				provActive = true
+			}
+		}
 		if !provActive {
 			s.store.RecordAudit("security_guard", "security.account_required_blocked", conv.ID,
 				fmt.Sprintf("Blocked message generation for provider %q: no active authorized account connected in Vault", provID))
 			writeError(w, http.StatusPreconditionRequired, "ACCOUNT_REQUIRED", fmt.Sprintf("Strict Account Gateway: An active authorized connection for %q is required to query live models. No active credential was found in your Vault. Connect your account in the Account Center to enable live AI responses.", provID))
 			return
+		}
+	}
+
+	// Pre-dispatch affordability validation: ensure user wallet can safely cover reservation
+	if s.walletService != nil && s.walletService.Pricing() != nil {
+		userID, _ := s.resolveUserID(r)
+		if userID != "" {
+			promptTokens := int64(domain.EstimateTokens(cleanContent))
+			for _, m := range conv.Messages {
+				promptTokens += int64(domain.EstimateTokens(m.Content))
+			}
+			maxReservation := s.walletService.Pricing().CalculateMaxReservation(provID, modelID, promptTokens)
+			if maxReservation > 0 {
+				if wObj, wErr := s.walletService.GetWallet(r.Context(), userID); wErr == nil && wObj != nil {
+					if wObj.AvailableBalance() < maxReservation {
+						writeError(w, http.StatusPaymentRequired, "INSUFFICIENT_BALANCE", "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.")
+						return
+					}
+				}
+			}
 		}
 	}
 
@@ -1348,12 +1400,12 @@ func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Auto-title conversation on first user prompt if using default title
-	if len(conv.Messages) <= 1 && (conv.Title == "New Workspace Thread" || strings.HasPrefix(conv.Title, "Untitled")) {
-		newTitle := cleanContent
-		if len(newTitle) > 48 {
-			newTitle = newTitle[:48] + "..."
+	var convTitle string
+	if len(conv.Messages) <= 1 && (conv.Title == "" || conv.Title == "New Workspace Session" || conv.Title == "Workspace Session" || conv.Title == "New Workspace Thread" || conv.Title == "New Thread" || strings.HasPrefix(conv.Title, "Untitled")) {
+		convTitle = generateConversationTitle(cleanContent)
+		if convTitle != "" {
+			_, _ = s.store.UpdateConversation(conv.ID, convTitle, "", "")
 		}
-		_, _ = s.store.UpdateConversation(conv.ID, newTitle, "", "")
 	}
 
 	userMsg, err := s.store.AppendMessage(conv.ID, domain.Message{
@@ -1387,6 +1439,7 @@ func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
 		"modelId":            modelID,
 		"pinnedContextCount": len(pinned),
 		"contextTokens":      sysTokens,
+		"conversationTitle": convTitle,
 		"simulated":          provID == "koda-sandbox",
 		"mode":               map[bool]string{true: "SIMULATED", false: "LIVE"}[provID == "koda-sandbox"],
 	})

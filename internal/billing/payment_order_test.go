@@ -62,6 +62,15 @@ func TestProviderOrderIDValidation(t *testing.T) {
 		{"Normal provider order ID", "order_sim_987654321", false},
 		{"Razorpay format order ID", "order_EKfMRdaZnozcu4", false},
 		{"Stripe checkout session format", "cs_test_a1b2c3d4e5f6g7h8i9j0", false},
+
+		// 8. Reserved prefix rejection & non-reserved prefix acceptance
+		{"Reserved prefix pay_123", "pay_123", true},
+		{"Reserved prefix pay_order_abc", "pay_order_abc", true},
+		{"Exact reserved prefix pay_", "pay_", true},
+		{"Similar prefix payX (allowed)", "payX_123", false},
+		{"Similar prefix payment_ (allowed)", "payment_123", false},
+		{"Similar prefix paypal_ (allowed)", "paypal_123", false},
+		{"Similar prefix pay without underscore (allowed)", "pay123", false},
 	}
 
 	for _, tt := range tests {
@@ -215,6 +224,26 @@ func TestRepository_PostgresUniqueViolationErrorMapping(t *testing.T) {
 	}
 }
 
+// loadDirectPaymentForTesting is a test-only helper that populates MemoryRepository maps directly
+// to test ambiguity handling for legacy unmigrated data without bypassing production validation APIs.
+func loadDirectPaymentForTesting(m *MemoryRepository, p Payment) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pCopy := p
+	if m.paymentsByID == nil {
+		m.paymentsByID = make(map[string]*Payment)
+	}
+	if m.paymentsByOrderID == nil {
+		m.paymentsByOrderID = make(map[string]*Payment)
+	}
+	if p.ID != "" {
+		m.paymentsByID[p.ID] = &pCopy
+	}
+	if p.ProviderOrderID != "" {
+		m.paymentsByOrderID[p.ProviderOrderID] = &pCopy
+	}
+}
+
 func TestRepository_AmbiguousReference_DetectionAndZeroMutations(t *testing.T) {
 	ctx := context.Background()
 	repo := NewMemoryRepository()
@@ -229,10 +258,7 @@ func TestRepository_AmbiguousReference_DetectionAndZeroMutations(t *testing.T) {
 		CreditsGranted:  100,
 		Status:          PaymentStatusCreated,
 	}
-	_, err := repo.CreatePayment(ctx, payA)
-	if err != nil {
-		t.Fatalf("failed to create payment A: %v", err)
-	}
+	loadDirectPaymentForTesting(repo, payA)
 
 	// Payment B has ID: "pay_B", ProviderOrderID: "shared_identifier"
 	payB := Payment{
@@ -244,13 +270,10 @@ func TestRepository_AmbiguousReference_DetectionAndZeroMutations(t *testing.T) {
 		CreditsGranted:  200,
 		Status:          PaymentStatusCreated,
 	}
-	_, err = repo.CreatePayment(ctx, payB)
-	if err != nil {
-		t.Fatalf("failed to create payment B: %v", err)
-	}
+	loadDirectPaymentForTesting(repo, payB)
 
 	// 1. Ambiguous lookup MUST fail with ErrAmbiguousPaymentOrder
-	_, err = repo.GetPaymentByOrderID(ctx, "shared_identifier")
+	_, err := repo.GetPaymentByOrderID(ctx, "shared_identifier")
 	if !errors.Is(err, ErrAmbiguousPaymentOrder) {
 		t.Fatalf("expected ErrAmbiguousPaymentOrder from GetPaymentByOrderID, got %v", err)
 	}
@@ -476,5 +499,114 @@ func TestRepository_ClaimSucceededOrder_IdempotentAndConflicting(t *testing.T) {
 	_, err = repo.ClaimPaymentOrderForSettlement(ctx, orderID, "pay_conflicting_456")
 	if !errors.Is(err, ErrDuplicatePayment) {
 		t.Fatalf("expected ErrDuplicatePayment on conflicting claim for settled order, got %v", err)
+	}
+}
+
+func TestInternalPaymentIDValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		id      string
+		wantErr bool
+	}{
+		{"Valid standard ID", "pay_1234567890abcdef", false},
+		{"Valid min length with prefix", "pay_x", false},
+		{"Valid exact prefix", "pay_", false},
+		{"Valid max length (64 chars)", "pay_" + strings.Repeat("x", 60), false},
+		{"Empty ID", "", true},
+		{"Short string without prefix", "pay", true},
+		{"Missing pay_ prefix", "order_12345", true},
+		{"Overlong ID (65 chars)", "pay_" + strings.Repeat("x", 61), true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateInternalPaymentID(tt.id)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ValidateInternalPaymentID(%q) error = %v, wantErr = %v", tt.id, err, tt.wantErr)
+			}
+			if tt.wantErr && !errors.Is(err, ErrInvalidInternalPaymentID) {
+				t.Fatalf("expected ErrInvalidInternalPaymentID, got %v", err)
+			}
+		})
+	}
+}
+
+func TestNamespaceIsolation_CrossColumnCollisionPrevention(t *testing.T) {
+	ctx := context.Background()
+	repo := NewMemoryRepository()
+
+	// 1. CreatePayment rejects provider order ID with pay_ prefix
+	payWithReservedProv := Payment{
+		UserID:          "user_iso_1",
+		ProviderOrderID: "pay_order_illegal",
+		AmountMinor:     1000,
+		Currency:        "INR",
+		CreditsGranted:  100,
+		Status:          PaymentStatusCreated,
+	}
+	_, err := repo.CreatePayment(ctx, payWithReservedProv)
+	if !errors.Is(err, ErrInvalidPaymentOrder) {
+		t.Fatalf("expected ErrInvalidPaymentOrder when provider order ID has pay_ prefix, got %v", err)
+	}
+
+	// 2. CreatePayment rejects internal ID missing pay_ prefix
+	payWithBadInternal := Payment{
+		ID:              "illegal_internal_id",
+		UserID:          "user_iso_2",
+		ProviderOrderID: "order_valid_123",
+		AmountMinor:     1000,
+		Currency:        "INR",
+		CreditsGranted:  100,
+		Status:          PaymentStatusCreated,
+	}
+	_, err = repo.CreatePayment(ctx, payWithBadInternal)
+	if !errors.Is(err, ErrInvalidInternalPaymentID) {
+		t.Fatalf("expected ErrInvalidInternalPaymentID when internal ID lacks pay_ prefix, got %v", err)
+	}
+
+	// 3. Create normal payment
+	payValid := Payment{
+		UserID:          "user_iso_3",
+		ProviderOrderID: "order_valid_abc",
+		AmountMinor:     1000,
+		Currency:        "INR",
+		CreditsGranted:  100,
+		Status:          PaymentStatusCreated,
+	}
+	created, err := repo.CreatePayment(ctx, payValid)
+	if err != nil {
+		t.Fatalf("failed to create valid payment: %v", err)
+	}
+	if !strings.HasPrefix(created.ID, "pay_") {
+		t.Fatalf("expected created payment ID to have pay_ prefix, got %s", created.ID)
+	}
+
+	// 4. Same provider order ID duplicate rejected
+	_, err = repo.CreatePayment(ctx, Payment{
+		UserID:          "user_iso_4",
+		ProviderOrderID: "order_valid_abc",
+		AmountMinor:     1000,
+		Currency:        "INR",
+		CreditsGranted:  100,
+		Status:          PaymentStatusCreated,
+	})
+	if !errors.Is(err, ErrDuplicatePayment) {
+		t.Fatalf("expected ErrDuplicatePayment on duplicate provider_order_id, got %v", err)
+	}
+
+	// 5. Non-reserved prefix patterns (payX, payment_, paypal_, pay123) are valid and succeed
+	allowedPrefixes := []string{"payX_1001", "payment_1002", "paypal_1003", "pay1004"}
+	for _, pfxID := range allowedPrefixes {
+		p := Payment{
+			UserID:          "user_pfx",
+			ProviderOrderID: pfxID,
+			AmountMinor:     1000,
+			Currency:        "INR",
+			CreditsGranted:  100,
+			Status:          PaymentStatusCreated,
+		}
+		if _, err := repo.CreatePayment(ctx, p); err != nil {
+			t.Fatalf("expected provider order ID %s to succeed, got %v", pfxID, err)
+		}
 	}
 }

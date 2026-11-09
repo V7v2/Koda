@@ -113,6 +113,12 @@ let _state = {
 
   // ── Cooldowns ─────────────────────────────────────────────────────────────
   cooldowns: {},            // accountId → seconds remaining
+
+  // ── Wallet & Credits ──────────────────────────────────────────────────────
+  wallet: null,             // { balance, reservedBalance, availableBalance, currency }
+  walletUsage: null,        // { totalCreditsConsumed, byProvider, byModel }
+  walletModalOpen: false,   // modal open flag
+  routingMode: "auto",      // "auto" | "manual"
 };
 
 export function getState() { return _state; }
@@ -334,6 +340,15 @@ export function appendActiveAssistantDelta(msgId, chunk) {
       return m;
     });
     return { ...c, messages };
+  });
+  setState({ conversations });
+}
+
+export function updateConversationTitle(convId, title) {
+  if (!convId || !title) return;
+  const conversations = _state.conversations.map(c => {
+    if (c.id !== convId) return c;
+    return { ...c, title };
   });
   setState({ conversations });
 }

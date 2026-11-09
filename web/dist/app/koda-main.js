@@ -7,7 +7,7 @@ import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock 
 import {
   getState, setState, resetFeed, showToast, subscribe,
   getActiveConversation, setActiveConversation,
-  appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta,
+  appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
 } from "./koda-store.js";
 import { dispatch } from "./koda-dispatch.js";
 import { render, autoScroll } from "./koda-render.js";
@@ -553,6 +553,9 @@ function attachGlobalHandlers(tok) {
               providerId: meta.providerId || provId,
               modelId: meta.modelId || modId,
             });
+            if (meta.conversationTitle) {
+              updateConversationTitle(activeConv.id, meta.conversationTitle);
+            }
             render();
           },
           onDelta: (text) => {
@@ -562,6 +565,9 @@ function attachGlobalHandlers(tok) {
           },
           onDone: (doneData) => {
             const finalMsg = doneData.assistantMessage || {};
+            if (doneData.conversationTitle) {
+              updateConversationTitle(activeConv.id, doneData.conversationTitle);
+            }
             updateActiveMessage(assistantMsgId, {
               isStreaming: false,
               content: finalMsg.content || undefined,
@@ -578,13 +584,18 @@ function attachGlobalHandlers(tok) {
             autoScroll();
           },
           onError: (errData) => {
+            const isInsufficientBalance = errData.code === "INSUFFICIENT_BALANCE" || (errData.error && errData.error.toLowerCase().includes("insufficient"));
+            const errorMsg = isInsufficientBalance
+              ? "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue."
+              : (errData.error || "Generation error");
             updateActiveMessage(assistantMsgId, {
               isStreaming: false,
               isError: true,
               error_code: errData.code || "STREAM_ERROR",
-              error_msg: errData.error || "Generation error",
+              error_msg: errorMsg,
+              insufficientBalance: isInsufficientBalance,
             });
-            showToast(errData.error || "Generation error", "err");
+            showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
             setState({
               conn: "closed",
               closeStream: null,
@@ -619,13 +630,18 @@ function attachGlobalHandlers(tok) {
       if (err.name === "AbortError") {
         updateActiveMessage(assistantMsgId, { isStreaming: false, isInterrupted: true });
       } else {
+        const isInsufficientBalance = err.code === "INSUFFICIENT_BALANCE" || (err.message && err.message.toLowerCase().includes("insufficient"));
+        const errorMsg = isInsufficientBalance
+          ? "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue."
+          : (err.message || "Failed to stream message");
         updateActiveMessage(assistantMsgId, {
           isStreaming: false,
           isError: true,
           error_code: err.code || "REQUEST_FAILED",
-          error_msg: err.message || "Failed to stream message",
+          error_msg: errorMsg,
+          insufficientBalance: isInsufficientBalance,
         });
-        showToast(err.message || "Failed to stream message", "err");
+        showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
       }
       setState({
         conn: "closed",

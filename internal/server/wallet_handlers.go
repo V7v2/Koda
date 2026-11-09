@@ -222,3 +222,172 @@ func (s *Server) handleListWalletTransactions(w http.ResponseWriter, r *http.Req
 		"transactions": txs,
 	})
 }
+
+func (s *Server) handleGetWalletUsage(w http.ResponseWriter, r *http.Request) {
+	if s.walletService == nil {
+		writeError(w, http.StatusServiceUnavailable, "WALLET_UNAVAILABLE", "Wallet service is not initialized")
+		return
+	}
+
+	userID, err := s.resolveUserID(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required to view usage")
+		return
+	}
+
+	usages, err := s.walletService.ListAIUsage(r.Context(), userID, 500)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "USAGE_LIST_FAILED", fmt.Sprintf("Failed to list usage: %v", err))
+		return
+	}
+
+	type providerAgg struct {
+		provider     string
+		displayName  string
+		creditsUsed  int64
+		requestCount int
+		inputTokens  int64
+		outputTokens int64
+		totalTokens  int64
+	}
+
+	type modelAgg struct {
+		model        string
+		provider     string
+		creditsUsed  int64
+		requestCount int
+		totalTokens  int64
+	}
+
+	provMap := make(map[string]*providerAgg)
+	modMap := make(map[string]*modelAgg)
+	var totalCredits int64
+
+	getDisplayName := func(p string) string {
+		switch strings.ToLower(p) {
+		case "openai", "chatgpt":
+			return "OpenAI"
+		case "anthropic", "claude":
+			return "Anthropic"
+		case "gemini", "google":
+			return "Google"
+		case "perplexity":
+			return "Perplexity AI"
+		case "deepseek":
+			return "DeepSeek"
+		case "sandbox", "koda-sandbox":
+			return "Koda Sandbox"
+		default:
+			if len(p) > 0 {
+				return strings.ToUpper(p[:1]) + p[1:]
+			}
+			return p
+		}
+	}
+
+	canonicalProv := func(p string) string {
+		lp := strings.ToLower(p)
+		if lp == "chatgpt" {
+			return "openai"
+		}
+		if lp == "claude" {
+			return "anthropic"
+		}
+		return lp
+	}
+
+	for _, u := range usages {
+		totalCredits += u.CreditsCharged
+		cProv := canonicalProv(u.Provider)
+		pAgg, exists := provMap[cProv]
+		if !exists {
+			pAgg = &providerAgg{
+				provider:    cProv,
+				displayName: getDisplayName(cProv),
+			}
+			provMap[cProv] = pAgg
+		}
+		pAgg.creditsUsed += u.CreditsCharged
+		pAgg.requestCount++
+		pAgg.inputTokens += u.InputTokens
+		pAgg.outputTokens += u.OutputTokens
+		pAgg.totalTokens += u.TotalTokens
+
+		modKey := fmt.Sprintf("%s/%s", u.Provider, u.Model)
+		mAgg, mExists := modMap[modKey]
+		if !mExists {
+			mAgg = &modelAgg{
+				model:    u.Model,
+				provider: u.Provider,
+			}
+			modMap[modKey] = mAgg
+		}
+		mAgg.creditsUsed += u.CreditsCharged
+		mAgg.requestCount++
+		mAgg.totalTokens += u.TotalTokens
+	}
+
+	standardProviders := []string{"openai", "anthropic", "gemini", "perplexity", "deepseek"}
+	var byProvider []map[string]any
+	seenProv := make(map[string]bool)
+
+	for _, sp := range standardProviders {
+		agg, ok := provMap[sp]
+		if ok {
+			byProvider = append(byProvider, map[string]any{
+				"provider":     agg.provider,
+				"displayName":  agg.displayName,
+				"creditsUsed":  agg.creditsUsed,
+				"requestCount": agg.requestCount,
+				"inputTokens":  agg.inputTokens,
+				"outputTokens": agg.outputTokens,
+				"totalTokens":  agg.totalTokens,
+			})
+		} else {
+			byProvider = append(byProvider, map[string]any{
+				"provider":     sp,
+				"displayName":  getDisplayName(sp),
+				"creditsUsed":  int64(0),
+				"requestCount": 0,
+				"inputTokens":  int64(0),
+				"outputTokens": int64(0),
+				"totalTokens":  int64(0),
+			})
+		}
+		seenProv[sp] = true
+	}
+
+	for k, agg := range provMap {
+		if !seenProv[k] {
+			byProvider = append(byProvider, map[string]any{
+				"provider":     agg.provider,
+				"displayName":  agg.displayName,
+				"creditsUsed":  agg.creditsUsed,
+				"requestCount": agg.requestCount,
+				"inputTokens":  agg.inputTokens,
+				"outputTokens": agg.outputTokens,
+				"totalTokens":  agg.totalTokens,
+			})
+		}
+	}
+
+	var byModel []map[string]any
+	for _, m := range modMap {
+		byModel = append(byModel, map[string]any{
+			"model":        m.model,
+			"provider":     m.provider,
+			"creditsUsed":  m.creditsUsed,
+			"requestCount": m.requestCount,
+			"totalTokens":  m.totalTokens,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"userId":               userID,
+		"totalCreditsConsumed": totalCredits,
+		"totalRequests":        len(usages),
+		"byProvider":           byProvider,
+		"byModel":              byModel,
+		"recentRequests":       usages,
+	})
+}

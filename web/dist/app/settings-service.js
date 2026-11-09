@@ -2,7 +2,17 @@
 
 import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js?v=20261107_v2";
 
-const STORAGE_KEY = "koda_settings_v1";
+function getStorageKey() {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("koda_google_user") : null;
+    if (raw) {
+      const u = JSON.parse(raw);
+      if (u && u.sub) return `koda_settings_${u.sub}`;
+    }
+  } catch (_) {}
+  return "koda_settings_v1";
+}
+const STORAGE_KEY = getStorageKey();
 const listeners = new Set();
 let currentSettings = null;
 

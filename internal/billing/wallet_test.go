@@ -200,7 +200,7 @@ func TestConcurrentReservationsSafety(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			_, err := svc.Reserve(ctx, "user_concurrent", 60, "req_conc", "Concurrent request")
+			_, err := svc.Reserve(ctx, "user_concurrent", 60, fmt.Sprintf("req_conc_%d", idx), "Concurrent request")
 			mu.Lock()
 			if err == nil {
 				successCount++
@@ -597,5 +597,699 @@ func TestTopUpRetryAfterCompletion(t *testing.T) {
 	w, _ = repo.GetOrCreateWallet(ctx, user)
 	if w.Balance != amount {
 		t.Fatalf("expected balance to remain %d, but got %d", amount, w.Balance)
+	}
+}
+
+
+// --- Phase 1C.1 Tests: Wallet Accounting and Reservation Invariants ---
+
+func assertWalletInvariants(t *testing.T, w *Wallet, expectedBal, expectedRes int64) {
+	t.Helper()
+	if w.Balance < 0 {
+		t.Fatalf("invariant broken: balance is negative: %d", w.Balance)
+	}
+	if w.ReservedBalance < 0 {
+		t.Fatalf("invariant broken: reserved_balance is negative: %d", w.ReservedBalance)
+	}
+	if w.ReservedBalance > w.Balance {
+		t.Fatalf("invariant broken: reserved_balance (%d) exceeds balance (%d)", w.ReservedBalance, w.Balance)
+	}
+	if expectedBal >= 0 && w.Balance != expectedBal {
+		t.Fatalf("expected balance %d, got %d", expectedBal, w.Balance)
+	}
+	if expectedRes >= 0 && w.ReservedBalance != expectedRes {
+		t.Fatalf("expected reserved balance %d, got %d", expectedRes, w.ReservedBalance)
+	}
+}
+
+func TestPhase1C_SettlementCalculations(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Actual charge below reservation
+	t.Run("ChargeBelowReservation", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u1", 2000, "top_1", "Seed", nil)
+
+		res, err := svc.Reserve(ctx, "u1", 1000, "res_1", "Reserve 1000")
+		if err != nil {
+			t.Fatalf("reserve failed: %v", err)
+		}
+		// A = 600, R = 1000 -> collected = 600, released = 400, deficit = 0
+		capTx, err := svc.Settle(ctx, "u1", res.ID, 600, "set_1", "Settled 600")
+		if err != nil {
+			t.Fatalf("settle failed: %v", err)
+		}
+		if capTx.Amount != -600 {
+			t.Errorf("expected capTx.Amount -600, got %d", capTx.Amount)
+		}
+		if capTx.BalanceAfter != 1400 {
+			t.Errorf("expected BalanceAfter 1400, got %d", capTx.BalanceAfter)
+		}
+		if capTx.ReservedAfter != 0 {
+			t.Errorf("expected ReservedAfter 0, got %d", capTx.ReservedAfter)
+		}
+		if capTx.Metadata["actualChargeCredits"] != int64(600) {
+			t.Errorf("expected actualChargeCredits 600, got %v", capTx.Metadata["actualChargeCredits"])
+		}
+		if capTx.Metadata["collectedCredits"] != int64(600) {
+			t.Errorf("expected collectedCredits 600, got %v", capTx.Metadata["collectedCredits"])
+		}
+		if capTx.Metadata["deficitCredits"] != int64(0) {
+			t.Errorf("expected deficitCredits 0, got %v", capTx.Metadata["deficitCredits"])
+		}
+		if capTx.Metadata["releasedCredits"] != int64(400) {
+			t.Errorf("expected releasedCredits 400, got %v", capTx.Metadata["releasedCredits"])
+		}
+		w, _ := svc.GetWallet(ctx, "u1")
+		assertWalletInvariants(t, w, 1400, 0)
+	})
+
+	// 2. Actual charge exactly equal to reservation
+	t.Run("ChargeExactEqualToReservation", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u2", 2000, "top_2", "Seed", nil)
+
+		res, err := svc.Reserve(ctx, "u2", 1000, "res_2", "Reserve 1000")
+		if err != nil {
+			t.Fatalf("reserve failed: %v", err)
+		}
+		// A = 1000, R = 1000 -> collected = 1000, released = 0, deficit = 0
+		capTx, err := svc.Settle(ctx, "u2", res.ID, 1000, "set_2", "Settled 1000")
+		if err != nil {
+			t.Fatalf("settle failed: %v", err)
+		}
+		if capTx.Amount != -1000 {
+			t.Errorf("expected capTx.Amount -1000, got %d", capTx.Amount)
+		}
+		if capTx.BalanceAfter != 1000 || capTx.ReservedAfter != 0 {
+			t.Errorf("unexpected balances: %d, %d", capTx.BalanceAfter, capTx.ReservedAfter)
+		}
+		if capTx.Metadata["deficitCredits"] != int64(0) || capTx.Metadata["releasedCredits"] != int64(0) {
+			t.Errorf("unexpected metadata: %v", capTx.Metadata)
+		}
+		w, _ := svc.GetWallet(ctx, "u2")
+		assertWalletInvariants(t, w, 1000, 0)
+	})
+
+	// 3. Overage with sufficient unreserved balance
+	t.Run("OverageWithSufficientUnreservedBalance", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u3", 2500, "top_3", "Seed", nil)
+
+		res, err := svc.Reserve(ctx, "u3", 1000, "res_3", "Reserve 1000")
+		if err != nil {
+			t.Fatalf("reserve failed: %v", err)
+		}
+		// B = 2500, S = 1000, U = 1500. A = 1800 (> 1000).
+		// overage = 800 <= U (1500) -> collected = 1800, deficit = 0, released = 0.
+		capTx, err := svc.Settle(ctx, "u3", res.ID, 1800, "set_3", "Settled 1800")
+		if err != nil {
+			t.Fatalf("settle failed: %v", err)
+		}
+		if capTx.Amount != -1800 {
+			t.Errorf("expected Amount -1800, got %d", capTx.Amount)
+		}
+		if capTx.BalanceAfter != 700 || capTx.ReservedAfter != 0 {
+			t.Errorf("expected balance 700, reserved 0, got bal=%d, res=%d", capTx.BalanceAfter, capTx.ReservedAfter)
+		}
+		if capTx.Metadata["deficitCredits"] != int64(0) {
+			t.Errorf("expected deficit 0, got %v", capTx.Metadata["deficitCredits"])
+		}
+		if capTx.Metadata["collectedCredits"] != int64(1800) {
+			t.Errorf("expected collected 1800, got %v", capTx.Metadata["collectedCredits"])
+		}
+		w, _ := svc.GetWallet(ctx, "u3")
+		assertWalletInvariants(t, w, 700, 0)
+	})
+
+	// 4. Overage with insufficient unreserved balance
+	t.Run("OverageWithInsufficientUnreservedBalance", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u4", 1200, "top_4", "Seed", nil)
+
+		res, err := svc.Reserve(ctx, "u4", 1000, "res_4", "Reserve 1000")
+		if err != nil {
+			t.Fatalf("reserve failed: %v", err)
+		}
+		// B = 1200, S = 1000, U = 200. A = 2000 (> 1000).
+		// overage = 1000 > U (200) -> additional = 200.
+		// collected = 1000 + 200 = 1200. deficit = 2000 - 1200 = 800. released = 0.
+		capTx, err := svc.Settle(ctx, "u4", res.ID, 2000, "set_4", "Settled 2000")
+		if err != nil {
+			t.Fatalf("settle failed: %v", err)
+		}
+		if capTx.Amount != -1200 {
+			t.Errorf("expected Amount -1200, got %d", capTx.Amount)
+		}
+		if capTx.BalanceAfter != 0 || capTx.ReservedAfter != 0 {
+			t.Errorf("expected balance 0, reserved 0, got bal=%d, res=%d", capTx.BalanceAfter, capTx.ReservedAfter)
+		}
+		if capTx.Metadata["deficitCredits"] != int64(800) {
+			t.Errorf("expected deficit 800, got %v", capTx.Metadata["deficitCredits"])
+		}
+		if capTx.Metadata["collectedCredits"] != int64(1200) {
+			t.Errorf("expected collected 1200, got %v", capTx.Metadata["collectedCredits"])
+		}
+		if capTx.Metadata["actualChargeCredits"] != int64(2000) {
+			t.Errorf("expected actualChargeCredits 2000, got %v", capTx.Metadata["actualChargeCredits"])
+		}
+		w, _ := svc.GetWallet(ctx, "u4")
+		assertWalletInvariants(t, w, 0, 0)
+	})
+
+	// 5. Overage while other reservations remain active (protection of backing funds)
+	t.Run("OverageWhileOtherReservationsActive", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		// Total 2500 credits
+		_, _ = svc.TopUp(ctx, "u5", 2500, "top_5", "Seed", nil)
+
+		// Res1: 1000, Res2: 1000. Total reserved = 2000. Unreserved U = 500.
+		res1, err := svc.Reserve(ctx, "u5", 1000, "res_5_1", "Res 1")
+		if err != nil {
+			t.Fatalf("res1 failed: %v", err)
+		}
+		_, err = svc.Reserve(ctx, "u5", 1000, "res_5_2", "Res 2")
+		if err != nil {
+			t.Fatalf("res2 failed: %v", err)
+		}
+
+		w, _ := svc.GetWallet(ctx, "u5")
+		assertWalletInvariants(t, w, 2500, 2000)
+
+		// Now Res1 settles with A = 2000 (overage = 1000).
+		// U is ONLY 500, because 1000 is backing Res2!
+		// Res1 MUST NOT consume Res2 backing funds!
+		// additional = min(1000, 500) = 500.
+		// collected = 1000 + 500 = 1500.
+		// deficit = 2000 - 1500 = 500.
+		capTx, err := svc.Settle(ctx, "u5", res1.ID, 2000, "set_5_1", "Settled Res 1 with large overage")
+		if err != nil {
+			t.Fatalf("settle res1 failed: %v", err)
+		}
+
+		if capTx.Amount != -1500 {
+			t.Errorf("expected Amount -1500, got %d", capTx.Amount)
+		}
+		if capTx.BalanceAfter != 1000 {
+			t.Errorf("expected BalanceAfter 1000, got %d", capTx.BalanceAfter)
+		}
+		if capTx.ReservedAfter != 1000 {
+			t.Errorf("expected ReservedAfter 1000 (protecting Res2), got %d", capTx.ReservedAfter)
+		}
+		if capTx.Metadata["deficitCredits"] != int64(500) {
+			t.Errorf("expected deficit 500, got %v", capTx.Metadata["deficitCredits"])
+		}
+
+		w, _ = svc.GetWallet(ctx, "u5")
+		// Verify Res2 backing funds are 100% intact!
+		assertWalletInvariants(t, w, 1000, 1000)
+		if w.AvailableBalance() != 0 {
+			t.Errorf("expected available 0, got %d", w.AvailableBalance())
+		}
+	})
+}
+
+func TestPhase1C_SettlementIdempotencyAndConflicts(t *testing.T) {
+	ctx := context.Background()
+
+	// 6. Identical settlement retry
+	t.Run("IdenticalSettlementRetry", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u_idem", 1000, "top_idem", "Seed", nil)
+
+		res, _ := svc.Reserve(ctx, "u_idem", 500, "res_idem", "Reserve")
+		cap1, err := svc.Settle(ctx, "u_idem", res.ID, 800, "set_idem_1", "Settle")
+		if err != nil {
+			t.Fatalf("settle 1 failed: %v", err)
+		}
+
+		wBefore, _ := svc.GetWallet(ctx, "u_idem")
+
+		// Identical retry with actualAmount = 800
+		cap2, err := svc.Settle(ctx, "u_idem", res.ID, 800, "set_idem_2", "Settle retry")
+		if err != nil {
+			t.Fatalf("settle 2 (retry) failed: %v", err)
+		}
+
+		if cap1.ID != cap2.ID {
+			t.Errorf("expected identical capture tx ID %s, got %s", cap1.ID, cap2.ID)
+		}
+
+		wAfter, _ := svc.GetWallet(ctx, "u_idem")
+		if wBefore.Balance != wAfter.Balance || wBefore.ReservedBalance != wAfter.ReservedBalance {
+			t.Errorf("wallet was mutated during idempotent retry! before: %+v, after: %+v", wBefore, wAfter)
+		}
+	})
+
+	// 7. Conflicting settlement retry
+	t.Run("ConflictingSettlementRetry", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u_conf", 1000, "top_conf", "Seed", nil)
+
+		res, _ := svc.Reserve(ctx, "u_conf", 500, "res_conf", "Reserve")
+		_, err := svc.Settle(ctx, "u_conf", res.ID, 400, "set_conf_1", "Settle 400")
+		if err != nil {
+			t.Fatalf("settle 1 failed: %v", err)
+		}
+
+		// Retry with different amount (450 != 400)
+		_, err = svc.Settle(ctx, "u_conf", res.ID, 450, "set_conf_2", "Settle retry 450")
+		if !errors.Is(err, ErrSettlementAmountMismatch) {
+			t.Fatalf("expected ErrSettlementAmountMismatch, got: %v", err)
+		}
+	})
+
+	// 8. Settlement after release
+	t.Run("SettlementAfterReleaseRejected", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u_rel", 1000, "top_rel", "Seed", nil)
+
+		res, _ := svc.Reserve(ctx, "u_rel", 500, "res_rel", "Reserve")
+		_, err := svc.Release(ctx, "u_rel", res.ID, "rel_1", "Release")
+		if err != nil {
+			t.Fatalf("release failed: %v", err)
+		}
+
+		// Attempt settle after release
+		_, err = svc.Settle(ctx, "u_rel", res.ID, 300, "set_after_rel", "Settle")
+		if !errors.Is(err, ErrReservationAlreadyReleased) {
+			t.Fatalf("expected ErrReservationAlreadyReleased, got: %v", err)
+		}
+	})
+}
+
+func TestPhase1C_ReservationIdempotencyAndConcurrency(t *testing.T) {
+	ctx := context.Background()
+
+	// 9. Duplicate reservation request
+	t.Run("DuplicateReservationRequest", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u_dup", 1000, "top_dup", "Seed", nil)
+
+		res1, err := svc.Reserve(ctx, "u_dup", 300, "ref_shared", "First reserve")
+		if err != nil {
+			t.Fatalf("reserve 1 failed: %v", err)
+		}
+
+		// Duplicate with same ref and same amount
+		res2, err := svc.Reserve(ctx, "u_dup", 300, "ref_shared", "Duplicate reserve")
+		if err != nil {
+			t.Fatalf("reserve 2 failed: %v", err)
+		}
+		if res1.ID != res2.ID {
+			t.Errorf("expected same reservation ID %s, got %s", res1.ID, res2.ID)
+		}
+
+		w, _ := svc.GetWallet(ctx, "u_dup")
+		// Balance 1000, Reserved must be 300, NOT 600!
+		assertWalletInvariants(t, w, 1000, 300)
+
+		// Duplicate with conflicting amount
+		_, err = svc.Reserve(ctx, "u_dup", 400, "ref_shared", "Conflicting reserve")
+		if !errors.Is(err, ErrDuplicateReferenceConflict) {
+			t.Errorf("expected ErrDuplicateReferenceConflict on amount mismatch, got: %v", err)
+		}
+
+		// Duplicate by another user
+		_, err = svc.Reserve(ctx, "u_other", 300, "ref_shared", "Other user reserve")
+		if !errors.Is(err, ErrDuplicateReferenceConflict) {
+			t.Errorf("expected ErrDuplicateReferenceConflict on user mismatch, got: %v", err)
+		}
+	})
+
+	// 10. Concurrent duplicate reservation requests
+	t.Run("ConcurrentDuplicateReservationRequests", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u_conc_dup", 1000, "top_conc_dup", "Seed", nil)
+
+		const workers = 20
+		var wg sync.WaitGroup
+		results := make([]*WalletTransaction, workers)
+		errs := make([]error, workers)
+
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				tx, err := svc.Reserve(ctx, "u_conc_dup", 250, "ref_concurrent_dup", "Concurrent reserve")
+				results[idx] = tx
+				errs[idx] = err
+			}(i)
+		}
+		wg.Wait()
+
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("worker %d got unexpected error: %v", i, err)
+			}
+			if results[i].ID != results[0].ID {
+				t.Fatalf("worker %d got different tx ID %s vs %s", i, results[i].ID, results[0].ID)
+			}
+		}
+
+		w, _ := svc.GetWallet(ctx, "u_conc_dup")
+		// Reserved balance MUST be exactly 250, NOT 250 * 20 = 5000!
+		assertWalletInvariants(t, w, 1000, 250)
+		if w.AvailableBalance() != 750 {
+			t.Errorf("expected available 750, got %d", w.AvailableBalance())
+		}
+	})
+
+	// 11. Concurrent settlements on different reservations
+	t.Run("ConcurrentSettlementsDifferentReservations", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		_, _ = svc.TopUp(ctx, "u_conc_set", 10000, "top_conc_set", "Seed", nil)
+
+		const numRes = 10
+		resIDs := make([]string, numRes)
+		for i := 0; i < numRes; i++ {
+			res, err := svc.Reserve(ctx, "u_conc_set", 500, fmt.Sprintf("ref_multi_%d", i), "Multi reserve")
+			if err != nil {
+				t.Fatalf("res %d failed: %v", i, err)
+			}
+			resIDs[i] = res.ID
+		}
+
+		w, _ := svc.GetWallet(ctx, "u_conc_set")
+		assertWalletInvariants(t, w, 10000, 5000)
+
+		var wg sync.WaitGroup
+		errs := make([]error, numRes)
+
+		// Concurrently settle all 10 reservations
+		for i := 0; i < numRes; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				actual := int64(400)
+				if idx%2 == 1 {
+					actual = 600
+				}
+				_, err := svc.Settle(ctx, "u_conc_set", resIDs[idx], actual, fmt.Sprintf("set_multi_%d", idx), "Multi settle")
+				errs[idx] = err
+			}(i)
+		}
+		wg.Wait()
+
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("settlement %d failed: %v", i, err)
+			}
+		}
+
+		wAfter, _ := svc.GetWallet(ctx, "u_conc_set")
+		// All 10 reservations resolved: reserved balance MUST be 0!
+		// Total deducted: 5 * 400 + 5 * 600 = 5000.
+		// Balance after: 10000 - 5000 = 5000.
+		assertWalletInvariants(t, wAfter, 5000, 0)
+	})
+}
+
+
+func TestPhase1C_ConcurrentSettleVsRelease_Memory(t *testing.T) {
+	ctx := context.Background()
+
+	// Case A: Settlement wins
+	t.Run("CaseA_SettlementWins", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		const userA = "user_case_a"
+
+		_, err := svc.TopUp(ctx, userA, 1000, "top_case_a", "Seed 1000", nil)
+		if err != nil {
+			t.Fatalf("topup failed: %v", err)
+		}
+
+		resTx, err := svc.Reserve(ctx, userA, 400, "ref_case_a", "Hold 400")
+		if err != nil {
+			t.Fatalf("reserve failed: %v", err)
+		}
+
+		// Settle first
+		capTx, settleErr := svc.Settle(ctx, userA, resTx.ID, 300, "set_case_a", "Settle 300")
+		if settleErr != nil {
+			t.Fatalf("settle failed: %v", settleErr)
+		}
+		if capTx.Amount != -300 {
+			t.Errorf("expected capTx.Amount -300, got %d", capTx.Amount)
+		}
+
+		// Concurrent/subsequent release attempt must fail with ErrReservationAlreadySettled
+		_, releaseErr := svc.Release(ctx, userA, resTx.ID, "rel_case_a", "Release after settle")
+		if !errors.Is(releaseErr, ErrReservationAlreadySettled) {
+			t.Fatalf("expected ErrReservationAlreadySettled, got: %v", releaseErr)
+		}
+
+		w, err := svc.GetWallet(ctx, userA)
+		if err != nil {
+			t.Fatalf("get wallet failed: %v", err)
+		}
+		// Final state: one settlement (700 balance), no release, no residual hold (0)
+		assertWalletInvariants(t, w, 700, 0)
+
+		// Verify ledger contains exactly one terminal transaction (CAPTURE) for this reservation
+		ledger, err := svc.ListTransactions(ctx, userA, 10)
+		if err != nil {
+			t.Fatalf("list transactions failed: %v", err)
+		}
+		termCount := 0
+		for _, tx := range ledger {
+			if (tx.TransactionType == TxCapture || tx.TransactionType == TxRelease) && tx.Metadata != nil && tx.Metadata["reserveTxId"] == resTx.ID {
+				termCount++
+				if tx.TransactionType != TxCapture {
+					t.Errorf("expected TxCapture, got %v", tx.TransactionType)
+				}
+			}
+		}
+		if termCount != 1 {
+			t.Errorf("expected exactly 1 terminal transaction, got %d", termCount)
+		}
+	})
+
+	// Case B: Release wins
+	t.Run("CaseB_ReleaseWins", func(t *testing.T) {
+		repo := NewMemoryRepository()
+		svc := NewWalletService(repo, nil)
+		const userB = "user_case_b"
+
+		_, err := svc.TopUp(ctx, userB, 1000, "top_case_b", "Seed 1000", nil)
+		if err != nil {
+			t.Fatalf("topup failed: %v", err)
+		}
+
+		resTx, err := svc.Reserve(ctx, userB, 400, "ref_case_b", "Hold 400")
+		if err != nil {
+			t.Fatalf("reserve failed: %v", err)
+		}
+
+		// Release first
+		relTx, releaseErr := svc.Release(ctx, userB, resTx.ID, "rel_case_b", "Release")
+		if releaseErr != nil {
+			t.Fatalf("release failed: %v", releaseErr)
+		}
+		if relTx.TransactionType != TxRelease {
+			t.Errorf("expected TxRelease, got %v", relTx.TransactionType)
+		}
+
+		// Concurrent/subsequent settle attempt must fail with ErrReservationAlreadyReleased
+		_, settleErr := svc.Settle(ctx, userB, resTx.ID, 300, "set_case_b", "Settle after release")
+		if !errors.Is(settleErr, ErrReservationAlreadyReleased) {
+			t.Fatalf("expected ErrReservationAlreadyReleased, got: %v", settleErr)
+		}
+
+		w, err := svc.GetWallet(ctx, userB)
+		if err != nil {
+			t.Fatalf("get wallet failed: %v", err)
+		}
+		// Final state: one release, no settlement, balance intact (1000), no residual hold (0)
+		assertWalletInvariants(t, w, 1000, 0)
+
+		// Verify ledger contains exactly one terminal transaction (RELEASE) for this reservation
+		ledger, err := svc.ListTransactions(ctx, userB, 10)
+		if err != nil {
+			t.Fatalf("list transactions failed: %v", err)
+		}
+		termCount := 0
+		for _, tx := range ledger {
+			if (tx.TransactionType == TxCapture || tx.TransactionType == TxRelease) && tx.Metadata != nil && tx.Metadata["reserveTxId"] == resTx.ID {
+				termCount++
+				if tx.TransactionType != TxRelease {
+					t.Errorf("expected TxRelease, got %v", tx.TransactionType)
+				}
+			}
+		}
+		if termCount != 1 {
+			t.Errorf("expected exactly 1 terminal transaction, got %d", termCount)
+		}
+	})
+
+	// Uncoordinated concurrent races with start barrier
+	t.Run("UncoordinatedRaceTrials", func(t *testing.T) {
+		const trials = 50
+		settleWins := 0
+		releaseWins := 0
+
+		for trial := 0; trial < trials; trial++ {
+			repo := NewMemoryRepository()
+			svc := NewWalletService(repo, nil)
+			userID := fmt.Sprintf("user_race_%d", trial)
+
+			_, err := svc.TopUp(ctx, userID, 1000, fmt.Sprintf("top_%d", trial), "Seed", nil)
+			if err != nil {
+				t.Fatalf("trial %d: topup failed: %v", trial, err)
+			}
+
+			resTx, err := svc.Reserve(ctx, userID, 400, fmt.Sprintf("ref_race_%d", trial), "Hold 400")
+			if err != nil {
+				t.Fatalf("trial %d: reserve failed: %v", trial, err)
+			}
+
+			var startBarrier sync.WaitGroup
+			startBarrier.Add(1)
+
+			var doneBarrier sync.WaitGroup
+			doneBarrier.Add(2)
+
+			var settleTx *WalletTransaction
+			var settleErr error
+			var releaseTx *WalletTransaction
+			var releaseErr error
+
+			// Goroutine 1: Settle
+			go func() {
+				defer doneBarrier.Done()
+				startBarrier.Wait()
+				settleTx, settleErr = svc.Settle(ctx, userID, resTx.ID, 300, fmt.Sprintf("set_%d", trial), "Settle 300")
+			}()
+
+			// Goroutine 2: Release
+			go func() {
+				defer doneBarrier.Done()
+				startBarrier.Wait()
+				releaseTx, releaseErr = svc.Release(ctx, userID, resTx.ID, fmt.Sprintf("rel_%d", trial), "Release")
+			}()
+
+			// Release both goroutines at the exact same moment
+			startBarrier.Done()
+			doneBarrier.Wait()
+
+			w, err := svc.GetWallet(ctx, userID)
+			if err != nil {
+				t.Fatalf("trial %d: get wallet failed: %v", trial, err)
+			}
+
+			assertWalletInvariants(t, w, -1, 0)
+			if w.ReservedBalance != 0 {
+				t.Fatalf("trial %d: reserved balance must be 0, got %d", trial, w.ReservedBalance)
+			}
+
+			if settleErr == nil && releaseErr != nil {
+				settleWins++
+				if !errors.Is(releaseErr, ErrReservationAlreadySettled) {
+					t.Fatalf("trial %d: settle won, expected ErrReservationAlreadySettled on release, got: %v", trial, releaseErr)
+				}
+				if settleTx == nil || settleTx.TransactionType != TxCapture {
+					t.Fatalf("trial %d: invalid settleTx: %v", trial, settleTx)
+				}
+				if w.Balance != 700 {
+					t.Fatalf("trial %d: settle won, expected balance 700, got %d", trial, w.Balance)
+				}
+			} else if releaseErr == nil && settleErr != nil {
+				releaseWins++
+				if !errors.Is(settleErr, ErrReservationAlreadyReleased) {
+					t.Fatalf("trial %d: release won, expected ErrReservationAlreadyReleased on settle, got: %v", trial, settleErr)
+				}
+				if releaseTx == nil || releaseTx.TransactionType != TxRelease {
+					t.Fatalf("trial %d: invalid releaseTx: %v", trial, releaseTx)
+				}
+				if w.Balance != 1000 {
+					t.Fatalf("trial %d: release won, expected balance 1000, got %d", trial, w.Balance)
+				}
+			} else {
+				t.Fatalf("trial %d: invalid race outcome: settleErr=%v, releaseErr=%v", trial, settleErr, releaseErr)
+			}
+
+			ledger, err := svc.ListTransactions(ctx, userID, 100)
+			if err != nil {
+				t.Fatalf("trial %d: list transactions failed: %v", trial, err)
+			}
+			terminalCount := 0
+			for _, tx := range ledger {
+				if tx.TransactionType == TxCapture || tx.TransactionType == TxRelease {
+					if tx.Metadata != nil && tx.Metadata["reserveTxId"] == resTx.ID {
+						terminalCount++
+					}
+				}
+			}
+			if terminalCount != 1 {
+				t.Fatalf("trial %d: expected exactly 1 terminal transaction, found %d", trial, terminalCount)
+			}
+		}
+
+		t.Logf("Completed 50 uncoordinated race trials: Settle won %d, Release won %d", settleWins, releaseWins)
+	})
+}
+
+func TestPhase1C_ReservationUniqueViolation_ErrorMapping(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		expected bool
+	}{
+		{
+			name:     "Target unique constraint name uq_wallet_transactions_reserve_ref",
+			err:      errors.New("ERROR: duplicate key value violates unique constraint \"uq_wallet_transactions_reserve_ref\" (SQLSTATE 23505)"),
+			expected: true,
+		},
+		{
+			name:     "Unrelated unique constraint mentioning reference_id",
+			err:      errors.New("pq: duplicate key value violates unique constraint on reference_id (SQLSTATE 23505)"),
+			expected: false,
+		},
+		{
+			name:     "Unrelated topup reference unique constraint",
+			err:      errors.New("ERROR: duplicate key value violates unique constraint \"uq_wallet_transactions_topup_ref\" (SQLSTATE 23505)"),
+			expected: false,
+		},
+		{
+			name:     "Unrelated unique constraint provider_payment_id",
+			err:      errors.New("ERROR: duplicate key value violates unique constraint \"payments_provider_payment_id_key\" (SQLSTATE 23505)"),
+			expected: false,
+		},
+		{
+			name:     "Unrelated unique constraint wallets_user_id",
+			err:      errors.New("pq: duplicate key value violates unique constraint \"wallets_user_id_key\""),
+			expected: false,
+		},
+		{
+			name:     "Generic connection error",
+			err:      errors.New("connection reset by peer"),
+			expected: false,
+		},
+		{
+			name:     "Nil error",
+			err:      nil,
+			expected: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := isReservationUniqueViolation(tt.err)
+			if got != tt.expected {
+				t.Fatalf("isReservationUniqueViolation(%v) = %v, want %v", tt.err, got, tt.expected)
+			}
+		})
 	}
 }
