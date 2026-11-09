@@ -173,5 +173,35 @@ document.addEventListener("DOMContentLoaded", () => {
   initNav();
   initFooter();
   initHeroApprovalDemo();
+  initHeroScrollEffect();
   initTableFilter();
 });
+
+
+// 7. Hero Sticky Parallax Scroll Effect (Kiro.dev style)
+export function initHeroScrollEffect() {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return;
+  }
+  const hero = document.querySelector(".hero");
+  if (!hero) return;
+
+  let ticking = false;
+  window.addEventListener("scroll", () => {
+    if (!ticking) {
+      window.requestAnimationFrame(() => {
+        const scrolled = window.scrollY;
+        const vh = window.innerHeight;
+        if (scrolled <= vh) {
+          const progress = Math.min(1, Math.max(0, scrolled / (vh * 0.7)));
+          hero.style.opacity = String(1 - progress * 0.45);
+          hero.style.transform = `scale(${1 - progress * 0.035}) translateY(${scrolled * 0.12}px)`;
+        } else {
+          hero.style.opacity = "0.55";
+        }
+        ticking = false;
+      });
+      ticking = true;
+    }
+  }, { passive: true });
+}

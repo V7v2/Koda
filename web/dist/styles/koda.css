@@ -286,9 +286,9 @@ button, input, select, textarea {
    -------------------------------------------------------------------------- */
 .type-display {
   font-family: var(--font-display);
-  font-size: clamp(1.85rem, 6vw, 4.75rem);
+  font-size: clamp(2.6rem, 7vw, 5rem);
   font-weight: 800;
-  line-height: 1.06;
+  line-height: 1.02;
   letter-spacing: -0.03em;
   overflow-wrap: break-word;
   word-break: normal;
@@ -720,6 +720,7 @@ button, input, select, textarea {
    -------------------------------------------------------------------------- */
 .hero {
   min-height: calc(100vh - var(--nav-h));
+  min-height: calc(100dvh - var(--nav-h));
   max-width: var(--max-w-content);
   width: 100%;
   margin: 0 auto;
@@ -728,6 +729,11 @@ button, input, select, textarea {
   grid-template-columns: 1fr;
   gap: var(--space-6);
   align-items: center;
+  position: sticky;
+  top: var(--nav-h);
+  z-index: 1;
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
 }
 
 @media (min-width: 900px) {
@@ -2460,9 +2466,10 @@ textarea.composer-textarea:active,
 /* Vertical / Portrait Monitors (Aspect ratio height > width, e.g. 1080x1920, 1440x2560) */
 @media (orientation: portrait) and (min-width: 768px) {
   .hero {
-    min-height: auto !important;
-    padding: 60px 32px 80px !important;
-    max-width: 920px !important;
+    min-height: calc(100vh - var(--nav-h)) !important;
+    min-height: calc(100dvh - var(--nav-h)) !important;
+    padding: var(--space-8) var(--space-4) !important;
+    max-width: 960px !important;
     margin: 0 auto !important;
   }
   .hero__content {
@@ -2473,7 +2480,7 @@ textarea.composer-textarea:active,
   }
   .section {
     padding: 64px 32px !important;
-    max-width: 920px !important;
+    max-width: 960px !important;
   }
 }
 
@@ -2638,5 +2645,40 @@ textarea.composer-textarea:active,
   }
   .section {
     padding: 24px 8px !important;
+  }
+}
+
+
+/* ==========================================================================
+   PAGE SHEET & KIRO.DEV SCROLL-REVEAL ANIMATION
+   ========================================================================== */
+.page-sheet {
+  position: relative;
+  z-index: 10;
+  background-color: var(--bg);
+  border-top: 1px solid var(--line);
+  border-radius: 40px 40px 0 0;
+  box-shadow: 0 -24px 60px rgba(0, 0, 0, 0.85);
+  margin-top: 0;
+  padding-top: var(--space-4);
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="light"] .page-sheet {
+  background-color: #ffffff;
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.08);
+}
+
+@media (max-width: 640px) {
+  .page-sheet {
+    border-radius: 28px 28px 0 0;
+    box-shadow: 0 -16px 36px rgba(0, 0, 0, 0.7);
+  }
+}
+
+@media (max-width: 340px) {
+  .page-sheet {
+    border-radius: 16px 16px 0 0;
   }
 }
