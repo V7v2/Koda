@@ -32,8 +32,9 @@ type persistedState struct {
 	Conversations      []domain.Conversation        `json:"conversations"`
 	ToolApprovals      []domain.ToolApprovalRequest `json:"toolApprovals"`
 	Accounts           []domain.ProviderAccount     `json:"accounts"`
-	AuditLog           []domain.AuditEvent          `json:"auditLog"`
-	Sessions           []domain.UserSession         `json:"sessions,omitempty"`
+	AuditLog           []domain.AuditEvent                    `json:"auditLog"`
+	Sessions           []domain.UserSession                   `json:"sessions,omitempty"`
+	UserPreferences    map[string]domain.UserModelPreferences `json:"userPreferences,omitempty"`
 }
 
 // Store provides concurrency-safe, atomic file-backed persistence for Koda workspaces.
@@ -867,6 +868,26 @@ func (s *Store) ExportProjectMarkdown(projectID string) (string, error) {
 	return sb.String(), nil
 }
 
+// ListConversationsForUser returns conversations scoped to a specific user (and optional projectID).
+func (s *Store) ListConversationsForUser(userID, projectID string) []domain.Conversation {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []domain.Conversation
+	for _, c := range s.state.Conversations {
+		if projectID != "" && c.ProjectID != projectID {
+			continue
+		}
+		if userID != "" && c.UserID != userID {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out
+}
+
 // ListConversations returns conversations for a project (or all if projectID == "").
 func (s *Store) ListConversations(projectID string) []domain.Conversation {
 	s.mu.RLock()
@@ -955,14 +976,24 @@ func (s *Store) AssignConversationUser(convID, userID string) error {
 	return ErrNotFound
 }
 
-// UpdateConversation updates a conversation's title, providerId, or modelId.
+// UpdateConversation updates a conversation's title, providerId, or modelId, marking user-edited titles as customized.
 func (s *Store) UpdateConversation(convID, title, providerID, modelID string) (domain.Conversation, error) {
+	return s.UpdateConversationWithFlags(convID, title, providerID, modelID, title != "")
+}
+
+// UpdateConversationWithFlags updates a conversation and controls whether TitleCustomized is set or respected.
+func (s *Store) UpdateConversationWithFlags(convID, title, providerID, modelID string, markTitleCustomized bool) (domain.Conversation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.state.Conversations {
 		if s.state.Conversations[i].ID == convID {
 			if title != "" {
-				s.state.Conversations[i].Title = title
+				if markTitleCustomized || !s.state.Conversations[i].TitleCustomized {
+					s.state.Conversations[i].Title = title
+					if markTitleCustomized {
+						s.state.Conversations[i].TitleCustomized = true
+					}
+				}
 			}
 			if providerID != "" {
 				s.state.Conversations[i].ProviderID = providerID
@@ -979,6 +1010,77 @@ func (s *Store) UpdateConversation(convID, title, providerID, modelID string) (d
 		}
 	}
 	return domain.Conversation{}, ErrNotFound
+}
+
+// GetUserModelPreferences retrieves per-user routing and enabled model preferences cleanly isolated by userID.
+func (s *Store) GetUserModelPreferences(userID string, defaultEnabled []string) domain.UserModelPreferences {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	if s.state.UserPreferences != nil {
+		if p, ok := s.state.UserPreferences[userID]; ok {
+			cp := p
+			if cp.RoutingMode != "manual" {
+				cp.RoutingMode = "auto"
+			}
+			if cp.EnabledModels != nil {
+				cp.EnabledModels = append([]string(nil), cp.EnabledModels...)
+			} else {
+				cp.EnabledModels = append([]string(nil), defaultEnabled...)
+			}
+			return cp
+		}
+	}
+	defCopy := append([]string(nil), defaultEnabled...)
+	prefManual := ""
+	if len(defCopy) > 0 {
+		prefManual = defCopy[0]
+	}
+	return domain.UserModelPreferences{
+		RoutingMode:          "auto",
+		EnabledModels:        defCopy,
+		PreferredManualModel: prefManual,
+	}
+}
+
+// UpdateUserModelPreferences persists isolated per-user routing mode and model preferences.
+func (s *Store) UpdateUserModelPreferences(userID string, prefs domain.UserModelPreferences) (domain.UserModelPreferences, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	if s.state.UserPreferences == nil {
+		s.state.UserPreferences = make(map[string]domain.UserModelPreferences)
+	}
+	mode := strings.ToLower(strings.TrimSpace(prefs.RoutingMode))
+	if mode != "manual" {
+		mode = "auto"
+	}
+	seen := make(map[string]bool)
+	var cleaned []string
+	for _, m := range prefs.EnabledModels {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			cleaned = append(cleaned, m)
+		}
+	}
+	next := domain.UserModelPreferences{
+		RoutingMode:          mode,
+		EnabledModels:        cleaned,
+		PreferredManualModel: strings.TrimSpace(prefs.PreferredManualModel),
+		UpdatedAt:            time.Now().UTC(),
+	}
+	s.state.UserPreferences[userID] = next
+	s.recordAuditLocked(userID, "user.model_preferences_updated", userID,
+		fmt.Sprintf("Updated model preferences (mode=%s, enabled=%d)", next.RoutingMode, len(next.EnabledModels)))
+	if err := s.saveLocked(); err != nil {
+		return domain.UserModelPreferences{}, err
+	}
+	return next, nil
 }
 
 // DeleteConversation deletes a conversation by ID.
@@ -1410,6 +1512,31 @@ func (s *Store) DeleteSession(sessionID string) error {
 		kept = append(kept, sess)
 	}
 	if !found {
+		return nil
+	}
+	s.state.Sessions = kept
+	return s.saveLocked()
+}
+
+// DeleteSessionsForUser revokes every persisted session belonging to userID.
+func (s *Store) DeleteSessionsForUser(userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var kept []domain.UserSession
+	changed := false
+	for _, sess := range s.state.Sessions {
+		uid := strings.TrimSpace(sess.UserID)
+		if uid == "" {
+			uid = strings.TrimSpace(sess.GoogleSub)
+		}
+		if uid == userID {
+			changed = true
+			continue
+		}
+		kept = append(kept, sess)
+	}
+	if !changed {
 		return nil
 	}
 	s.state.Sessions = kept

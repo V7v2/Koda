@@ -152,11 +152,12 @@ func (a *DeepSeekAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 	}
 
 	payload := map[string]any{
-		"model":       modelSpec.ID,
-		"messages":    chatMessages,
-		"stream":      true,
-		"max_tokens":  modelSpec.Capabilities.MaxOutputTokens,
-		"temperature": 0.2,
+		"model":          modelSpec.ID,
+		"messages":       chatMessages,
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+		"max_tokens":     modelSpec.Capabilities.MaxOutputTokens,
+		"temperature":    0.2,
 	}
 
 	bodyBytes, err := json.Marshal(payload)
@@ -188,6 +189,9 @@ func (a *DeepSeekAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 
+	var generatedChars int64
+	var inTok, outTok, totalTok, cachedTok int64
+
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
@@ -211,9 +215,23 @@ func (a *DeepSeekAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 					ReasoningContent string `json:"reasoning_content"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *struct {
+				PromptTokens        int64 `json:"prompt_tokens"`
+				CompletionTokens    int64 `json:"completion_tokens"`
+				TotalTokens         int64 `json:"total_tokens"`
+				PromptTokensDetails struct {
+					CachedTokens int64 `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
+			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+		if chunk.Usage != nil {
+			inTok = chunk.Usage.PromptTokens
+			outTok = chunk.Usage.CompletionTokens
+			totalTok = chunk.Usage.TotalTokens
+			cachedTok = chunk.Usage.PromptTokensDetails.CachedTokens
 		}
 		if len(chunk.Choices) > 0 {
 			delta := chunk.Choices[0].Delta
@@ -222,7 +240,9 @@ func (a *DeepSeekAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 				toEmit = delta.ReasoningContent
 			}
 			if toEmit != "" {
+				generatedChars += int64(len(toEmit))
 				if err := onDelta(toEmit); err != nil {
+					reportOpenAICompatUsage(req, generatedChars, inTok, outTok, totalTok, cachedTok)
 					return false, err
 				}
 			}
@@ -233,6 +253,7 @@ func (a *DeepSeekAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 		return false, fmt.Errorf("stream read error: %w", err)
 	}
 
+	reportOpenAICompatUsage(req, generatedChars, inTok, outTok, totalTok, cachedTok)
 	return false, nil
 }
 

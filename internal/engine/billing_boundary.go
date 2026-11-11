@@ -65,18 +65,40 @@ func (w *WalletBillingAdapter) RecordUsage(ctx context.Context, userID, provider
 	if w.walletService == nil {
 		return nil
 	}
+	pricingVer := "v1"
+	var wholesaleNanoUSD int64
+	var fxSnapshotID string
+	if pricing := w.walletService.Pricing(); pricing != nil {
+		fx := pricing.FXSnapshot()
+		if fx != nil {
+			fxSnapshotID = fx.ID
+		}
+		chargeMicroPaise, nanoUSD, ver, err := pricing.CalculateUsageChargeWithFX(provider, model, promptTokens, completionTokens, 0, fx)
+		if ver != "" {
+			pricingVer = ver
+		}
+		wholesaleNanoUSD = nanoUSD
+		if err == nil && creditsCharged == 0 && chargeMicroPaise > 0 {
+			creditsCharged = chargeMicroPaise
+		}
+	}
 	usage := billing.AIUsage{
-		ID:             generateToken("usg"),
-		UserID:         userID,
-		Provider:       provider,
-		Model:          model,
-		InputTokens:    promptTokens,
-		OutputTokens:   completionTokens,
-		TotalTokens:    promptTokens + completionTokens,
-		CreditsCharged: creditsCharged,
-		RequestID:      taskID,
-		PricingVersion: "v1",
-		CreatedAt:      time.Now().UTC(),
+		ID:                   generateToken("usg"),
+		UserID:               userID,
+		Provider:             provider,
+		Model:                model,
+		RequestID:            taskID,
+		InputTokens:          promptTokens,
+		OutputTokens:         completionTokens,
+		TotalTokens:          promptTokens + completionTokens,
+		ProviderCostNanoUSD:  wholesaleNanoUSD,
+		ProviderCostCredits:  creditsCharged,
+		CreditsCharged:       creditsCharged,
+		UsageCostMicroPaise:  creditsCharged,
+		KodaMarkupMicroPaise: 0,
+		FXSnapshotID:         fxSnapshotID,
+		PricingVersion:       pricingVer,
+		CreatedAt:            time.Now().UTC(),
 	}
 	return w.walletService.RecordUsage(ctx, usage)
 }

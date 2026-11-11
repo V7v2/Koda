@@ -1,27 +1,88 @@
 {
+  "outputDirectory": "web/dist",
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/auth/google/login", "destination": "/api/auth/google/login" },
-    { "source": "/auth/google/callback", "destination": "/api/auth/google/callback" },
-    { "source": "/app", "destination": "/app.html" },
-    { "source": "/workspace", "destination": "/app.html" },
-    { "source": "/settings", "destination": "/settings.html" },
-    { "source": "/settings/:section*", "destination": "/settings.html" },
-    { "source": "/states", "destination": "/states.html" },
-    { "source": "/privacy", "destination": "/privacy.html" },
-    { "source": "/terms", "destination": "/terms.html" },
-    { "source": "/cookies", "destination": "/cookies.html" },
-    { "source": "/disclaimer", "destination": "/disclaimer.html" },
-    { "source": "/licenses", "destination": "/licenses.html" },
-    { "source": "/accessibility", "destination": "/accessibility.html" }
+    {
+      "source": "/auth/google/login",
+      "destination": "/api/auth/google/login"
+    },
+    {
+      "source": "/auth/google/callback",
+      "destination": "/api/auth/google/callback"
+    },
+    {
+      "source": "/login",
+      "destination": "/api/auth/google/login"
+    },
+    {
+      "source": "/signup",
+      "destination": "/api/auth/google/login"
+    },
+    {
+      "source": "/logout",
+      "destination": "/api/auth/logout"
+    },
+    {
+      "source": "/app",
+      "destination": "/app"
+    },
+    {
+      "source": "/workspace",
+      "destination": "/app"
+    },
+    {
+      "source": "/settings",
+      "destination": "/settings"
+    },
+    {
+      "source": "/settings/:section*",
+      "destination": "/settings"
+    },
+    {
+      "source": "/states",
+      "destination": "/states"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy"
+    },
+    {
+      "source": "/terms",
+      "destination": "/terms"
+    },
+    {
+      "source": "/cookies",
+      "destination": "/cookies"
+    },
+    {
+      "source": "/disclaimer",
+      "destination": "/disclaimer"
+    },
+    {
+      "source": "/licenses",
+      "destination": "/licenses"
+    },
+    {
+      "source": "/accessibility",
+      "destination": "/accessibility"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
       ]
     }
   ]

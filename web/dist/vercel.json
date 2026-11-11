@@ -23,71 +23,71 @@
     },
     {
       "source": "/app",
-      "destination": "/app.html"
+      "destination": "/app"
     },
     {
       "source": "/workspace",
-      "destination": "/app.html"
+      "destination": "/app"
     },
     {
       "source": "/settings",
-      "destination": "/settings.html"
+      "destination": "/settings"
     },
     {
       "source": "/settings/:section*",
-      "destination": "/settings.html"
+      "destination": "/settings"
     },
     {
       "source": "/states",
-      "destination": "/states.html"
+      "destination": "/states"
     },
     {
       "source": "/capabilities",
-      "destination": "/capabilities.html"
+      "destination": "/capabilities"
     },
     {
       "source": "/byoa",
-      "destination": "/byoa.html"
+      "destination": "/byoa"
     },
     {
       "source": "/architecture",
-      "destination": "/architecture.html"
+      "destination": "/architecture"
     },
     {
       "source": "/pricing",
-      "destination": "/pricing.html"
+      "destination": "/pricing"
     },
     {
       "source": "/quickstart",
-      "destination": "/quickstart.html"
+      "destination": "/quickstart"
     },
     {
       "source": "/auth",
-      "destination": "/auth.html"
+      "destination": "/auth"
     },
     {
       "source": "/privacy",
-      "destination": "/privacy.html"
+      "destination": "/privacy"
     },
     {
       "source": "/terms",
-      "destination": "/terms.html"
+      "destination": "/terms"
     },
     {
       "source": "/cookies",
-      "destination": "/cookies.html"
+      "destination": "/cookies"
     },
     {
       "source": "/disclaimer",
-      "destination": "/disclaimer.html"
+      "destination": "/disclaimer"
     },
     {
       "source": "/licenses",
-      "destination": "/licenses.html"
+      "destination": "/licenses"
     },
     {
       "source": "/accessibility",
-      "destination": "/accessibility.html"
+      "destination": "/accessibility"
     }
   ],
   "headers": [

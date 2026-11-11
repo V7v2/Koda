@@ -13,39 +13,28 @@ import { dispatch } from "./koda-dispatch.js";
 import { render, autoScroll } from "./koda-render.js";
 import { initVideoBackground } from "../scripts/koda-shared.js";
 
-// ─── Bootstrap ────────────────────────────────────────────────────────────────
-async function bootstrap() {
-  // Mount boot screen immediately
-  const root = document.getElementById("koda-app");
-  if (!root) return;
-  root.innerHTML = `
-    <div class="boot-screen">
-      <div class="boot-spinner"></div>
-      <p class="boot-label">KODA · INITIALIZING</p>
-    </div>`;
-
+export async function reloadBootstrap(silent = true) {
   let data;
   try {
     data = await kodaAPI.bootstrap();
   } catch (e) {
-    root.innerHTML = `
-      <div class="boot-screen">
-        <p class="boot-label" style="color:var(--err);">BOOT FAILED: ${e.message || "Network error"}</p>
-        <button class="btn btn--primary" onclick="location.reload()">Retry</button>
-      </div>`;
-    return;
+    if (!silent) throw e;
+    return false;
   }
 
   const tok = data.sessionToken || "";
   setStreamToken(tok);
   kodaAPI.setSessionToken(tok);
 
-  // Populate store from bootstrap (with BYOA accounts)
+  const isNativeAuthed = !!(data.nativeAuth && data.nativeAuth.authenticated && data.nativeAuth.user);
+  const isGoogleServerAuthed = !!(data.googleAuth && data.googleAuth.authenticated && data.googleAuth.user);
   let savedGoogleUser = null;
-  try {
-    const raw = localStorage.getItem("koda_google_user");
-    if (raw) savedGoogleUser = JSON.parse(raw);
-  } catch (_) {}
+  if (!isNativeAuthed && (isGoogleServerAuthed || data.isWebDemo)) {
+    try {
+      const raw = localStorage.getItem("koda_google_user");
+      if (raw) savedGoogleUser = JSON.parse(raw);
+    } catch (_) {}
+  }
 
   let savedAccounts = [];
   try {
@@ -105,10 +94,6 @@ async function bootstrap() {
   const conversations = data.conversations || [];
   const projects = data.projects || [];
   const initialConv = conversations.length > 0 ? conversations[0] : null;
-try {
-    const raw = localStorage.getItem("koda_google_user");
-    if (raw) savedGoogleUser = JSON.parse(raw);
-  } catch (_) {}
 
   setState({
     bootstrapped: true,
@@ -123,15 +108,24 @@ try {
       linkedEmails: [savedGoogleUser.email],
       googleIdentity: savedGoogleUser
     } : null),
-    googleAuth: (data.googleAuth && data.googleAuth.user) ? data.googleAuth : (savedGoogleUser ? {
-      configured: true,
-      authenticated: true,
-      user: savedGoogleUser
-    } : {
-      configured: true,
+    googleAuth: isNativeAuthed
+      ? { configured: !!(data.googleAuth && data.googleAuth.configured), authenticated: false, user: null }
+      : ((data.googleAuth && data.googleAuth.user) ? data.googleAuth : (savedGoogleUser ? {
+          configured: !!(data.googleAuth && data.googleAuth.configured),
+          authenticated: true,
+          user: savedGoogleUser
+        } : {
+          configured: !!(data.googleAuth && data.googleAuth.configured),
+          authenticated: false,
+          user: null
+        })),
+    nativeAuth: data.nativeAuth || {
+      enabled: true,
       authenticated: false,
-      user: null
-    }),
+      authMethod: "",
+      user: null,
+      emailProviderConfigured: false,
+    },
     accounts,
     conversations,
     providers,
@@ -147,11 +141,99 @@ try {
     evidenceLedger: data.evidenceLedger || [],
     activeProjectId: (projects && projects[0]?.id) || "proj_genesis01",
     activeConversationId: initialConv ? initialConv.id : null,
-    selectedProviderId: initialConv?.providerId || "auto",
-    selectedModelId: initialConv?.modelId || "auto",
+    routingMode: (data.userModelPreferences?.routingMode === "manual") ? "manual" : "auto",
+    router: { ...getState().router, mode: (data.userModelPreferences?.routingMode === "manual") ? "manual" : "auto" },
+    executableModels: Array.isArray(data.executableModels) ? data.executableModels : [],
+    userModelPreferences: data.userModelPreferences || { routingMode: "auto", preferredManualModel: "", enabledModels: [] },
+    hasConfiguredProviders: !!data.hasConfiguredProviders,
+    wallet: data.wallet || null,
+    selectedProviderId: (() => {
+      const prefs = data.userModelPreferences || {};
+      if (prefs.routingMode !== "manual") return "auto";
+      const execs = (data.executableModels || []).filter(m => m.executable && (prefs.enabledModels || []).includes(m.key));
+      if (prefs.preferredManualModel && execs.some(m => m.key === prefs.preferredManualModel)) {
+        return prefs.preferredManualModel.split("/")[0];
+      }
+      return execs[0]?.providerId || "";
+    })(),
+    selectedModelId: (() => {
+      const prefs = data.userModelPreferences || {};
+      if (prefs.routingMode !== "manual") return "auto";
+      const execs = (data.executableModels || []).filter(m => m.executable && (prefs.enabledModels || []).includes(m.key));
+      if (prefs.preferredManualModel && execs.some(m => m.key === prefs.preferredManualModel)) {
+        return prefs.preferredManualModel.split("/")[1];
+      }
+      return execs[0]?.modelId || "";
+    })(),
     composer: { draft: "", state: "empty", queued: 0 },
     conn: "closed",
   });
+
+  // Hydrate live wallet summary & packages asynchronously
+  await Promise.all([
+    kodaAPI.getWalletSummary().catch(() => null),
+    kodaAPI.getWalletTransactions().catch(() => null),
+    kodaAPI.getWalletUsage().catch(() => null),
+    kodaAPI.getUserPreferences().catch(() => null),
+  ]).then(([walSum, walTx, walUsage, userPrefsRes]) => {
+    const patch = {};
+    if (walSum && walSum.wallet) {
+      patch.wallet = walSum.wallet;
+      if (Array.isArray(walSum.packages)) patch.walletPackages = walSum.packages;
+      if (Array.isArray(walSum.recentTransactions)) patch.walletTransactions = walSum.recentTransactions;
+    } else {
+      patch.wallet = data.wallet || null;
+      patch.walletTransactions = [];
+    }
+    if (walTx && Array.isArray(walTx.transactions)) {
+      patch.walletTransactions = walTx.transactions;
+    }
+    if (walUsage) {
+      patch.walletUsage = walUsage;
+    }
+    if (userPrefsRes && userPrefsRes.preferences) {
+      const prefs = userPrefsRes.preferences;
+      patch.userModelPreferences = prefs;
+      patch.routingMode = prefs.routingMode === "manual" ? "manual" : "auto";
+      if (Array.isArray(userPrefsRes.executableModels)) {
+        patch.executableModels = userPrefsRes.executableModels;
+      }
+      if (typeof userPrefsRes.hasConfiguredProviders === "boolean") {
+        patch.hasConfiguredProviders = userPrefsRes.hasConfiguredProviders;
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      setState(patch);
+    }
+  });
+  return true;
+}
+
+if (typeof window !== "undefined") {
+  window.__kodaReloadBootstrap = reloadBootstrap;
+}
+
+// ─── Bootstrap ────────────────────────────────────────────────────────────────
+async function bootstrap() {
+  // Mount boot screen immediately
+  const root = document.getElementById("koda-app");
+  if (!root) return;
+  root.innerHTML = `
+    <div class="boot-screen">
+      <div class="boot-spinner"></div>
+      <p class="boot-label">KODA · INITIALIZING</p>
+    </div>`;
+
+  try {
+    await reloadBootstrap(false);
+  } catch (e) {
+    root.innerHTML = `
+      <div class="boot-screen">
+        <p class="boot-label" style="color:var(--err);">BOOT FAILED: ${e.message || "Network error"}</p>
+        <button class="btn btn--primary" onclick="location.reload()">Retry</button>
+      </div>`;
+    return;
+  }
 
   // Handle OAuth redirect notifications in URL query params
   const urlParams = new URLSearchParams(window.location.search);
@@ -317,42 +399,38 @@ function attachGlobalHandlers(tok) {
       return;
     }
 
-    // Standard Single-Conversation Flow
-    const isAutoMode = (s.router && s.router.mode === "auto") || (s.selectedProviderId === "auto") || (!s.selectedProviderId);
-    let provId = e.detail?.providerId || s.selectedProviderId || "auto";
-    let modId = e.detail?.modelId || s.selectedModelId || "auto";
+    // Standard Managed Conversation Flow (Zero local bridges, zero client fake fallbacks)
+    const activeMode = (s.routingMode === "manual") ? "manual" : "auto";
+    let provId = "auto";
+    let modId = "auto";
 
-    const cleanPrompt = (prompt || "").trim().toLowerCase();
-    const isIdentityPrompt = /^(who\s+are\s+you|who\s+r\s+u|what\s+is\s+koda|what\s+are\s+you|who\s+made\s+you|how\s+do\s+i\s+use\s+koda|how\s+to\s+use\s+koda|how\s+to\s+use|help(\s+me)?)$/i.test(cleanPrompt) || cleanPrompt.includes("who are you") || cleanPrompt.includes("what is koda");
-
-    if (isAutoMode) {
-      if (isIdentityPrompt) {
-        provId = "koda-orchestrator";
-        modId = "blueprint";
-      } else {
-        provId = "auto";
-        modId = "auto";
+    if (activeMode === "manual") {
+      provId = e.detail?.providerId || s.selectedProviderId || "";
+      modId = e.detail?.modelId || s.selectedModelId || "";
+      if (!provId || provId === "auto" || !modId || modId === "auto") {
+        showToast("Select an enabled model in Manual mode or switch to Auto.", "warn", 3500);
+        setState({ composer: { ...getState().composer, state: "ready" } });
+        return;
       }
-    } else if (provId === "koda-sandbox") {
-      modId = modId || "koda-diagnostic-v1";
     }
 
     let activeConv = getActiveConversation();
-    if (!activeConv) {
+    // Ownerless legacy seed conversations cannot be billed/executed on /api/chat -> create a user-owned conversation automatically
+    if (!activeConv || !activeConv.userId) {
       const projId = (s.projects && s.projects[0]?.id) || "proj_genesis01";
       try {
         activeConv = await kodaAPI.createConversation({
           projectId: projId,
-          title: prompt.slice(0, 48),
-          providerId: provId,
-          modelId: modId,
+          title: "Workspace Session",
+          providerId: activeMode === "manual" ? provId : "",
+          modelId: activeMode === "manual" ? modId : "",
         });
         setState({
-          conversations: [...getState().conversations, activeConv],
+          conversations: [activeConv, ...(getState().conversations || []).filter(c => c.id !== activeConv.id)],
           activeConversationId: activeConv.id,
         });
       } catch (err) {
-        showToast("Failed to create conversation: " + err.message, "err");
+        showToast("Failed to start conversation: " + err.message, "err");
         setState({ composer: { ...getState().composer, state: "error" } });
         return;
       }
@@ -370,146 +448,6 @@ function attachGlobalHandlers(tok) {
       modelId: modId,
       createdAt: new Date().toISOString(),
     };
-
-    let plan = null;
-    try {
-      plan = await kodaAPI.planRequest(prompt, {
-        manualProviderId: provId,
-        manualModelId: modId,
-      });
-    } catch (_) {}
-
-    if (plan && plan.isMultiStep) {
-      const assistantMsg = {
-        id: assistantMsgId,
-        conversationId: activeConv.id,
-        role: "assistant",
-        content: "",
-        providerId: "orchestrator",
-        modelId: "multi-agent-dag",
-        simulated: false,
-        isStreaming: true,
-        createdAt: new Date().toISOString(),
-        orchestrationWorkflow: {
-          id: plan.id,
-          summary: plan.summary,
-          state: "RUNNING",
-          currentStepIndex: 0,
-          steps: plan.steps.map(st => ({
-            stepId: st.stepId,
-            title: st.title,
-            providerId: st.providerId,
-            modelId: st.modelId,
-            taskType: st.taskType,
-            rationale: st.rationale,
-            status: "PLANNED",
-            outputArtifactKey: st.outputArtifactKey,
-            requiresApproval: st.requiresApproval,
-            content: ""
-          }))
-        }
-      };
-
-      appendMessageToActive(userMsg);
-      appendMessageToActive(assistantMsg);
-      setState({
-        conn: "live",
-        scrollAtBottom: true,
-        composer: { ...getState().composer, state: "sending" }
-      });
-      render();
-      autoScroll();
-
-      const abortCtrl = new AbortController();
-      setState({ closeStream: () => abortCtrl.abort() });
-
-      try {
-        await kodaAPI.executeWorkflow(plan, {
-          signal: abortCtrl.signal,
-          onStepStart: (step) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
-              if (idx !== -1) {
-                wf.currentStepIndex = idx;
-                wf.steps[idx].status = "RUNNING";
-              }
-            }
-            render();
-            autoScroll();
-          },
-          onStepDelta: (step, chunk, fullText) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
-              if (idx !== -1) {
-                wf.steps[idx].content = fullText;
-              }
-            }
-            render();
-            autoScroll();
-          },
-          onStepDone: (step, content) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
-              if (idx !== -1) {
-                wf.steps[idx].status = "COMPLETED";
-                wf.steps[idx].content = content;
-              }
-            }
-            render();
-            autoScroll();
-          },
-          onWorkflowDone: (wfResult) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              wf.state = "COMPLETED";
-            }
-            const deliverables = Object.values(wfResult.stepResults || {}).map(res => {
-              return `#### 📦 Deliverable: ${res.stepTitle} (${res.providerId.toUpperCase()})\n\n${res.content}`;
-            }).join("\n\n---\n\n");
-
-            updateActiveMessage(assistantMsgId, {
-              isStreaming: false,
-              content: `### 🎯 Multi-Agent Orchestration Deliverable\n\n${deliverables}`,
-              simulated: false
-            });
-            setState({
-              conn: "closed",
-              closeStream: null,
-              composer: { ...getState().composer, state: "ready" }
-            });
-            render();
-            autoScroll();
-          },
-          onWorkflowError: (err) => {
-            updateActiveMessage(assistantMsgId, {
-              isStreaming: false,
-              isError: true,
-              error_code: "WORKFLOW_FAILED",
-              error_msg: err.message
-            });
-            setState({
-              conn: "closed",
-              closeStream: null,
-              composer: { ...getState().composer, state: "error" }
-            });
-            render();
-          }
-        });
-      } catch (wfErr) {
-        if (!abortCtrl.signal.aborted) {
-          showToast("Workflow notice: " + wfErr.message, "err");
-        }
-      }
-      return;
-    }
-
-    if (isAutoMode && !isIdentityPrompt && plan && plan.steps && plan.steps.length > 0) {
-      provId = plan.steps[0].providerId;
-      modId = plan.steps[0].modelId;
-    }
 
     const assistantMsg = {
       id: assistantMsgId,
@@ -543,6 +481,7 @@ function attachGlobalHandlers(tok) {
         activeConv.id,
         {
           content: prompt,
+          mode: activeMode,
           providerId: provId,
           modelId: modId,
           confirmedCodingSelection: !!e.detail?.confirmedCodingSelection,
@@ -563,17 +502,19 @@ function attachGlobalHandlers(tok) {
             render();
             autoScroll();
           },
-          onDone: (doneData) => {
+          onDone: (doneData = {}) => {
             const finalMsg = doneData.assistantMessage || {};
             if (doneData.conversationTitle) {
               updateConversationTitle(activeConv.id, doneData.conversationTitle);
             }
             updateActiveMessage(assistantMsgId, {
               isStreaming: false,
+              providerId: doneData.provider || undefined,
+              modelId: doneData.model || undefined,
               content: finalMsg.content || undefined,
-              tokens: finalMsg.tokenEstimate || doneData.tokens,
+              tokens: doneData.usage?.TotalTokens || finalMsg.tokenEstimate || doneData.tokens,
               latencyMs: doneData.latencyMs,
-              simulated: finalMsg.simulated ?? (provId === "koda-sandbox"),
+              simulated: finalMsg.simulated ?? false,
             });
             setState({
               conn: "closed",
@@ -582,6 +523,33 @@ function attachGlobalHandlers(tok) {
             });
             render();
             autoScroll();
+
+            // Refresh live wallet balance, usage, and sidebar conversation titles (including async AI title updates)
+            Promise.all([
+              kodaAPI.getWalletSummary().catch(() => null),
+              kodaAPI.getWalletUsage().catch(() => null),
+              kodaAPI.getWalletTransactions().catch(() => null),
+            ]).then(([walSum, walUsage, walTx]) => {
+              const patch = {};
+              if (walSum?.wallet) patch.wallet = walSum.wallet;
+              if (walUsage) patch.walletUsage = walUsage;
+              if (walTx?.transactions) patch.walletTransactions = walTx.transactions;
+              if (Object.keys(patch).length > 0) {
+                setState(patch);
+                render();
+              }
+            });
+            setTimeout(() => {
+              kodaAPI.bootstrap().then(b => {
+                if (b && Array.isArray(b.conversations)) {
+                  const updated = b.conversations.find(c => c.id === activeConv.id);
+                  if (updated && updated.title) {
+                    updateConversationTitle(activeConv.id, updated.title);
+                    render();
+                  }
+                }
+              }).catch(() => {});
+            }, 2500);
           },
           onError: (errData) => {
             const isInsufficientBalance = errData.code === "INSUFFICIENT_BALANCE" || (errData.error && errData.error.toLowerCase().includes("insufficient"));

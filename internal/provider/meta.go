@@ -116,7 +116,7 @@ func (a *MetaAdapter) StreamCompletion(ctx context.Context, req CompletionReques
 	}
 
 	if a.apiKey == "" {
-		return false, errors.New("meta / groq api key is missing; configure in Account Center")
+		return false, fmt.Errorf("%w: set GROQ_API_KEY in the server environment or .env to use Meta Llama (%s)", ErrCredentialsMissing, req.ModelID)
 	}
 
 	messages := make([]openAIChatMessage, 0, len(req.Messages)+1)
@@ -132,6 +132,9 @@ func (a *MetaAdapter) StreamCompletion(ctx context.Context, req CompletionReques
 		if role == "developer" {
 			role = "system"
 		}
+		if role != "user" && role != "assistant" && role != "system" {
+			role = "user"
+		}
 		messages = append(messages, openAIChatMessage{
 			Role:    role,
 			Content: msg.Content,
@@ -139,10 +142,11 @@ func (a *MetaAdapter) StreamCompletion(ctx context.Context, req CompletionReques
 	}
 
 	bodyMap := map[string]any{
-		"model":       req.ModelID,
-		"messages":    messages,
-		"stream":      true,
-		"temperature": 0.7,
+		"model":          req.ModelID,
+		"messages":       messages,
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+		"temperature":    0.7,
 	}
 
 	bodyBytes, err := json.Marshal(bodyMap)
@@ -177,13 +181,19 @@ func (a *MetaAdapter) StreamCompletion(ctx context.Context, req CompletionReques
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	var generatedChars, inTok, outTok, totalTok, cachedTok int64
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		if err := ctx.Err(); err != nil {
+			reportOpenAICompatUsage(req, generatedChars, inTok, outTok, totalTok, cachedTok)
+			return false, err
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
-		if strings.TrimSpace(data) == "[DONE]" {
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
 			break
 		}
 
@@ -193,20 +203,41 @@ func (a *MetaAdapter) StreamCompletion(ctx context.Context, req CompletionReques
 					Content string `json:"content"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *openAIUsage `json:"usage"`
+			XGroq *struct {
+				Usage *openAIUsage `json:"usage"`
+			} `json:"x_groq"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+		var u *openAIUsage
+		if chunk.Usage != nil {
+			u = chunk.Usage
+		} else if chunk.XGroq != nil && chunk.XGroq.Usage != nil {
+			u = chunk.XGroq.Usage
+		}
+		if u != nil && u.TotalTokens > 0 {
+			inTok = u.PromptTokens
+			outTok = u.CompletionTokens
+			totalTok = u.TotalTokens
+			if u.PromptTokensDetails != nil {
+				cachedTok = u.PromptTokensDetails.CachedTokens
+			}
 		}
 
 		if len(chunk.Choices) > 0 {
 			content := chunk.Choices[0].Delta.Content
 			if content != "" {
+				generatedChars += int64(len(content))
 				if err := onDelta(content); err != nil {
 					return false, err
 				}
 			}
 		}
 	}
+
+	reportOpenAICompatUsage(req, generatedChars, inTok, outTok, totalTok, cachedTok)
 
 	if err := scanner.Err(); err != nil {
 		return false, fmt.Errorf("stream read error: %w", err)

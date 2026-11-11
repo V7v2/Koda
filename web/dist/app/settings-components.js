@@ -106,18 +106,23 @@ export function renderStatusBadge({ status, text }) {
 }
 
 export function renderProviderCard({ id, name, category, status, badgeText, models = [], enabledModels = [], defaultModel, onTest = true }) {
+  const isProvConfigured = status === "connected";
   const modelItemsHTML = models.map(m => {
-    const modelObj = typeof m === "string" ? { id: `${id}:${m.toLowerCase().replace(/[^a-z0-9.-]/g, "_")}`, name: m } : m;
-    const isEnabled = enabledModels.length === 0 || enabledModels.includes(modelObj.id);
+    const modelObj = typeof m === "string" ? { id: `${id}/${m}`, name: m, configured: isProvConfigured } : m;
+    const isConfigured = modelObj.configured !== false && isProvConfigured;
+    const isEnabled = isConfigured && enabledModels.includes(modelObj.id);
     return `
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.03);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.03);opacity:${isConfigured ? '1' : '0.55'};">
         <div style="font-size:12.5px;color:var(--text);display:flex;align-items:center;gap:6px;">
           <span style="width:5px;height:5px;border-radius:50%;background:${isEnabled ? '#10b981' : '#6b7280'};display:inline-block;"></span>
-          ${esc(modelObj.name)}
+          <span>${esc(modelObj.name)}</span>
+          ${!isConfigured ? `<span style="font-size:10px;color:var(--text-muted);">(no backend key)</span>` : ""}
         </div>
-        <label class="toggle" style="transform:scale(0.85);margin:0;">
-          <input type="checkbox" data-action="toggle-model-enabled" data-model-id="${esc(modelObj.id)}" ${isEnabled ? "checked" : ""}>
-          <span class="toggle-slider"></span>
+        <label class="koda-toggle-label" style="display:inline-flex;align-items:center;cursor:${isConfigured ? 'pointer' : 'not-allowed'};opacity:${isConfigured ? '1' : '0.5'};margin:0;" title="${isConfigured ? 'Enable or disable model' : 'Server API key not configured'}">
+          <input type="checkbox" data-action="toggle-model-enabled" data-model-id="${esc(modelObj.id)}" ${isEnabled ? "checked" : ""} ${isConfigured ? "" : "disabled"} style="position:absolute;opacity:0;pointer-events:none;" />
+          <span class="koda-toggle-slider" style="display:inline-block;width:34px;height:20px;background:${isEnabled ? 'var(--text, #fff)' : 'rgba(255,255,255,0.15)'};border-radius:999px;position:relative;transition:background 0.2s ease;">
+            <span style="position:absolute;top:2px;left:${isEnabled ? '16px' : '2px'};width:16px;height:16px;border-radius:50%;background:${isEnabled ? '#000' : '#fff'};transition:left 0.2s ease;"></span>
+          </span>
         </label>
       </div>`;
   }).join("");
@@ -152,10 +157,7 @@ export function renderProviderCard({ id, name, category, status, badgeText, mode
         Default Model: <strong style="color:var(--text);">${esc(defaultModel || (typeof models[0] === 'string' ? models[0] : models[0]?.name) || "Default")}</strong>
       </div>
       <div style="display:flex;gap:8px;">
-        ${onTest ? `<button type="button" class="btn btn-secondary" data-action="test-provider-connection" data-provider-id="${esc(id)}" style="font-size:11.5px;padding:4px 10px;">Test</button>` : ''}
-        ${status === 'connected' 
-          ? `<button type="button" class="btn btn-secondary" data-action="disconnect-provider" data-provider-id="${esc(id)}" style="font-size:11.5px;padding:4px 10px;color:#ef4444;">Disconnect</button>`
-          : `<button type="button" class="btn btn-secondary" data-action="connect-provider-flow" data-provider-id="${esc(id)}" style="font-size:11.5px;padding:4px 10px;">Connect</button>`}
+        ${onTest ? `<button type="button" class="btn btn-secondary" data-action="test-provider-connection" data-provider-id="${esc(id)}" style="font-size:11.5px;padding:4px 10px;">Check Status</button>` : ''}
       </div>
     </div>
   </div>`;
@@ -211,8 +213,8 @@ export const SECTIONS_METADATA = [
   { id: "notifications", title: "Notifications", desc: "Alert thresholds, digest frequency, desktop notifications, and event triggers.", icon: "bell" },
   { id: "workspace", title: "Projects & Workspace", desc: "Default directories, task templates, context snapshots, and team roles.", icon: "folder" },
   { id: "memory", title: "Memory & Context", desc: "Persistent project memory ledger, context token bounds, and isolation policies.", icon: "brain" },
-  { id: "developer", title: "Developer Settings", desc: "Masked credentials, request logs, diagnostic bundles, webhooks, and local nodes.", icon: "code" },
-  { id: "usage", title: "Usage, Limits & Billing", desc: "Real token statistics, execution quotas, BYOA zero-cost tracking, and plan status.", icon: "chart" },
+  { id: "developer", title: "Developer Settings", desc: "Backend runtime connection, live health probes, server provider status, and diagnostics.", icon: "code" },
+  { id: "usage", title: "Usage, Limits & Billing", desc: "Real token statistics, wallet balance, top-up quotes, and per-provider analytics.", icon: "chart" },
   { id: "help", title: "Help, About & Support", desc: "Version ledger, open-source licenses, system diagnostic audits, and updates.", icon: "help" },
 ];
 
@@ -237,7 +239,19 @@ export function renderSectionContent(sectionId, s) {
 // ── Section 1: Account & Profile
 function renderAccountSection(s) {
   const acct = s.account || {};
-  const isConnected = !!acct.googleConnected;
+  const nativeUi = (typeof window !== "undefined" && window.__koda_native_ui) || { mode: "signin", error: "", notice: "", showForm: false };
+  const authBoot = (typeof window !== "undefined" && window.__koda_auth_bootstrap) || {};
+  const nAuth = authBoot.nativeAuth || {};
+  const gAuth = authBoot.googleAuth || {};
+
+  const isNative = !!(nAuth.authenticated && nAuth.user) || acct.loginMethod === "koda_native";
+  const isGoogle = !isNative && (!!(gAuth.authenticated && gAuth.user) || !!acct.googleConnected);
+  const isConnected = isNative || isGoogle;
+  const emailVerified = isNative ? !!(nAuth.user ? nAuth.user.emailVerified : acct.emailVerified) : true;
+  const googleConfigured = gAuth.configured !== undefined ? !!gAuth.configured : true;
+
+  const inputStyle = "width:100%;box-sizing:border-box;padding:8px 10px;border-radius:6px;border:1px solid var(--panel-border);background:var(--bg, #000);color:var(--text);font-family:var(--font-mono);font-size:12.5px;";
+  const labelStyle = "display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;";
 
   return `
   <div class="settings-group">
@@ -248,18 +262,27 @@ function renderAccountSection(s) {
           <img src="${esc(acct.avatarUrl)}" alt="Avatar" id="profile-avatar-img" style="width:58px;height:58px;border-radius:50%;object-fit:cover;border:2px solid var(--line);flex-shrink:0;">
         ` : `
           <div id="profile-avatar-fallback" style="width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:var(--text);border:2px solid var(--line);flex-shrink:0;">
-            ${esc((acct.displayName || "U").charAt(0).toUpperCase())}
+            ${esc((acct.displayName || acct.email || "U").charAt(0).toUpperCase())}
           </div>
         `}
         <div style="flex:1;min-width:0;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <div style="font-weight:700;font-size:16px;color:var(--text);">${esc(acct.displayName || "User")}</div>
-            <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:12px;background:rgba(34,197,94,0.12);color:#22c55e;border:1px solid rgba(34,197,94,0.3);font-weight:500;">
-              <span style="width:6px;height:6px;border-radius:50%;background:#22c55e;"></span>
-              Google Account Connected
-            </span>
+            <div style="font-weight:700;font-size:16px;color:var(--text);">${esc(acct.displayName || nAuth.user?.displayName || nAuth.user?.email || "User")}</div>
+            ${isNative ? `
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:12px;background:rgba(255,255,255,0.08);color:var(--text);border:1px solid var(--panel-border);font-weight:600;font-family:var(--font-mono);">
+                Koda Account
+              </span>
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:12px;border:1px solid ${emailVerified ? "rgba(34,197,94,0.35)" : "var(--panel-border)"};color:${emailVerified ? "#22c55e" : "var(--text-muted)"};font-family:var(--font-mono);">
+                ${emailVerified ? "Verified" : "Unverified"}
+              </span>
+            ` : `
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:12px;background:rgba(34,197,94,0.12);color:#22c55e;border:1px solid rgba(34,197,94,0.3);font-weight:500;">
+                <span style="width:6px;height:6px;border-radius:50%;background:#22c55e;"></span>
+                Google Account Connected
+              </span>
+            `}
           </div>
-          <div style="font-size:12px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">${esc(acct.email || acct.googleEmail)}</div>
+          <div style="font-size:12px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">${esc(acct.email || nAuth.user?.email || acct.googleEmail)}</div>
           <div class="settings-avatar-card-actions" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
             <input type="file" id="avatar-file-input" accept="image/*" style="display:none;" />
             <button type="button" class="btn btn-secondary" data-action="upload-avatar-click" style="font-size:11px;padding:4px 12px;cursor:pointer;">Upload Avatar</button>
@@ -268,34 +291,104 @@ function renderAccountSection(s) {
           </div>
         </div>
       </div>
+
+      ${isNative && !emailVerified ? `
+        <div style="margin-bottom:24px;padding:16px 18px;border:1px solid var(--panel-border);border-radius:10px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:13.5px;font-weight:700;color:var(--text);">Email Verification</div>
+              <div style="font-size:12px;color:var(--text-muted);">Verify your email ownership or paste a verification token below.</div>
+            </div>
+            <button type="button" class="btn btn-secondary" data-action="settings-request-email-verify" style="font-size:12px;padding:6px 12px;">Resend Verification Email</button>
+          </div>
+          ${nativeUi.error ? `<div style="font-size:12px;color:#f87171;">${esc(nativeUi.error)}</div>` : ""}
+          ${nativeUi.notice ? `<div style="font-size:12px;color:var(--text);">${esc(nativeUi.notice)}</div>` : ""}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="settings-verify-token" type="text" placeholder="Paste single-use verification token" style="${inputStyle}flex:1;min-width:200px;" />
+            <button type="button" class="btn btn-primary" data-action="settings-confirm-email-verify" style="font-size:12px;padding:8px 14px;font-weight:600;">Verify Email</button>
+          </div>
+        </div>
+      ` : ""}
     ` : `
-      <!-- Logged Out: Top Hero Card with Sign Up with Google / Log In -->
+      <!-- Logged Out: Koda Native Identity Hero Card + Optional Google -->
       <div class="settings-auth-hero-card" style="margin-bottom:24px;padding:22px 24px;background:linear-gradient(135deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.01) 100%);border:1px solid var(--panel-border);border-radius:12px;display:flex;flex-direction:column;gap:14px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
           <div style="flex:1;min-width:240px;">
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
-              <span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,0.08);border:1px solid var(--panel-border);flex-shrink:0;">
-                <svg width="16" height="16" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-              </span>
-              <div>
-                <h3 style="font-size:16px;font-weight:700;color:var(--text);margin:0;">Sign In to Koda</h3>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Currently browsing as Guest</div>
-              </div>
-            </div>
-            <p style="font-size:13px;color:var(--text-muted);margin:8px 0 0;line-height:1.5;">
-              Sign in with your Google account to sync your chats, preferences, and workspace settings across all your devices.
-            </p>
+            <h3 style="font-size:16px;font-weight:700;color:var(--text);margin:0;">Koda Account</h3>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Sign in or create a Koda email &amp; password account for isolated conversations and wallet access.</div>
           </div>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary" data-action="connect-google-account" style="font-size:13px;padding:8px 18px;font-weight:600;display:inline-flex;align-items:center;gap:8px;border-radius:8px;cursor:pointer;">
-              <svg width="15" height="15" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-              Sign Up with Google
-            </button>
-            <button type="button" class="btn btn-secondary" data-action="connect-google-account" style="font-size:13px;padding:8px 16px;border-radius:8px;cursor:pointer;">
-              Log In
-            </button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn ${nativeUi.mode === "signin" ? "btn-primary" : "btn-secondary"}" data-action="settings-native-mode" data-mode="signin" style="font-size:12.5px;padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;">Sign In</button>
+            <button type="button" class="btn ${nativeUi.mode === "signup" ? "btn-primary" : "btn-secondary"}" data-action="settings-native-mode" data-mode="signup" style="font-size:12.5px;padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;">Create Account</button>
+            <button type="button" class="btn ${nativeUi.mode === "forgot" || nativeUi.mode === "reset" ? "btn-primary" : "btn-secondary"}" data-action="settings-native-mode" data-mode="forgot" style="font-size:12.5px;padding:7px 12px;border-radius:8px;cursor:pointer;">Reset Password</button>
           </div>
         </div>
+
+        ${nativeUi.error ? `<div role="alert" style="padding:8px 10px;border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
+        ${nativeUi.notice ? `<div role="status" style="padding:8px 10px;border-radius:6px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(nativeUi.notice)}</div>` : ""}
+
+        ${nativeUi.mode === "signup" ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            <div>
+              <label for="settings-auth-name" style="${labelStyle}">Display Name</label>
+              <input id="settings-auth-name" type="text" placeholder="Optional name" style="${inputStyle}" />
+            </div>
+            <div>
+              <label for="settings-auth-email" style="${labelStyle}">Email Address</label>
+              <input id="settings-auth-email" type="email" placeholder="operator@example.com" style="${inputStyle}" />
+            </div>
+            <div>
+              <label for="settings-auth-password" style="${labelStyle}">Password (8+ chars)</label>
+              <input id="settings-auth-password" type="password" placeholder="At least 8 characters" style="${inputStyle}" />
+            </div>
+          </div>
+          <div>
+            <button type="button" class="btn btn-primary" data-action="settings-submit-register" style="font-size:12.5px;padding:8px 16px;font-weight:600;">Create Koda Account</button>
+          </div>
+        ` : nativeUi.mode === "forgot" ? `
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+            <div style="flex:1;min-width:220px;">
+              <label for="settings-reset-email" style="${labelStyle}">Account Email</label>
+              <input id="settings-reset-email" type="email" placeholder="operator@example.com" style="${inputStyle}" />
+            </div>
+            <button type="button" class="btn btn-primary" data-action="settings-submit-reset-req" style="font-size:12.5px;padding:8px 16px;font-weight:600;">Send Reset Instructions</button>
+            <button type="button" class="btn btn-secondary" data-action="settings-native-mode" data-mode="reset" style="font-size:12px;padding:8px 12px;">Have a token?</button>
+          </div>
+        ` : nativeUi.mode === "reset" ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            <div>
+              <label for="settings-reset-token" style="${labelStyle}">Reset Token</label>
+              <input id="settings-reset-token" type="text" placeholder="Paste single-use reset token" style="${inputStyle}" />
+            </div>
+            <div>
+              <label for="settings-new-password" style="${labelStyle}">New Password (8+ chars)</label>
+              <input id="settings-new-password" type="password" placeholder="New password" style="${inputStyle}" />
+            </div>
+          </div>
+          <div>
+            <button type="button" class="btn btn-primary" data-action="settings-submit-reset-confirm" style="font-size:12.5px;padding:8px 16px;font-weight:600;">Confirm Password Reset</button>
+          </div>
+        ` : `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            <div>
+              <label for="settings-auth-email" style="${labelStyle}">Email Address</label>
+              <input id="settings-auth-email" type="email" placeholder="operator@example.com" style="${inputStyle}" />
+            </div>
+            <div>
+              <label for="settings-auth-password" style="${labelStyle}">Password</label>
+              <input id="settings-auth-password" type="password" placeholder="Enter your password" style="${inputStyle}" />
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" data-action="settings-submit-login" style="font-size:12.5px;padding:8px 18px;font-weight:600;">Sign In with Email</button>
+            ${googleConfigured ? `
+              <button type="button" class="btn btn-secondary" data-action="connect-google-account" style="font-size:12px;padding:7px 14px;display:inline-flex;align-items:center;gap:7px;border-radius:8px;cursor:pointer;">
+                <svg width="14" height="14" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+                Continue with Google (Optional)
+              </button>
+            ` : ""}
+          </div>
+        `}
       </div>
     `}
 
@@ -308,14 +401,14 @@ function renderAccountSection(s) {
 
       ${renderSettingRow({
         label: "Email Address",
-        helper: "Verified Google identity email.",
-        control: `<span style="font-family:var(--font-mono);font-size:13px;color:var(--text);">${esc(acct.email || acct.googleEmail)}</span>`
+        helper: isNative ? "Primary Koda account email address." : "Verified Google identity email.",
+        control: `<span style="font-family:var(--font-mono);font-size:13px;color:var(--text);">${esc(acct.email || nAuth.user?.email || acct.googleEmail)}</span>`
       })}
 
       ${renderSettingRow({
         label: "Account Creation Date",
         helper: "Genesis timestamp when your profile was registered.",
-        control: `<span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">${esc(new Date(acct.createdAt).toLocaleDateString())}</span>`
+        control: `<span style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">${esc(new Date(nAuth.user?.createdAt || acct.createdAt).toLocaleDateString())}</span>`
       })}
     ` : ''}
 
@@ -590,109 +683,107 @@ function renderAppearanceSection(s) {
 // ── Section 3: AI & Model Settings
 function renderAISettings(s) {
   const ai = s.ai || {};
-  const enabledModels = ai.enabledModels || [];
+  const enabledModels = Array.isArray(ai.enabledModels) ? ai.enabledModels : [];
   const isManual = ai.routingMode === "manual";
+  const execModels = Array.isArray(s.executableModels) ? s.executableModels : [];
 
-  // Provider catalog definition
-  const providers = [
-    {
-      id: "chatgpt",
-      name: "OpenAI ChatGPT",
-      category: "Frontier Reasoning & General Intelligence",
-      status: "connected_zero_key",
-      badgeText: "Connected (Zero-Key)",
-      models: [
-        { id: "chatgpt:gpt-4o", name: "ChatGPT 4o (Frontier)" },
-        { id: "chatgpt:o1-mini", name: "o1-mini (Reasoning)" },
-        { id: "chatgpt:o3-mini", name: "o3-mini (High-Speed)" }
-      ],
-      defaultModel: "ChatGPT 4o"
-    },
-    {
-      id: "claude",
-      name: "Anthropic Claude",
-      category: "Complex Code Synthesis & Deep Nuance",
-      status: "connected_zero_key",
-      badgeText: "Connected (Zero-Key)",
-      models: [
-        { id: "claude:claude-3-7-sonnet-latest", name: "Claude 3.7 Sonnet (Hybrid)" },
-        { id: "claude:claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet (Latest)" },
-        { id: "claude:claude-3-5-haiku-20241022", name: "Claude 3.5 Haiku (Fast)" }
-      ],
-      defaultModel: "Claude 3.5 Sonnet"
-    },
-    {
-      id: "gemini",
-      name: "Google Gemini",
-      category: "Multimodal Analysis & Ultra Long Context",
-      status: "connected",
-      badgeText: "Connected",
-      models: [
-        { id: "gemini:gemini-2.0-flash", name: "Gemini 2.0 Flash (Speed)" },
-        { id: "gemini:gemini-2.5-pro", name: "Gemini 2.5 Pro (Thinking)" }
-      ],
-      defaultModel: "Gemini 2.0 Flash"
-    },
-    {
-      id: "perplexity",
-      name: "Perplexity AI",
-      category: "Real-time Web Search & Synthesis",
-      status: "connected",
-      badgeText: "Connected",
-      models: [
-        { id: "perplexity:sonar", name: "Sonar Small (Web Grounded)" },
-        { id: "perplexity:sonar-pro", name: "Sonar Pro 32k (Deep Research)" }
-      ],
-      defaultModel: "Sonar Pro 32k"
-    },
-    {
-      id: "deepseek",
-      name: "DeepSeek",
-      category: "Open Weights & Code Reasoning",
-      status: "connected",
-      badgeText: "Connected",
-      models: [
-        { id: "deepseek:deepseek-chat", name: "DeepSeek V3 (Chat)" },
-        { id: "deepseek:deepseek-reasoner", name: "DeepSeek R1 (Chain of Thought)" }
-      ],
-      defaultModel: "DeepSeek R1"
-    }
-  ];
+  const metaCatalog = {
+    meta: { name: "Meta AI (Llama)", category: "High-Speed Reasoning & General Intelligence", defaultModel: "Llama 3.3 70B Versatile" },
+    openai: { name: "OpenAI", category: "Frontier Reasoning & Code Synthesis", defaultModel: "GPT-4o" },
+    anthropic: { name: "Anthropic", category: "Complex Code Synthesis & Architecture", defaultModel: "Claude 3.7 Sonnet" },
+    gemini: { name: "Google Gemini", category: "Multimodal Analysis & Long Context", defaultModel: "Gemini 2.0 Flash" },
+    perplexity: { name: "Perplexity AI", category: "Real-Time Web Search & Citation", defaultModel: "Sonar Pro" },
+    deepseek: { name: "DeepSeek", category: "Open Weights & Deep Logic", defaultModel: "DeepSeek R1" },
+  };
 
-  // Options for preferred manual model
-  const allModelsFlat = [];
-  providers.forEach(p => {
-    p.models.forEach(m => {
-      if (enabledModels.length === 0 || enabledModels.includes(m.id)) {
-        allModelsFlat.push({ value: m.id, label: `${p.name} — ${m.name}` });
-      }
+  const grouped = {};
+  for (const m of execModels) {
+    const pid = (m.providerId || "").toLowerCase();
+    if (!grouped[pid]) grouped[pid] = [];
+    grouped[pid].push({
+      id: m.key,
+      name: m.displayName || m.modelId,
+      configured: !!m.configured,
     });
-  });
+  }
+
+  const order = ["meta", "openai", "anthropic", "gemini", "perplexity", "deepseek"];
+  const providerCards = order
+    .filter(pid => grouped[pid] && grouped[pid].length > 0)
+    .sort((a, b) => {
+      const aConf = grouped[a].some(m => m.configured) ? 0 : 1;
+      const bConf = grouped[b].some(m => m.configured) ? 0 : 1;
+      return aConf - bConf;
+    })
+    .map(pid => {
+      const info = metaCatalog[pid] || { name: pid.toUpperCase(), category: "Managed Backend Provider", defaultModel: grouped[pid][0]?.name || "" };
+      const models = grouped[pid];
+      const anyConfigured = models.some(m => m.configured);
+      return {
+        id: pid,
+        name: info.name,
+        category: info.category,
+        status: anyConfigured ? "connected" : "disconnected",
+        badgeText: anyConfigured ? "Configured on Server" : "Unavailable (No Server Key)",
+        models,
+        defaultModel: (models.find(m => m.configured) || models[0])?.name || info.defaultModel,
+      };
+    });
+
+  const enabledManualOptions = execModels
+    .filter(m => m.executable && enabledModels.includes(m.key))
+    .map(m => ({
+      value: m.key,
+      label: `${(metaCatalog[m.providerId]?.name || m.providerId)} — ${m.displayName || m.modelId}`,
+    }));
+
+  const modelsLoaded = typeof window !== "undefined" && !!window.__koda_models_loaded;
+  const bootProviders = (typeof window !== "undefined" && Array.isArray(window.__koda_auth_bootstrap?.providers)) ? window.__koda_auth_bootstrap.providers : [];
 
   return `
   <div class="settings-group">
     <div style="margin-bottom:16px;">
-      <h3 style="font-size:14px;font-weight:700;color:var(--text);margin:0 0 4px;">Provider Fleet & Model Management</h3>
-      <p style="font-size:12px;color:var(--text-muted);margin:0;">Koda orchestrates multiple AI models concurrently. Enable the models you want available for routing, or switch to Manual mode to pin your preferred model.</p>
+      <h3 style="font-size:14px;font-weight:700;color:var(--text);margin:0 0 4px;">Managed Provider Fleet &amp; Model Preferences</h3>
+      <p style="font-size:12px;color:var(--text-muted);margin:0;">Preferences are saved per authenticated account. Enable or disable backend-configured models for Auto routing and Manual selection.</p>
     </div>
 
-    <!-- Live Providers Fleet (No Diagnostic Sandbox) -->
     <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:20px;">
-      ${providers.map(p => renderProviderCard({
+      ${providerCards.length > 0 ? providerCards.map(p => renderProviderCard({
         ...p,
-        enabledModels: enabledModels,
-        onTest: true
-      })).join("")}
+        enabledModels,
+        onTest: true,
+      })).join("") : (!modelsLoaded ? `
+        <div style="padding:16px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;font-size:12.5px;color:var(--text-muted);">
+          Loading backend executable models…
+        </div>
+      ` : `
+        <div style="padding:16px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
+          <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:6px;">Backend Model Catalog Unavailable</div>
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.5;">
+            No Go AI engine backend is currently connected (or you are browsing in standalone mode). Connect your Koda backend URL in Developer Settings to manage live server-side models.
+          </p>
+          ${bootProviders.length > 0 ? `
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
+              ${bootProviders.map(bp => `
+                <span style="font-size:11px;font-family:var(--font-mono);padding:3px 8px;border-radius:5px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.03);color:${bp.authConfigured ? '#10b981' : 'var(--text-muted)'};">
+                  ${esc(bp.name || bp.id)} · ${bp.authConfigured ? 'Ready' : 'Unconfigured'}
+                </span>
+              `).join("")}
+            </div>
+          ` : ""}
+          <a href="/settings/developer" data-nav-section="developer" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none;display:inline-flex;align-items:center;">Open Developer Settings</a>
+        </div>
+      `)}
     </div>
 
     ${renderSettingRow({
       label: "Model Routing Mode",
-      helper: "Automatic lets Koda analyze intent and pick the optimal model; Manual pins your chosen model.",
+      helper: "Auto chooses the best enabled, affordable configured model automatically. Manual lets you pin an exact enabled model in the composer.",
       control: renderSegmentedControl({
         id: "ai-routing-mode",
         section: "ai",
         key: "routingMode",
-        value: ai.routingMode,
+        value: ai.routingMode || "auto",
         options: [
           { value: "auto", label: "Auto (Recommended)" },
           { value: "manual", label: "Manual" }
@@ -702,30 +793,19 @@ function renderAISettings(s) {
 
     ${isManual ? renderSettingRow({
       label: "Preferred Manual Model",
-      helper: "Select which model to pin when Manual mode is active. Only models you have enabled above are listed.",
+      helper: "Select your default manual model. Only enabled models from configured backend providers appear here.",
       control: renderSelect({
         id: "ai-preferred-manual-model",
         section: "ai",
         key: "preferredManualModel",
-        value: ai.preferredManualModel || allModelsFlat[0]?.value,
-        options: allModelsFlat
+        value: ai.preferredManualModel || enabledManualOptions[0]?.value || "",
+        options: enabledManualOptions.length > 0 ? enabledManualOptions : [{ value: "", label: "No enabled configured models" }]
       })
     }) : ""}
 
     ${renderSettingRow({
-      label: "Allow Koda to Create Workflows Automatically",
-      helper: "Enables autonomous decomposition of multi-step goals into execution plans.",
-      control: renderToggle({
-        id: "ai-auto-workflows",
-        section: "ai",
-        key: "allowAutoWorkflows",
-        checked: ai.allowAutoWorkflows
-      })
-    })}
-
-    ${renderSettingRow({
       label: "Provider Transparency",
-      helper: "Displays exact provider badge and routing reasoning on every assistant turn.",
+      helper: "Displays the exact provider and model chosen by Koda on every assistant turn.",
       control: renderToggle({
         id: "ai-provider-transparency",
         section: "ai",
@@ -735,8 +815,8 @@ function renderAISettings(s) {
     })}
 
     ${renderSettingRow({
-      label: "Fallback Intelligence",
-      helper: "Silently falls back to next best available provider if primary hits rate-limits or timeouts.",
+      label: "Pre-Dispatch Affordability Fallback (Auto Mode)",
+      helper: "In Auto mode, selects a lower-cost enabled configured model if the primary choice exceeds remaining credits.",
       control: renderToggle({
         id: "ai-fallback-intel",
         section: "ai",
@@ -747,7 +827,7 @@ function renderAISettings(s) {
 
     ${renderSettingRow({
       label: "Privacy-First Routing",
-      helper: "Disallows cloud providers for prompts flagged with local file secrets or credentials.",
+      helper: "Avoids unnecessary data exposure when prompts reference sensitive local credentials.",
       control: renderToggle({
         id: "ai-privacy-routing",
         section: "ai",
@@ -759,6 +839,7 @@ function renderAISettings(s) {
 }
 
 // ── Section 4: Automation & Workflows
+function renderAISection(s) { return renderAISettings(s); }
 function renderAutomationSection(s) {
   const auto = s.automation || {};
   const gates = auto.approvalGates || {};
@@ -1429,242 +1510,307 @@ function renderMemorySection(s) {
 
 // ── Section 10: Developer Settings
 function renderDeveloperSection(s) {
-  const dev = s.developer || {};
+  const health = (typeof window !== "undefined" && window.__koda_dev_health) || null;
+  const boot = (typeof window !== "undefined" && window.__koda_auth_bootstrap) || {};
+  const runtime = boot.runtime || {};
+  const savedBackendUrl = (typeof localStorage !== "undefined" && localStorage.getItem("koda_backend_url")) || "";
+  const activeEndpoint = savedBackendUrl || (typeof window !== "undefined" ? window.location.origin : "");
+
+  const statusColor = !health ? "#f59e0b" : (health.ok ? "#10b981" : "#ef4444");
+  const statusLabel = !health
+    ? "Checking…"
+    : (health.ok
+        ? (health.mode === "vercel-serverless" ? `Edge Serverless (${health.latencyMs}ms)` : `Go Engine Healthy (${health.latencyMs}ms)`)
+        : `Unreachable (${health.error || "offline"})`);
+
+  const execModels = Array.isArray(s.executableModels) ? s.executableModels : [];
+  const configuredProviders = Array.from(new Set(execModels.filter(m => m.configured).map(m => m.providerId)));
+  const bootProviders = Array.isArray(boot.providers) ? boot.providers : [];
+
   return `
   <div class="settings-group">
+    <!-- Live Backend Runtime Status -->
     <div style="margin-bottom:20px;padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:8px;">
-          <span class="status-indicator status-indicator--approved"></span>
-          <strong style="font-size:14px;color:var(--text);">Local Server Daemon (Jarvis)</strong>
+          <span style="width:8px;height:8px;border-radius:50%;background:${statusColor};display:inline-block;"></span>
+          <strong style="font-size:14px;color:var(--text);">Backend Runtime Status</strong>
         </div>
-        <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);">Port 8420 &middot; Healthy</span>
+        <span style="font-family:var(--font-mono);font-size:11.5px;color:${statusColor};">${esc(statusLabel)}</span>
       </div>
-      <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.45;">
-        Powers zero-API-key local mirrors for ChatGPT and Claude with automatic fallbacks.
+      <div style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.5;font-family:var(--font-mono);">
+        <div>Endpoint: <span style="color:var(--text);">${esc(activeEndpoint)}</span>${savedBackendUrl ? " (custom override)" : " (default origin)"}</div>
+        <div>Runtime: <span style="color:var(--text);">${esc(runtime.bindAddress || (health?.mode || "unknown"))}</span>${runtime.version ? ` · v${esc(runtime.version)}` : ""}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary" data-action="ping-local-server" style="font-size:11.5px;padding:5px 12px;">Ping Backend Health</button>
+        <button type="button" class="btn btn-secondary" data-action="export-system-logs" style="font-size:11.5px;padding:5px 12px;">Export Diagnostic Bundle</button>
+      </div>
+    </div>
+
+    <!-- Custom Backend URL Override (used by api.js getBackendBase) -->
+    <div style="margin-bottom:20px;padding:16px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
+      <div style="font-weight:600;font-size:14px;color:var(--text);margin-bottom:4px;">Backend API URL Override</div>
+      <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.45;">
+        Point this frontend to a hosted Koda Go API server (e.g. Railway) or your local daemon (<code style="font-family:var(--font-mono);">http://127.0.0.1:8420</code>). Leave blank to use the current origin.
       </p>
-      <div style="display:flex;gap:8px;">
-        <button type="button" class="btn btn-secondary" data-action="ping-local-server" style="font-size:11.5px;padding:4px 10px;">Ping Server Health</button>
-        <button type="button" class="btn btn-secondary" data-action="export-system-logs" style="font-size:11.5px;padding:4px 10px;">Export System Logs</button>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <input type="text" id="dev-backend-url-input" class="koda-input" value="${esc(savedBackendUrl)}" placeholder="https://api.example.com or http://127.0.0.1:8420" style="flex:1;min-width:220px;height:34px;padding:0 10px;background:rgba(255,255,255,0.05);border:1px solid var(--panel-border);color:var(--text);border-radius:6px;font-size:12.5px;font-family:var(--font-mono);" />
+        <button type="button" class="btn btn-primary" data-action="save-backend-url" style="font-size:12px;padding:6px 14px;height:34px;">Test &amp; Save</button>
+        ${savedBackendUrl ? `<button type="button" class="btn btn-secondary" data-action="clear-backend-url" style="font-size:12px;padding:6px 12px;height:34px;">Reset</button>` : ""}
       </div>
     </div>
 
-    ${renderSettingRow({
-      label: "Developer API Access",
-      helper: "Expose local REST API for command-line tools and IDE extensions.",
-      control: renderToggle({
-        id: "dev-api-access",
-        section: "developer",
-        key: "developerApiAccess",
-        checked: dev.developerApiAccess
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Ollama Host URL",
-      helper: "Local endpoint for self-hosted open-weights models.",
-      control: renderTextInput({
-        id: "dev-ollama-host",
-        section: "developer",
-        key: "ollamaHost",
-        value: dev.ollamaHost
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Debug Mode",
-      helper: "Logs raw websocket deltas, trace spans, and prompt assembly tokens to console.",
-      control: renderToggle({
-        id: "dev-debug-mode",
-        section: "developer",
-        key: "debugMode",
-        checked: dev.debugMode
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Fast Streaming Chunks",
-      helper: "Streams tokens immediately as emitted without buffering pauses.",
-      control: renderToggle({
-        id: "dev-fast-stream",
-        section: "developer",
-        key: "fastStreaming",
-        checked: dev.fastStreaming
-      })
-    })}
-
-    ${renderSettingRow({
-      label: "Experimental Multi-Model Debate",
-      helper: "Enables N-model consensus stance evaluation and dissenting opinion logs.",
-      control: renderToggle({
-        id: "dev-debate",
-        section: "developer",
-        key: "experimentalMultiModelDebate",
-        checked: dev.experimentalMultiModelDebate
-      })
-    })}
-
-    <!-- Masked API Keys Management (Strict Hard Rule: Never show raw secrets) -->
-    <div style="margin-top:20px;padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;">
-      <h4 style="font-size:14px;color:var(--text);margin:0 0 6px;">Provider API Keys &amp; Secrets (Masked)</h4>
-      <p style="font-size:12px;color:var(--text-muted);margin:0 0 14px;">
-        Saved credentials are encrypted locally with AES-256-GCM. Raw values are never revealed.
+    <!-- Server-Managed Provider Status (Truthful read-only summary) -->
+    <div style="margin-bottom:20px;padding:16px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
+        <strong style="font-size:14px;color:var(--text);">Server-Side Provider Keys</strong>
+        <a href="/settings/ai" data-nav-section="ai" class="btn btn-secondary" style="font-size:11.5px;padding:4px 10px;text-decoration:none;">Manage Models</a>
+      </div>
+      <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.45;">
+        Provider API keys are configured on the backend server via environment variables and are never stored or exposed in browser storage.
       </p>
-
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
-        <div>
-          <strong style="font-size:13px;color:var(--text);display:block;">Google Gemini Key</strong>
-          <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">••••••••••••••••••••••••••••••</span>
+      ${execModels.length > 0 ? `
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          ${configuredProviders.length > 0 ? configuredProviders.map(pid => `
+            <span style="font-size:11.5px;font-family:var(--font-mono);padding:4px 10px;border-radius:6px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);color:#10b981;">
+              ${esc(pid.toUpperCase())} · Configured
+            </span>
+          `).join("") : `<span style="font-size:12px;color:var(--text-muted);">No cloud provider API keys configured on the connected backend.</span>`}
         </div>
-        <div style="display:flex;gap:6px;">
-          <button type="button" class="btn btn-secondary" data-action="replace-secret" data-key="gemini" style="font-size:11px;padding:3px 8px;">Replace</button>
-          <button type="button" class="btn btn-secondary" data-action="remove-secret" data-key="gemini" style="font-size:11px;padding:3px 8px;color:#ef4444;">Remove</button>
+      ` : (bootProviders.length > 0 ? `
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          ${bootProviders.map(p => `
+            <span style="font-size:11.5px;font-family:var(--font-mono);padding:4px 10px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);color:${p.authConfigured ? '#10b981' : 'var(--text-muted)'};">
+              ${esc(p.name || p.id)} · ${p.authConfigured ? "Ready" : "Not configured"}
+            </span>
+          `).join("")}
         </div>
-      </div>
-
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;">
-        <div>
-          <strong style="font-size:13px;color:var(--text);display:block;">OpenAI ChatGPT Key</strong>
-          <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">••••••••••••••••••••••••••••••</span>
-        </div>
-        <div style="display:flex;gap:6px;">
-          <button type="button" class="btn btn-secondary" data-action="replace-secret" data-key="chatgpt" style="font-size:11px;padding:3px 8px;">Replace</button>
-          <button type="button" class="btn btn-secondary" data-action="remove-secret" data-key="chatgpt" style="font-size:11px;padding:3px 8px;color:#ef4444;">Remove</button>
-        </div>
-      </div>
+      ` : `<div style="font-size:12px;color:var(--text-muted);">Connect a backend server above to inspect live provider key status.</div>`)}
     </div>
+
+    <!-- Local Browser Cache Utilities -->
+    ${renderSettingRow({
+      label: "Local Browser Settings Cache",
+      helper: "Clears cached settings & backend URL override from localStorage on this browser and reloads.",
+      control: `<button type="button" class="btn btn-secondary" data-action="clear-dev-cache" style="font-size:12px;padding:6px 12px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Clear Cache &amp; Reload</button>`
+    })}
   </div>`;
 }
 
 // ── Section 11: Usage, Limits & Billing
+function fmtSettingsINR(microPaise, preformatted) {
+  if (preformatted) return `₹${preformatted}`;
+  if (microPaise == null) return "—";
+  const sign = microPaise < 0 ? "-" : "";
+  const abs = Math.abs(Math.trunc(Number(microPaise) || 0));
+  const paise = Math.floor(abs / 1000);
+  const rupees = Math.floor(paise / 100);
+  const rem = paise % 100;
+  return `${sign}₹${rupees.toLocaleString("en-IN")}.${String(rem).padStart(2, "0")}`;
+}
+
 function renderUsageSection(s) {
-  const w = s.wallet || { availableBalance: 10000, reservedBalance: 0, balance: 10000, currency: "CREDITS" };
-  const usage = s.walletUsage || { totalCreditsConsumed: 0, byProvider: [] };
-  const providers = [
-    { id: "OpenAI", name: "OpenAI ChatGPT", models: "gpt-4o, o3-mini", reqs: 0, tokens: "0", credits: 0 },
-    { id: "Anthropic", name: "Anthropic Claude", models: "claude-3-5-sonnet", reqs: 0, tokens: "0", credits: 0 },
-    { id: "Google", name: "Google Gemini", models: "gemini-2.0-flash", reqs: 0, tokens: "0", credits: 0 },
-    { id: "Perplexity AI", name: "Perplexity AI", models: "sonar, sonar-pro", reqs: 0, tokens: "0", credits: 0 },
-    { id: "DeepSeek", name: "DeepSeek", models: "deepseek-chat, deepseek-reasoner", reqs: 0, tokens: "0", credits: 0 }
+  const hasWallet = !!s.wallet;
+  const w = s.wallet || { availableBalance: 0, reservedBalance: 0, balance: 0, currency: "MICRO_PAISE" };
+  const usage = s.walletUsage || { totalCreditsConsumed: 0, totalProviderCostCredits: 0, totalRequests: 0, byProvider: [], byModel: [], usageOverTime: [], recentRequests: [] };
+  const txs = Array.isArray(s.walletTransactions) ? s.walletTransactions : [];
+  const packages = (Array.isArray(s.walletPackages) && s.walletPackages.length > 0) ? s.walletPackages : [
+    { id: "pkg_starter", name: "₹99 Top-Up", priceMinor: 9900 },
+    { id: "pkg_builder", name: "₹499 Top-Up", priceMinor: 49900, popular: true },
+    { id: "pkg_pro", name: "₹999 Top-Up", priceMinor: 99900 },
+    { id: "pkg_enterprise", name: "₹4,999 Top-Up", priceMinor: 499900 },
   ];
+  const quote = s.walletQuote || null;
 
-  // Merge real usage stats if available
-  if (usage.byProvider && Array.isArray(usage.byProvider)) {
-    usage.byProvider.forEach(p => {
-      const match = providers.find(x => x.id.toLowerCase() === (p.provider || "").toLowerCase() || x.name.toLowerCase().includes((p.provider || "").toLowerCase()));
-      if (match) {
-        match.reqs = p.requests || 0;
-        match.tokens = (p.totalTokens || 0).toLocaleString();
-        match.credits = p.creditsConsumed || 0;
-      }
-    });
-  }
-
-  const tableRows = providers.map(p => `
-    <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-      <td style="padding:10px 12px;font-weight:600;color:var(--text);">${esc(p.name)}</td>
-      <td style="padding:10px 12px;color:var(--text-muted);font-family:var(--font-mono);font-size:11.5px;">${esc(p.models)}</td>
-      <td style="padding:10px 12px;text-align:right;font-family:var(--font-mono);">${p.reqs}</td>
-      <td style="padding:10px 12px;text-align:right;font-family:var(--font-mono);">${p.tokens}</td>
-      <td style="padding:10px 12px;text-align:right;font-family:var(--font-mono);color:#10b981;font-weight:700;">${p.credits}</td>
-    </tr>
-  `).join("");
+  const byProv = Array.isArray(usage.byProvider) ? usage.byProvider : [];
+  const byModel = Array.isArray(usage.byModel) ? usage.byModel : [];
+  const overTime = Array.isArray(usage.usageOverTime) ? usage.usageOverTime : [];
+  const recentReqs = Array.isArray(usage.recentRequests) ? usage.recentRequests : [];
 
   return `
   <div class="settings-group">
-    <!-- Koda Wallet Live Balances -->
-    <div style="padding:20px;background:linear-gradient(135deg, rgba(16,185,129,0.06), rgba(255,255,255,0.02));border:1px solid rgba(16,185,129,0.25);border-radius:12px;margin-bottom:24px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;">
+    <!-- Explicit Simulation Banner -->
+    <div style="margin-bottom:16px;padding:10px 14px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:10px;font-size:12px;color:#fbbf24;">
+      <strong>SIMULATED BILLING &amp; TOP-UPS ONLY:</strong> Live payment gateway collection is disabled. All top-ups here simulate non-live test credit grants.
+    </div>
+
+    <!-- Koda Pay Live Balances -->
+    <div style="padding:20px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:22px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:14px;">
         <div>
-          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:#10b981;letter-spacing:1px;display:block;margin-bottom:4px;">Koda Wallet · Managed AI Account</span>
-          <h2 style="font-size:32px;font-weight:800;color:var(--text);margin:0;font-family:var(--font-mono);">
-            ${(w.availableBalance || 0).toLocaleString()} <span style="font-size:14px;color:var(--text-muted);font-weight:500;">CREDITS</span>
-          </h2>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:6px;">
-            Total Balance: ${(w.balance || 0).toLocaleString()} credits | Reserved: ${(w.reservedBalance || 0).toLocaleString()} credits
+          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Available Balance</span>
+          <div style="font-size:26px;font-weight:800;color:var(--text);font-family:var(--font-mono);">${hasWallet ? esc(fmtSettingsINR(w.availableBalance, w.availableInr)) : "—"}</div>
+        </div>
+        <div>
+          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Reserved in Flight</span>
+          <div style="font-size:26px;font-weight:800;color:var(--text);font-family:var(--font-mono);">${hasWallet ? esc(fmtSettingsINR(w.reservedBalance, w.reservedInr)) : "—"}</div>
+        </div>
+        <div>
+          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Pass-Through Charge</span>
+          <div style="font-size:26px;font-weight:800;color:var(--text);font-family:var(--font-mono);">${esc(fmtSettingsINR(usage.totalCreditsConsumed, usage.totalCustomerChargeInr))}</div>
+        </div>
+        <div>
+          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Provider Wholesale</span>
+          <div style="font-size:26px;font-weight:800;color:var(--text-muted);font-family:var(--font-mono);">${esc(fmtSettingsINR(usage.totalProviderCostCredits, usage.totalProviderCostInr))}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Authoritative Backend Top-Up Presets & Quote -->
+    <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:22px;">
+      <h4 style="font-size:14px;color:var(--text);margin:0 0 8px;">Koda Pay Top-Up &amp; Authoritative Checkout Quote (Simulated)</h4>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));gap:10px;margin-bottom:14px;">
+        ${packages.map(pkg => {
+          const inr = ((pkg.priceMinor || 0) / 100).toFixed(2);
+          return `
+          <div style="padding:12px;background:rgba(255,255,255,0.02);border:1px solid ${pkg.popular ? 'rgba(255,255,255,0.35)' : 'var(--panel-border)'};border-radius:10px;">
+            <div style="font-weight:700;font-size:13px;color:var(--text);">${esc(pkg.name)}</div>
+            <div style="font-size:18px;font-weight:800;color:var(--text);margin:4px 0;">₹${inr} INR</div>
+            <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;">1:1 INR allocation · 0% AI markup</div>
+            <button type="button" class="btn btn-secondary" data-action="preview-settings-quote" data-pkg="${esc(pkg.id)}" style="font-size:11px;padding:6px 8px;width:100%;">Get Quote</button>
+          </div>`;
+        }).join("")}
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <input id="settings-custom-inr" type="text" value="499" aria-label="Custom INR quote amount" style="width:130px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;" />
+        <select id="settings-fee-mode" aria-label="Fee bearer mode" style="padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;">
+          <option value="DEDUCTED_FROM_GROSS" ${!quote || quote.feeBearerMode === "DEDUCTED_FROM_GROSS" ? "selected" : ""}>Fee Deducted from Top-Up</option>
+          <option value="ADDED_ON_TOP" ${quote?.feeBearerMode === "ADDED_ON_TOP" ? "selected" : ""}>Fee Added on Top</option>
+          <option value="ABSORBED_BY_KODA" ${quote?.feeBearerMode === "ABSORBED_BY_KODA" ? "selected" : ""}>Fee Absorbed by Koda</option>
+        </select>
+        <button type="button" class="btn btn-secondary" data-action="preview-settings-quote" style="font-size:12px;padding:6px 12px;">Calculate Backend Quote</button>
+      </div>
+
+      ${quote ? `
+      <div style="padding:12px;background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.2);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;margin-bottom:12px;line-height:1.6;">
+        <div style="font-weight:700;">QUOTE ${esc(quote.quoteId)} (${esc(quote.feeBearerMode)}) · ${esc(quote.feeRuleVersion || "unconfigured")}</div>
+        ${!quote.available ? `<div style="color:#fca5a5;">UNAVAILABLE: ${esc(quote.unavailableReason || "Provider unavailable")}</div>` : `
+          <div>AI Allocation: <strong>₹${esc(quote.aiAllocationInr || "0.00")}</strong> · PG Fee: ₹${esc(quote.pgFeeInr || "0.00")} · Tax: ₹${esc(quote.pgFeeTaxInr || "0.00")} · FX Fee: ₹${esc(quote.fxConversionCostInr || "0.00")} · Koda Fee: ₹${esc(quote.kodaServiceFeeInr || "0.00")} · <strong>Total Payable: ₹${esc(quote.totalPayableInr || "0.00")}</strong></div>
+          <div style="margin-top:8px;">
+            <button type="button" class="btn btn-primary" data-action="simulate-settings-topup" data-quote-id="${esc(quote.quoteId)}" style="font-size:11.5px;padding:6px 12px;">Confirm Simulated Top-Up (₹${esc(quote.totalPayableInr)})</button>
           </div>
-        </div>
-        <div style="display:flex;gap:10px;">
-          <button type="button" class="btn btn-primary" data-action="open-wallet-topup" style="background:#10b981;color:#000;font-weight:700;font-size:12.5px;padding:8px 16px;">
-            + Add Credits (Simulated)
-          </button>
-        </div>
-      </div>
+        `}
+      </div>` : ""}
     </div>
 
-    <!-- Transparent Pricing & Currency Conversion Details -->
-    <div style="padding:16px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;margin-bottom:24px;">
-      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 6px;">Transparent Pricing &amp; Currency Protection</h4>
-      <p style="font-size:12px;color:var(--text-muted);line-height:1.5;margin:0 0 12px;">
-        Koda never adds hidden subscription markups or inflates token usage. Real provider costs are converted using live exchange rates with transparent quoting:
-      </p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;background:rgba(0,0,0,0.2);padding:12px;border-radius:8px;font-size:12px;">
-        <div>
-          <span style="color:var(--text-muted);display:block;">Illustrative Provider Cost:</span>
-          <strong style="color:var(--text);">$100.00 USD</strong>
-        </div>
-        <div>
-          <span style="color:var(--text-muted);display:block;">Live Forex (RBI Ref):</span>
-          <strong style="color:var(--text);">₹9,403.70 INR</strong>
-        </div>
-        <div>
-          <span style="color:var(--text-muted);display:block;">Transparent Quote:</span>
-          <strong style="color:#10b981;">₹9,600.00 INR</strong>
-        </div>
-        <div>
-          <span style="color:var(--text-muted);display:block;">Unused Buffer Refunded:</span>
-          <strong style="color:#38bdf8;">₹196.30 INR</strong>
-        </div>
-      </div>
-    </div>
-
-    <!-- Simulated Top-Up Credit Packs -->
-    <div style="margin-bottom:24px;">
-      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Top-Up Credit Packages (Simulated Checkout)</h4>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:12px;">
-        <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
-          <div style="font-weight:700;font-size:14px;color:var(--text);">Starter Pack</div>
-          <div style="font-size:20px;font-weight:800;color:#10b981;margin:6px 0;">1,000 Credits</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">₹99.00 INR (Zero setup fee)</div>
-          <button type="button" class="btn btn-secondary" data-action="simulate-settings-topup" data-pkg="starter_1000" style="width:100%;font-size:12px;padding:6px 0;">
-            Simulate Top-Up
-          </button>
-        </div>
-        <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid rgba(16,185,129,0.3);border-radius:10px;">
-          <div style="font-weight:700;font-size:14px;color:var(--text);">Developer Pack</div>
-          <div style="font-size:20px;font-weight:800;color:#10b981;margin:6px 0;">5,000 Credits</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">₹450.00 INR (10% bonus)</div>
-          <button type="button" class="btn btn-secondary" data-action="simulate-settings-topup" data-pkg="pro_5000" style="width:100%;font-size:12px;padding:6px 0;">
-            Simulate Top-Up
-          </button>
-        </div>
-        <div style="padding:14px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:10px;">
-          <div style="font-weight:700;font-size:14px;color:var(--text);">Team Fleet</div>
-          <div style="font-size:20px;font-weight:800;color:#10b981;margin:6px 0;">20,000 Credits</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">₹1,600.00 INR (20% bonus)</div>
-          <button type="button" class="btn btn-secondary" data-action="simulate-settings-topup" data-pkg="team_20000" style="width:100%;font-size:12px;padding:6px 0;">
-            Simulate Top-Up
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Per-Provider Usage Analytics Table -->
-    <div>
+    <!-- Per-Provider Usage Analytics -->
+    <div style="margin-bottom:22px;">
       <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Per-Provider Usage Analytics</h4>
-      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;background:rgba(255,255,255,0.01);">
+      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;">
         <table style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:left;">
           <thead>
             <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:11px;text-transform:uppercase;">
               <th style="padding:10px 12px;">Provider</th>
-              <th style="padding:10px 12px;">Models Used</th>
               <th style="padding:10px 12px;text-align:right;">Requests</th>
               <th style="padding:10px 12px;text-align:right;">Total Tokens</th>
-              <th style="padding:10px 12px;text-align:right;">Credits Used</th>
+              <th style="padding:10px 12px;text-align:right;">Wholesale Cost</th>
+              <th style="padding:10px 12px;text-align:right;">Customer Charge</th>
             </tr>
           </thead>
           <tbody>
-            ${tableRows}
+            ${byProv.length > 0 ? byProv.map(p => `
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+                <td style="padding:9px 12px;font-weight:600;color:var(--text);">${esc(p.displayName || p.provider)}</td>
+                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);">${(p.requestCount || 0).toLocaleString()}</td>
+                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);">${(p.totalTokens || 0).toLocaleString()}</td>
+                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(p.providerCostCredits || 0).toLocaleString()}</td>
+                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);color:#10b981;font-weight:700;">${(p.creditsUsed || 0).toLocaleString()}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" style="padding:16px;text-align:center;color:var(--text-muted);">No provider usage recorded yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Model Breakdown -->
+    <div style="margin-bottom:22px;">
+      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Model Breakdown</h4>
+      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;">
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:11px;text-transform:uppercase;">
+              <th style="padding:9px 12px;">Model</th>
+              <th style="padding:9px 12px;">Provider</th>
+              <th style="padding:9px 12px;text-align:right;">Requests</th>
+              <th style="padding:9px 12px;text-align:right;">Wholesale Cost</th>
+              <th style="padding:9px 12px;text-align:right;">Customer Charge</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${byModel.length > 0 ? byModel.map(m => `
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+                <td style="padding:8px 12px;font-family:var(--font-mono);">${esc(m.model)}</td>
+                <td style="padding:8px 12px;color:var(--text-muted);">${esc(m.displayProvider || m.provider)}</td>
+                <td style="padding:8px 12px;text-align:right;font-family:var(--font-mono);">${(m.requestCount || 0).toLocaleString()}</td>
+                <td style="padding:8px 12px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(m.providerCostCredits || 0).toLocaleString()}</td>
+                <td style="padding:8px 12px;text-align:right;font-family:var(--font-mono);color:#10b981;">${(m.creditsUsed || 0).toLocaleString()}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" style="padding:14px;text-align:center;color:var(--text-muted);">No per-model usage recorded yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Usage Over Time + Individual Request History -->
+    <div style="margin-bottom:22px;">
+      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Usage Over Time &amp; Request History</h4>
+      ${overTime.length > 0 ? `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          ${overTime.map(d => `
+            <div style="padding:8px 12px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:8px;font-size:11.5px;">
+              <div style="color:var(--text-muted);font-family:var(--font-mono);">${esc(d.date)}</div>
+              <div style="font-weight:700;color:#10b981;">${(d.creditsUsed || 0).toLocaleString()} cr · ${d.requestCount || 0} req</div>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;margin-bottom:18px;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;">
+              <th style="padding:8px 10px;">Time</th>
+              <th style="padding:8px 10px;">Provider / Model</th>
+              <th style="padding:8px 10px;text-align:right;">Tokens</th>
+              <th style="padding:8px 10px;text-align:right;">Wholesale Cost</th>
+              <th style="padding:8px 10px;text-align:right;">Wallet Deducted</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${recentReqs.length > 0 ? recentReqs.slice(0, 25).map(r => `
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+                <td style="padding:8px 10px;color:var(--text-muted);">${esc(new Date(r.createdAt).toLocaleString())}</td>
+                <td style="padding:8px 10px;"><strong>${esc(r.displayProvider || r.provider)}</strong> · <span style="font-family:var(--font-mono);font-size:11px;">${esc(r.model)}</span></td>
+                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);">${(r.totalTokens || 0).toLocaleString()}</td>
+                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(r.providerCostCredits || 0).toLocaleString()}</td>
+                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:#10b981;">${(r.walletCreditsDeducted ?? r.creditsCharged ?? 0).toLocaleString()}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" style="padding:14px;text-align:center;color:var(--text-muted);">No individual billed requests yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+
+      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Wallet Transaction &amp; Top-Up History</h4>
+      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;">
+              <th style="padding:8px 10px;">Type</th>
+              <th style="padding:8px 10px;">Description</th>
+              <th style="padding:8px 10px;text-align:right;">Amount</th>
+              <th style="padding:8px 10px;text-align:right;">Balance After</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${txs.length > 0 ? txs.slice(0, 20).map(tx => `
+              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
+                <td style="padding:8px 10px;font-family:var(--font-mono);">${esc(tx.transactionType || tx.type || "tx")}</td>
+                <td style="padding:8px 10px;color:var(--text-muted);">${esc(tx.description || tx.referenceId || "")}</td>
+                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:${(tx.amount || 0) >= 0 ? '#10b981' : '#f59e0b'};">${(tx.amount || 0) >= 0 ? "+" : ""}${(tx.amount || 0).toLocaleString()}</td>
+                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(tx.balanceAfter ?? 0).toLocaleString()}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="4" style="padding:14px;text-align:center;color:var(--text-muted);">No wallet transactions recorded yet.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -1685,7 +1831,7 @@ function renderHelpSection(s) {
       <h3 style="font-size:18px;font-weight:800;color:var(--text);margin:0 0 4px;">Koda Autonomous Workspace</h3>
       <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">Version 2.1.0 (Genesis Release)</div>
       <p style="font-size:12.5px;color:var(--text-muted);max-width:480px;margin:10px auto 16px;line-height:1.5;">
-        Multi-AI autonomous desktop workspace with persistent memory, zero-key mirrors, and human-in-the-loop security gates.
+        Managed multi-model AI workspace with automatic routing, persistent memory, and transparent credit billing.
       </p>
       <div style="display:flex;justify-content:center;gap:10px;">
         <button type="button" class="btn btn-secondary" data-action="check-for-updates" style="font-size:12px;padding:6px 14px;">Check for Updates</button>
@@ -1786,7 +1932,7 @@ export function renderSettingsPage(activeSectionId, settings, searchQuery = "") 
             ${searchQuery ? `<button type="button" class="btn-icon" data-action="clear-settings-search" style="position:absolute;right:4px;top:4px;width:24px;height:24px;padding:0;background:none;border:none;color:var(--text-muted);cursor:pointer;">✕</button>` : ''}
           </div>
 
-          ${s.account?.googleConnected ? `
+          ${(s.account?.googleConnected || s.account?.loginMethod === "koda_native") ? `
             <button type="button" class="btn btn-secondary" data-action="log-out-account" style="font-size:12px;padding:6px 14px;color:#ef4444;border-color:rgba(239,68,68,0.35);font-weight:600;cursor:pointer;">Log Out</button>
           ` : ''}
           <a href="/app" class="btn btn-secondary" style="font-size:12px;padding:6px 14px;text-decoration:none;">Done</a>

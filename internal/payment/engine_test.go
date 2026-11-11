@@ -34,8 +34,8 @@ func TestPaymentEngine_CreateOrderSuccess(t *testing.T) {
 	if order.AmountMinor != 49900 {
 		t.Errorf("expected 49900, got %d", order.AmountMinor)
 	}
-	if order.CreditsGranted != 7000 {
-		t.Errorf("expected 7000 credits, got %d", order.CreditsGranted)
+	if order.CreditsGranted != 49900000 {
+		t.Errorf("expected 49900000 micro-paise, got %d", order.CreditsGranted)
 	}
 	if order.Status != billing.PaymentStatusCreated {
 		t.Errorf("expected status CREATED, got %s", order.Status)
@@ -53,8 +53,8 @@ func TestPaymentEngine_CustomAmountOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if order.CreditsGranted != 2000 {
-		t.Errorf("expected 2000 credits, got %d", order.CreditsGranted)
+	if order.CreditsGranted != 20000000 {
+		t.Errorf("expected 20000000 micro-paise, got %d", order.CreditsGranted)
 	}
 
 	// Invalid amount
@@ -126,8 +126,8 @@ func TestPaymentEngine_ProcessVerifiedPaymentLifecycle(t *testing.T) {
 	if updatedOrder.Status != billing.PaymentStatusSucceeded {
 		t.Errorf("expected SUCCEEDED status, got %s", updatedOrder.Status)
 	}
-	if tx.Amount != 7000 {
-		t.Errorf("expected 7000 credits, got %d", tx.Amount)
+	if tx.Amount != 49900000 {
+		t.Errorf("expected 49900000 micro-paise, got %d", tx.Amount)
 	}
 
 	// Verify wallet balance and transaction count
@@ -135,8 +135,8 @@ func TestPaymentEngine_ProcessVerifiedPaymentLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error fetching wallet: %v", err)
 	}
-	if wallet.Balance != 7000 {
-		t.Errorf("expected wallet balance 7000, got %d", wallet.Balance)
+	if wallet.Balance != 49900000 {
+		t.Errorf("expected wallet balance 49900000, got %d", wallet.Balance)
 	}
 
 	txs, err := repo.ListTransactions(ctx, "user_verify", 10)
@@ -158,8 +158,8 @@ func TestPaymentEngine_ProcessVerifiedPaymentLifecycle(t *testing.T) {
 
 	// Balance and transaction count must remain unchanged
 	wallet, _ = walletService.GetWallet(ctx, "user_verify")
-	if wallet.Balance != 7000 {
-		t.Errorf("balance after replay must be 7000, got %d", wallet.Balance)
+	if wallet.Balance != 49900000 {
+		t.Errorf("balance after replay must be 49900000, got %d", wallet.Balance)
 	}
 	txs, _ = repo.ListTransactions(ctx, "user_verify", 10)
 	if len(txs) != 1 {
@@ -205,8 +205,8 @@ func TestPaymentEngine_20ConcurrentEvents_SamePaymentID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error fetching wallet: %v", err)
 	}
-	if wallet.Balance != 7000 {
-		t.Fatalf("CRITICAL CONCURRENCY FAILURE: expected balance 7000, got %d", wallet.Balance)
+	if wallet.Balance != 49900000 {
+		t.Fatalf("CRITICAL CONCURRENCY FAILURE: expected balance 49900000, got %d", wallet.Balance)
 	}
 
 	txs, err := repo.ListTransactions(ctx, "user_concurrent_same", 50)
@@ -261,8 +261,8 @@ func TestPaymentEngine_20ConcurrentEvents_DifferentPaymentIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if wallet.Balance != 7000 {
-		t.Fatalf("CRITICAL BALANCE FAILURE: expected exactly 7000 credits, got %d", wallet.Balance)
+	if wallet.Balance != 49900000 {
+		t.Fatalf("CRITICAL BALANCE FAILURE: expected exactly 49900000 micro-paise, got %d", wallet.Balance)
 	}
 
 	txs, err := repo.ListTransactions(ctx, "user_concurrent_diff", 50)
@@ -314,8 +314,8 @@ func TestPaymentEngine_ConcurrentSuccessAndFailure(t *testing.T) {
 	txs, _ := repo.ListTransactions(ctx, "user_race_sf", 50)
 
 	if finalOrder.Status == billing.PaymentStatusSucceeded {
-		if wallet.Balance != 1000 {
-			t.Fatalf("expected balance 1000 for succeeded order, got %d", wallet.Balance)
+		if wallet.Balance != 9900000 {
+			t.Fatalf("expected balance 9900000 for succeeded order, got %d", wallet.Balance)
 		}
 		if len(txs) != 1 {
 			t.Fatalf("expected 1 tx for succeeded order, got %d", len(txs))
@@ -371,13 +371,13 @@ func TestPaymentEngine_WalletCreditFailure_RetryResume(t *testing.T) {
 	if finalOrder.Status != billing.PaymentStatusSucceeded {
 		t.Errorf("expected status SUCCEEDED, got %s", finalOrder.Status)
 	}
-	if tx.Amount != 7000 {
-		t.Errorf("expected 7000 credits, got %d", tx.Amount)
+	if tx.Amount != 49900000 {
+		t.Errorf("expected 49900000 micro-paise, got %d", tx.Amount)
 	}
 
 	wallet, _ := walletService.GetWallet(ctx, "user_retry_resume")
-	if wallet.Balance != 7000 {
-		t.Errorf("expected balance 7000, got %d", wallet.Balance)
+	if wallet.Balance != 49900000 {
+		t.Errorf("expected balance 49900000, got %d", wallet.Balance)
 	}
 }
 
@@ -420,8 +420,8 @@ func TestPaymentEngine_DualWriteFailure_OrderPersistenceFails_SafeRecovery(t *te
 
 	// Verify wallet was credited, but order is still in PROCESSING
 	wallet, err := walletService.GetWallet(ctx, "user_dual_write")
-	if err != nil || wallet.Balance != 7000 {
-		t.Fatalf("wallet should have 7000 credits after first step, got %v (err: %v)", wallet, err)
+	if err != nil || wallet.Balance != 49900000 {
+		t.Fatalf("wallet should have 49900000 micro-paise after first step, got %v (err: %v)", wallet, err)
 	}
 	txs, _ := baseRepo.ListTransactions(ctx, "user_dual_write", 10)
 	if len(txs) != 1 {
@@ -441,14 +441,14 @@ func TestPaymentEngine_DualWriteFailure_OrderPersistenceFails_SafeRecovery(t *te
 	if recoveredOrder.Status != billing.PaymentStatusSucceeded {
 		t.Errorf("expected SUCCEEDED status on recovery, got %s", recoveredOrder.Status)
 	}
-	if tx.Amount != 7000 {
-		t.Errorf("expected recovered tx amount 7000, got %d", tx.Amount)
+	if tx.Amount != 49900000 {
+		t.Errorf("expected recovered tx amount 49900000, got %d", tx.Amount)
 	}
 
-	// Balance must strictly remain 7000 (no double credit) and ledger count must be 1
+	// Balance must strictly remain 49900000 (no double credit) and ledger count must be 1
 	wallet, _ = walletService.GetWallet(ctx, "user_dual_write")
-	if wallet.Balance != 7000 {
-		t.Fatalf("CRITICAL BALANCE MULTIPLICATION: expected 7000, got %d", wallet.Balance)
+	if wallet.Balance != 49900000 {
+		t.Fatalf("CRITICAL BALANCE MULTIPLICATION: expected 49900000, got %d", wallet.Balance)
 	}
 	txs, _ = baseRepo.ListTransactions(ctx, "user_dual_write", 10)
 	if len(txs) != 1 {
@@ -532,13 +532,13 @@ func TestPaymentEngine_SimulatePaymentCompletion(t *testing.T) {
 	if completedOrder.Status != billing.PaymentStatusSucceeded {
 		t.Errorf("expected SUCCEEDED status, got %s", completedOrder.Status)
 	}
-	if tx.Amount != 1000 {
-		t.Errorf("expected 1000 credits, got %d", tx.Amount)
+	if tx.Amount != 9900000 {
+		t.Errorf("expected 9900000 micro-paise, got %d", tx.Amount)
 	}
 
 	wallet, _ := walletService.GetWallet(ctx, "user_sim")
-	if wallet.Balance != 1000 {
-		t.Errorf("expected wallet balance 1000, got %d", wallet.Balance)
+	if wallet.Balance != 9900000 {
+		t.Errorf("expected wallet balance 9900000, got %d", wallet.Balance)
 	}
 }
 
@@ -560,7 +560,15 @@ func (m *mockInvalidProvider) CreateOrder(ctx context.Context, req ProviderOrder
 
 func TestPaymentEngine_CreateOrderRejectsInvalidProviderOrderID(t *testing.T) {
 	ctx := context.Background()
-	engine, _, _ := setupTestEngine(t, true)
+	engine, _, walletService := setupTestEngine(t, true)
+	walletService.FeeEngine().RegisterRule(billing.FeeRuleSet{
+		Provider:       "bad_prov",
+		PaymentMethod:  "default",
+		RuleVersion:    "test-bad-prov-v1",
+		Active:         true,
+		IsTestSchedule: true,
+		DisclosedLabel: "Test bad_prov rule",
+	})
 
 	badIDs := []string{"", "   ", "  order_sp  ", strings.Repeat("z", 130), "pay_order_reserved"}
 

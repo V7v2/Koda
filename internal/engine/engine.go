@@ -187,6 +187,11 @@ func (e *Engine) SubscribeTaskEvents(taskID string) (chan EngineEvent, func()) {
 
 // ExecuteChatTurn executes a conversational turn with autonomous model selection or manual override.
 func (e *Engine) ExecuteChatTurn(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
+	return e.ExecuteChatTurnStrict(ctx, prompt, history, mode, manualProvider, manualModel, false, onDelta)
+}
+
+// ExecuteChatTurnStrict executes a conversational turn with optional strict no-sandbox-fallback enforcement.
+func (e *Engine) ExecuteChatTurnStrict(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, noSandboxFallback bool, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
 	if mode == "" {
 		mode = e.GetSettings().DefaultMode
 	}
@@ -215,12 +220,13 @@ func (e *Engine) ExecuteChatTurn(ctx context.Context, prompt string, history []d
 		intent, decision.SelectedModel)
 
 	req := ProviderRequest{
-		ProviderID:   decision.SelectedProvider,
-		ModelID:      decision.SelectedModel,
-		SystemPrompt: sysPrompt,
-		Messages:     msgs,
-		Stream:       true,
-		OnDelta:      onDelta,
+		ProviderID:        decision.SelectedProvider,
+		ModelID:           decision.SelectedModel,
+		SystemPrompt:      sysPrompt,
+		Messages:          msgs,
+		Stream:            true,
+		NoSandboxFallback: noSandboxFallback,
+		OnDelta:           onDelta,
 	}
 
 	resp, err := e.providerAPI.ExecuteTurn(ctx, req)

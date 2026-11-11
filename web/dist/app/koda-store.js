@@ -96,6 +96,18 @@ let _state = {
     authenticated: false,
     user: null,
   },
+  nativeAuth: {
+    enabled: true,
+    authenticated: false,
+    authMethod: "",
+    user: null,
+    emailProviderConfigured: false,
+  },
+  authModalOpen: false,
+  authModalMode: "signin", // "signin" | "signup" | "verify" | "forgot" | "reset"
+  authModalLoading: false,
+  authModalError: "",
+  authModalNotice: "",
 
   // ── Inspector & Bounded Agent Runtime ───────────────────────────────────
   inspectorTab: "context",  // "context" | "tasks" | "tools" | "evidence" | "vault"
@@ -116,9 +128,15 @@ let _state = {
 
   // ── Wallet & Credits ──────────────────────────────────────────────────────
   wallet: null,             // { balance, reservedBalance, availableBalance, currency }
-  walletUsage: null,        // { totalCreditsConsumed, byProvider, byModel }
+  walletUsage: null,        // { totalCreditsConsumed, byProvider, byModel, usageOverTime, recentRequests }
+  walletTransactions: [],   // recent ledger entries
+  walletPackages: [],       // predefined simulated credit packages
+  walletQuote: null,        // interactive quote response
   walletModalOpen: false,   // modal open flag
   routingMode: "auto",      // "auto" | "manual"
+  executableModels: [],     // backend-known models with configured/executable flags
+  userModelPreferences: { routingMode: "auto", preferredManualModel: "", enabledModels: [] },
+  hasConfiguredProviders: false,
 };
 
 export function getState() { return _state; }
@@ -299,11 +317,17 @@ export function getActiveConversation() {
 export function setActiveConversation(id) {
   const conv = _state.conversations.find(c => c.id === id);
   if (conv) {
-    setState({
-      activeConversationId: id,
-      selectedProviderId: conv.providerId || _state.selectedProviderId,
-      selectedModelId: conv.modelId || _state.selectedModelId,
-    });
+    if ((_state.routingMode || "auto") === "auto") {
+      setState({
+        activeConversationId: id,
+        selectedProviderId: "auto",
+        selectedModelId: "auto",
+      });
+    } else {
+      setState({
+        activeConversationId: id,
+      });
+    }
   }
 }
 

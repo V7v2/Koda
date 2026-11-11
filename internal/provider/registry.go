@@ -122,26 +122,65 @@ func (r *Registry) ListProviders() []domain.ProviderInfo {
 	return out
 }
 
-// GetAdapter retrieves a provider adapter by ID, resolving legacy aliases.
-// Never silently substitutes another provider if the requested provider is missing or unavailable.
 // RegisterAdapter registers or overrides a provider adapter.
 func (r *Registry) RegisterAdapter(id string, ad ProviderAdapter) {
 	norm := strings.ToLower(strings.TrimSpace(id))
 	r.adapters[norm] = ad
 }
 
+// GetAdapter retrieves a provider adapter by ID, resolving legacy aliases.
+// Never silently substitutes another provider if the requested provider is missing or unavailable.
 func (r *Registry) GetAdapter(providerID string) (ProviderAdapter, error) {
 	norm := strings.ToLower(strings.TrimSpace(providerID))
-	if norm == "openai" {
+	switch norm {
+	case "openai":
 		norm = "chatgpt"
-	} else if norm == "anthropic" {
+	case "anthropic":
 		norm = "claude"
+	case "groq", "llama":
+		norm = "meta"
 	}
 	ad, ok := r.adapters[norm]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s (never silently substituted)", ErrProviderNotFound, providerID)
 	}
 	return ad, nil
+}
+
+// reportOpenAICompatUsage emits verified usage if reported by an OpenAI-compatible SSE stream,
+// or falls back to an explicitly marked Reconciled estimation when upstream omits usage.
+func reportOpenAICompatUsage(req CompletionRequest, generatedChars int64, inputTok, outputTok, totalTok, cachedTok int64) {
+	if req.OnUsage == nil {
+		return
+	}
+	if totalTok > 0 || inputTok > 0 || outputTok > 0 {
+		if totalTok <= 0 {
+			totalTok = inputTok + outputTok
+		}
+		req.OnUsage(TokenUsage{
+			InputTokens:  inputTok,
+			OutputTokens: outputTok,
+			TotalTokens:  totalTok,
+			CachedTokens: cachedTok,
+			Reconciled:   false,
+		})
+		return
+	}
+	inputEst := int64(domain.EstimateTokens(req.SystemPrompt))
+	for _, m := range req.Messages {
+		inputEst += int64(domain.EstimateTokens(m.Content))
+	}
+	outputEst := (generatedChars + 3) / 4
+	if outputEst < 1 && generatedChars > 0 {
+		outputEst = 1
+	}
+	req.OnUsage(TokenUsage{
+		InputTokens:  inputEst,
+		OutputTokens: outputEst,
+		TotalTokens:  inputEst + outputEst,
+		CachedTokens: 0,
+		Reconciled:   true,
+	})
 }
 
 // CredentialValidator describes adapters capable of validating credentials without generating text.

@@ -28,8 +28,8 @@ func TestRazorpaySandboxOrderCreation(t *testing.T) {
 	if resp.AmountMinor != 49900 {
 		t.Errorf("expected 49900, got %d", resp.AmountMinor)
 	}
-	if resp.CreditsGranted != 7000 {
-		t.Errorf("expected 7000 credits (6000 + 1000 bonus), got %d", resp.CreditsGranted)
+	if resp.CreditsGranted != 49900000 {
+		t.Errorf("expected 49900000 micro-paise (Rs 499.00 exact pass-through, 0 bonus), got %d", resp.CreditsGranted)
 	}
 	if !resp.IsSandbox {
 		t.Errorf("expected IsSandbox flag true")

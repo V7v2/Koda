@@ -39,66 +39,6 @@ function initDemoState() {
     });
   }
 
-  // Ensure default zero-cost ChatGPT mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "chatgpt")) {
-    savedAccounts.unshift({
-      id: "acct_chatgpt_free",
-      provider: "chatgpt",
-      providerId: "chatgpt",
-      label: "ChatGPT 4o (Demo Mirror)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: true,
-      createdAt: new Date().toISOString()
-    });
-  }
-
-  // Ensure default zero-cost Claude mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "claude")) {
-    savedAccounts.unshift({
-      id: "acct_claude_free",
-      provider: "claude",
-      providerId: "claude",
-      label: "Claude 3.5 Sonnet (Linked App)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
-
-  // Ensure default zero-cost Perplexity mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "perplexity")) {
-    savedAccounts.unshift({
-      id: "acct_perplexity_free",
-      provider: "perplexity",
-      providerId: "perplexity",
-      label: "Perplexity AI (Linked App)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
-
   _demoState = {
     isWebDemo: true,
     sessionToken: "demo_tok_" + Math.random().toString(36).slice(2, 10),
@@ -300,6 +240,10 @@ export function getBackendBase() {
     if (window.__KODA_BACKEND_URL__) {
       return window.__KODA_BACKEND_URL__.replace(/\/+$/, "");
     }
+    const metaTag = document.querySelector('meta[name="koda-backend-url"]');
+    if (metaTag && metaTag.content && metaTag.content.trim()) {
+      return metaTag.content.trim().replace(/\/+$/, "");
+    }
     const saved = localStorage.getItem("koda_backend_url");
     if (saved && saved.trim()) {
       return saved.trim().replace(/\/+$/, "");
@@ -348,11 +292,26 @@ export const kodaAPI = {
       _isWebDemo = false;
       return data;
     } catch (err) {
-      console.warn("Koda local daemon not detected; entering safe client-side Web Demo Mode:", err.message);
-      _isWebDemo = true;
-      const demoData = initDemoState();
-      sessionToken = demoData.sessionToken;
-      return demoData;
+      const host = typeof window !== "undefined" ? window.location.hostname : "";
+      const isLocalhost = host === "localhost" || host === "127.0.0.1";
+      const isProdHost = host === "kodadev.in" || host.endsWith(".kodadev.in") || host === "koda-genesis.vercel.app";
+      const explicitDemo = !isProdHost && typeof window !== "undefined" && (
+        new URLSearchParams(window.location.search).get("demo") === "true" ||
+        localStorage.getItem("koda_allow_client_demo") === "true"
+      );
+
+      if (isLocalhost || explicitDemo) {
+        console.warn("Koda local daemon not detected; entering safe client-side Web Demo Mode:", err.message);
+        _isWebDemo = true;
+        const demoData = initDemoState();
+        sessionToken = demoData.sessionToken;
+        return demoData;
+      }
+
+      console.error("Koda managed backend connection failed in production:", err.message);
+      const productionErr = new Error("Koda managed backend is currently unreachable. Please verify server connectivity or retry in a few moments.");
+      productionErr.code = "BACKEND_UNAVAILABLE";
+      throw productionErr;
     }
   },
 
@@ -792,147 +751,113 @@ export const kodaAPI = {
       signal = callbacks;
       callbacks = payload || {};
       payload = convId;
-      convId = "conv_auto";
+      convId = "";
     }
     const { onMeta, onDelta, onDone, onError } = callbacks || {};
 
-    let provId = payload.providerId || "auto";
-    let modId = payload.modelId || "";
-    let routingMode = payload.mode || (provId === "auto" || !provId ? "auto" : "manual");
+    const provId = (payload.providerId || "").trim();
+    const modId = (payload.modelId || "").trim();
+    const routingMode = (payload.mode || (provId && provId !== "auto" ? "manual" : "auto")).toLowerCase();
 
-    // 1. Live Managed Provider Backend Streaming via POST /api/chat
-    try {
-      const streamPayload = {
-        prompt: payload.content || "",
-        conversationId: convId,
-        mode: routingMode,
-        provider: provId === "auto" ? "" : provId,
-        model: modId === "auto" ? "" : modId,
-        confirmedCodingSelection: !!payload.confirmedCodingSelection,
-      };
+    const streamPayload = {
+      prompt: payload.content || "",
+      conversationId: convId,
+      mode: routingMode === "manual" ? "manual" : "auto",
+      provider: routingMode === "manual" && provId !== "auto" ? provId : "",
+      model: routingMode === "manual" && modId !== "auto" ? modId : "",
+      confirmedCodingSelection: !!payload.confirmedCodingSelection,
+    };
 
-      const resp = await fetch(resolveURL("/api/chat"), {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "text/event-stream",
-          ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
-        },
-        body: JSON.stringify(streamPayload),
-        signal,
-      });
+    const resp = await fetch(resolveURL("/api/chat"), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+        ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+      },
+      body: JSON.stringify(streamPayload),
+      signal,
+    });
 
-      if (!resp.ok) {
-        const errData = await resp.json().catch(() => ({}));
-        let errMsg = errData.message || errData.error || `HTTP ${resp.status}`;
-        let errCode = errData.code || (resp.status === 402 ? "INSUFFICIENT_BALANCE" : `HTTP_${resp.status}`);
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      let errMsg = errData.message || errData.error || `HTTP ${resp.status}`;
+      let errCode = errData.code || (resp.status === 402 ? "INSUFFICIENT_BALANCE" : `HTTP_${resp.status}`);
 
-        if (resp.status === 402) {
-          errCode = "INSUFFICIENT_BALANCE";
-          errMsg = "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.";
-        }
-
-        const err = new Error(errMsg);
-        err.code = errCode;
-        err.details = errData;
-        if (onError) onError({ code: errCode, error: errMsg, details: errData });
-        throw err;
+      if (resp.status === 402 || errCode === "INSUFFICIENT_BALANCE" || errCode === "INSUFFICIENT_CREDITS") {
+        errCode = "INSUFFICIENT_BALANCE";
+        errMsg = "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.";
       }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      const err = new Error(errMsg);
+      err.code = errCode;
+      err.status = resp.status;
+      err.details = errData;
+      if (onError) onError({ code: errCode, error: errMsg, status: resp.status, details: errData });
+      throw err;
+    }
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let donePayload = null;
 
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() || "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-        for (const frame of frames) {
-          const lines = frame.split("\n");
-          let eventName = "message";
-          let dataLine = "";
-          for (const line of lines) {
-            if (line.startsWith("event:")) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith("data:")) {
-              dataLine += line.slice(5).trim();
-            }
-          }
-          if (!dataLine) continue;
-          let parsed;
-          try {
-            parsed = JSON.parse(dataLine);
-          } catch {
-            continue;
-          }
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() || "";
 
-          if (eventName === "delta" || (eventName === "message" && parsed.delta !== undefined)) {
-            if (onDelta) onDelta(parsed.delta || "");
-          } else if (eventName === "done") {
-            if (parsed.conversationTitle && onMeta) {
-              onMeta({ conversationTitle: parsed.conversationTitle, providerId: parsed.provider, modelId: parsed.model });
-            }
-            if (onDone) onDone(parsed);
-          } else if (eventName === "error") {
-            if (onError) onError(parsed);
-            const streamErr = new Error(parsed.error || "Chat turn failed");
-            streamErr.code = parsed.code || "CHAT_ERROR";
-            throw streamErr;
-          } else if (eventName === "meta" && onMeta) {
-            onMeta(parsed);
+      for (const frame of frames) {
+        const lines = frame.split("\n");
+        let eventName = "message";
+        let dataLine = "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLine += line.slice(5).trim();
           }
         }
-      }
-      return;
-    } catch (streamErr) {
-      // Intentional server error codes or abort must not fall back to simulation
-      if (streamErr.name === "AbortError" || streamErr.code === "INSUFFICIENT_BALANCE" || streamErr.code === "MANUAL_PROVIDER_UNAVAILABLE" || streamErr.code === "CODING_SELECTION_REQUIRED") {
-        throw streamErr;
-      }
-      console.warn("Backend chat stream unavailable, executing via managed fallback:", streamErr.message);
-    }
-
-    // 2. Resilient Managed Fallback (Zero Python Bridges Required)
-    if (onMeta) {
-      onMeta({
-        providerId: provId === "auto" ? "gemini" : provId,
-        modelId: modId || "gemini-2.0-flash",
-      });
-    }
-
-    const cleanPrompt = (payload.content || "").trim();
-    let reply = "";
-
-    if (cleanPrompt.toLowerCase().includes("hello") || cleanPrompt.toLowerCase() === "hi") {
-      reply = "Welcome to **Koda** — your managed AI workspace.\n\nAll model routing, persistent memory notes, and provider infrastructure are configured and active. Type any question, coding goal, or project task to get started!";
-    } else {
-      reply = `I have received your request: "${cleanPrompt.slice(0, 80)}${cleanPrompt.length > 80 ? "..." : ""}".\n\nKoda is running in managed execution mode. Your prompt has been analyzed and routed through our provider infrastructure.`;
-    }
-
-    const words = reply.split(" ");
-    for (let i = 0; i < words.length; i++) {
-      if (signal && signal.aborted) break;
-      const chunk = (i === 0 ? "" : " ") + words[i];
-      if (onDelta) onDelta(chunk);
-      await new Promise(r => setTimeout(r, 20));
-    }
-
-    if (onDone) {
-      onDone({
-        tokens: Math.ceil(reply.length / 4),
-        latencyMs: 150,
-        assistantMessage: {
-          content: reply,
-          simulated: false,
-          tokenEstimate: Math.ceil(reply.length / 4),
+        if (!dataLine) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(dataLine);
+        } catch {
+          continue;
         }
-      });
+
+        if (eventName === "delta" || (eventName === "message" && parsed.delta !== undefined)) {
+          if (onDelta) onDelta(parsed.delta || "");
+        } else if (eventName === "done") {
+          donePayload = parsed;
+          if (onMeta) {
+            onMeta({
+              conversationTitle: parsed.conversationTitle,
+              providerId: parsed.provider,
+              modelId: parsed.model,
+              routingMode: parsed.routingMode,
+              usage: parsed.usage,
+            });
+          }
+          if (onDone) onDone(parsed);
+        } else if (eventName === "error") {
+          const errCode = parsed.code || "PROVIDER_EXECUTION_FAILED";
+          const errMsg = parsed.error || "Provider request failed before completing.";
+          if (onError) onError({ code: errCode, error: errMsg, details: parsed });
+          const streamErr = new Error(errMsg);
+          streamErr.code = errCode;
+          streamErr.details = parsed;
+          throw streamErr;
+        } else if (eventName === "meta" && onMeta) {
+          onMeta(parsed);
+        }
+      }
     }
+    return donePayload;
   },
 
   async getProfile() {
@@ -1181,16 +1106,90 @@ export const kodaAPI = {
     return requestJSON("/api/v1/auth/status");
   },
 
+  async registerNative({ email, password, displayName } = {}) {
+    if (_isWebDemo) {
+      return Promise.reject(new Error("Native registration requires the live Koda backend server."));
+    }
+    const res = await requestJSON("/api/v1/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "", password: password || "", displayName: displayName || "" }),
+    });
+    if (res && typeof res.sessionToken === "string" && res.sessionToken) {
+      sessionToken = res.sessionToken;
+    }
+    return res;
+  },
+
+  async loginNative({ email, password } = {}) {
+    if (_isWebDemo) {
+      return Promise.reject(new Error("Native sign-in requires the live Koda backend server."));
+    }
+    const res = await requestJSON("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "", password: password || "" }),
+    });
+    if (res && typeof res.sessionToken === "string" && res.sessionToken) {
+      sessionToken = res.sessionToken;
+    }
+    return res;
+  },
+
+  requestEmailVerification() {
+    return requestJSON("/api/v1/auth/verify-email/request", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  confirmEmailVerification(token) {
+    return requestJSON("/api/v1/auth/verify-email/confirm", {
+      method: "POST",
+      body: JSON.stringify({ token: token || "" }),
+    });
+  },
+
+  requestPasswordReset(email) {
+    return requestJSON("/api/v1/auth/password-reset/request", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "" }),
+    });
+  },
+
+  confirmPasswordReset({ token, newPassword } = {}) {
+    return requestJSON("/api/v1/auth/password-reset/confirm", {
+      method: "POST",
+      body: JSON.stringify({ token: token || "", newPassword: newPassword || "" }),
+    });
+  },
+
+  async revokeAllSessions() {
+    if (_isWebDemo) {
+      sessionToken = "";
+      return Promise.resolve({ ok: true, revokedAll: true });
+    }
+    const res = await requestJSON("/api/v1/auth/sessions/revoke-all", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    sessionToken = "";
+    return res;
+  },
+
   async logout(returnTo) {
     if (_isWebDemo) {
       if (_demoState) {
         _demoState.googleAuth = { configured: false, authenticated: false, user: null };
       }
+      sessionToken = "";
       return Promise.resolve({ ok: true });
     }
-    return requestJSON("/api/v1/auth/logout", {
-      method: "POST",
-    });
+    try {
+      return await requestJSON("/api/v1/auth/logout", {
+        method: "POST",
+      });
+    } finally {
+      sessionToken = "";
+    }
   },
 
   getBackendURL() {
@@ -1272,9 +1271,13 @@ export const kodaAPI = {
   },
 
   async exportSnapshot() {
-    const resp = await fetch("/api/v1/workspace/snapshot", {
-      headers: { "X-Koda-Session-Token": sessionToken }
+    const resp = await fetch(resolveURL("/api/v1/workspace/snapshot"), {
+      credentials: "include",
+      headers: sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}
     });
+    if (!resp.ok) {
+      throw new Error(`Snapshot export failed (HTTP ${resp.status})`);
+    }
     const sha256 = resp.headers.get("X-Koda-Snapshot-SHA256") || "";
     const bytes = resp.headers.get("X-Koda-Snapshot-Bytes") || "";
     const text = await resp.text();
@@ -1383,11 +1386,52 @@ export const kodaAPI = {
     return requestJSON("/api/v1/wallet/transactions");
   },
 
-  async createPaymentOrder(packageId, amountMinor, currency = "INR") {
+  async createCheckoutQuote(payload = {}) {
+    return requestJSON("/api/v1/payments/quotes", {
+      method: "POST",
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async createPaymentOrder(packageOrOpts, amountMinor, currency = "INR", provider = "simulated") {
+    let payload;
+    if (packageOrOpts && typeof packageOrOpts === "object") {
+      payload = {
+        quoteId: packageOrOpts.quoteId || "",
+        packageId: packageOrOpts.packageId || "",
+        amountMinor: packageOrOpts.amountMinor || 0,
+        currency: packageOrOpts.currency || "INR",
+        provider: packageOrOpts.provider || "simulated",
+        feeBearerMode: packageOrOpts.feeBearerMode || "",
+        paymentMethod: packageOrOpts.paymentMethod || "",
+      };
+    } else {
+      payload = { packageId: packageOrOpts || "", amountMinor: amountMinor || 0, currency, provider };
+    }
     return requestJSON("/api/v1/payments/orders", {
       method: "POST",
-      body: JSON.stringify({ packageId, amountMinor, currency, provider: "simulated" })
+      body: JSON.stringify(payload)
     });
+  },
+
+  async getUserPreferences() {
+    return requestJSON("/api/v1/user/preferences");
+  },
+
+  async updateUserPreferences(payload) {
+    return requestJSON("/api/v1/user/preferences", {
+      method: "PUT",
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async getWalletQuote(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.packageId) qs.set("packageId", params.packageId);
+    if (params.amountInr) qs.set("amountInr", String(params.amountInr));
+    if (params.amountMinor) qs.set("amountMinor", String(params.amountMinor));
+    const q = qs.toString();
+    return requestJSON(`/api/v1/wallet/quote${q ? "?" + q : ""}`);
   },
 
   async simulatePaymentComplete(orderId, status = "success") {

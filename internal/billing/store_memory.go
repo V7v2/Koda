@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -44,6 +45,15 @@ type MemoryRepository struct {
 	resolutions       map[string]resResolution      // reserveTxID -> resResolution
 	topupRefs         map[string]string             // referenceID -> txID (scoped to TxTopUp)
 	reserveRefs       map[string]string             // referenceID -> txID (scoped to TxReserve)
+	goodwillRefs      map[string]string             // referenceID -> txID (scoped to TxGoodwillCredit)
+	reversalRefs      map[string]string             // referenceID -> txID (scoped to TxReversal)
+	refundRefs        map[string]string             // refundRefID -> paymentID
+	disputeRefs       map[string]string             // disputeRefID -> paymentID
+	feeRules          map[string]FeeRuleSet         // ruleVersion -> FeeRuleSet
+	fxSnapshots       map[string]*FXSnapshot        // id -> FXSnapshot
+	quotes            map[string]*CheckoutQuote     // id -> CheckoutQuote
+	ledgerEntries     []LedgerEntry                 // append-only immutable ledger
+	ledgerIdemKeys    map[string]bool               // idempotencyKey -> true
 	attempts          map[string]*ProviderAttempt   // attemptID -> ProviderAttempt
 	attemptsByRes     map[string]string             // reservationID -> attemptID
 	userAttempts      map[string][]string           // userID -> []attemptID
@@ -64,10 +74,37 @@ func NewMemoryRepository() *MemoryRepository {
 		resolutions:       make(map[string]resResolution),
 		topupRefs:         make(map[string]string),
 		reserveRefs:       make(map[string]string),
+		goodwillRefs:      make(map[string]string),
+		reversalRefs:      make(map[string]string),
+		refundRefs:        make(map[string]string),
+		disputeRefs:       make(map[string]string),
+		feeRules:          make(map[string]FeeRuleSet),
+		fxSnapshots:       make(map[string]*FXSnapshot),
+		quotes:            make(map[string]*CheckoutQuote),
+		ledgerIdemKeys:    make(map[string]bool),
 		attempts:          make(map[string]*ProviderAttempt),
 		attemptsByRes:     make(map[string]string),
 		userAttempts:      make(map[string][]string),
 	}
+}
+
+func (m *MemoryRepository) appendLedgerLocked(entry LedgerEntry) {
+	if entry.ID == "" {
+		entry.ID = generateID("led")
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = time.Now().UTC()
+	}
+	if entry.IdempotencyKey != "" {
+		if m.ledgerIdemKeys == nil {
+			m.ledgerIdemKeys = make(map[string]bool)
+		}
+		if m.ledgerIdemKeys[entry.IdempotencyKey] {
+			return
+		}
+		m.ledgerIdemKeys[entry.IdempotencyKey] = true
+	}
+	m.ledgerEntries = append(m.ledgerEntries, entry)
 }
 
 func (m *MemoryRepository) GetOrCreateWallet(ctx context.Context, userID string) (*Wallet, error) {
@@ -86,7 +123,7 @@ func (m *MemoryRepository) GetOrCreateWallet(ctx context.Context, userID string)
 			UserID:          userID,
 			Balance:         0,
 			ReservedBalance: 0,
-			Currency:        "CREDITS",
+			Currency:        WalletUnitMicroPaise,
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
@@ -146,7 +183,7 @@ func (m *MemoryRepository) ReserveCredits(ctx context.Context, userID string, am
 			UserID:          userID,
 			Balance:         0,
 			ReservedBalance: 0,
-			Currency:        "CREDITS",
+			Currency:        WalletUnitMicroPaise,
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
@@ -154,6 +191,9 @@ func (m *MemoryRepository) ReserveCredits(ctx context.Context, userID string, am
 	}
 
 	avail := w.Balance - w.ReservedBalance
+	if w.DisputeFrozen {
+		return nil, ErrWalletDisputeFrozen
+	}
 	if avail < amount {
 		return nil, ErrInsufficientBalance
 	}
@@ -187,6 +227,18 @@ func (m *MemoryRepository) ReserveCredits(ctx context.Context, userID string, am
 	if cleanedRef != "" {
 		m.reserveRefs[cleanedRef] = tx.ID
 	}
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerWalletReserved,
+		AccountBucket:  "RESERVED_HOLD",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    tx.ID,
+		IdempotencyKey: "reserve:" + tx.ID,
+		CreatedAt:      now,
+	})
 
 	txCopy := *tx
 	return &txCopy, nil
@@ -307,6 +359,18 @@ func (m *MemoryRepository) SettleReservation(ctx context.Context, userID string,
 		released:     released,
 		userID:       userID,
 	}
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerUsageConsumed,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         -collected,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "capture:" + reserveTxID,
+		CreatedAt:      now,
+	})
 
 	txCopy := *tx
 	return &txCopy, nil
@@ -382,6 +446,18 @@ func (m *MemoryRepository) ReleaseReservation(ctx context.Context, userID string
 		released:     reservedAmt,
 		userID:       userID,
 	}
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerReservationReleased,
+		AccountBucket:  "RESERVED_HOLD",
+		Amount:         -reservedAmt,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "release:" + reserveTxID,
+		CreatedAt:      now,
+	})
 
 	txCopy := *tx
 	return &txCopy, nil
@@ -439,7 +515,7 @@ func (m *MemoryRepository) TopUpWallet(ctx context.Context, userID string, amoun
 			UserID:          userID,
 			Balance:         0,
 			ReservedBalance: 0,
-			Currency:        "CREDITS",
+			Currency:        WalletUnitMicroPaise,
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
@@ -473,12 +549,25 @@ func (m *MemoryRepository) TopUpWallet(ctx context.Context, userID string, amoun
 	if cleanedRef != "" {
 		m.topupRefs[cleanedRef] = tx.ID
 	}
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerWalletCredited,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "wallet_credit:" + tx.ID,
+		Metadata:       metadata,
+		CreatedAt:      now,
+	})
 
 	txCopy := *tx
 	return &txCopy, nil
 }
 
-func (m *MemoryRepository) RefundWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
+func (m *MemoryRepository) GrantGoodwillCredit(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
 	if amount <= 0 {
 		return nil, ErrInvalidAmount
 	}
@@ -486,12 +575,25 @@ func (m *MemoryRepository) RefundWallet(ctx context.Context, userID string, amou
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	cleanedRef := strings.TrimSpace(refID)
+	if cleanedRef != "" {
+		if prevTxID, exists := m.goodwillRefs[cleanedRef]; exists {
+			if prevTx, found := m.transactions[prevTxID]; found {
+				if prevTx.UserID == userID && prevTx.Amount == amount {
+					txCopy := *prevTx
+					return &txCopy, nil
+				}
+				return nil, fmt.Errorf("%w: goodwill reference %q already used for user %q with amount %d",
+					ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+			}
+		}
+	}
+
 	w, ok := m.wallets[userID]
 	if !ok {
 		return nil, ErrWalletNotFound
 	}
 
-	// Safe Arithmetic: overflow check
 	if w.Balance > math.MaxInt64-amount {
 		return nil, ErrBalanceOverflow
 	}
@@ -501,20 +603,119 @@ func (m *MemoryRepository) RefundWallet(ctx context.Context, userID string, amou
 	w.UpdatedAt = now
 
 	tx := &WalletTransaction{
-		ID:              generateID("tx_ref"),
+		ID:              generateID("tx_gw"),
 		UserID:          userID,
 		WalletID:        w.ID,
-		TransactionType: TxRefund,
+		TransactionType: TxGoodwillCredit,
 		Amount:          amount,
 		BalanceAfter:    w.Balance,
 		ReservedAfter:   w.ReservedBalance,
 		ReferenceID:     refID,
 		Description:     desc,
-		CreatedAt:       now,
+		Metadata: map[string]any{
+			"kind":             "goodwill_credit",
+			"notPaymentRefund": true,
+		},
+		CreatedAt: now,
 	}
 
 	m.transactions[tx.ID] = tx
 	m.userTxMap[userID] = append(m.userTxMap[userID], tx.ID)
+	if cleanedRef != "" {
+		if m.goodwillRefs == nil {
+			m.goodwillRefs = make(map[string]string)
+		}
+		m.goodwillRefs[cleanedRef] = tx.ID
+	}
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerGoodwillCredit,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "goodwill:" + tx.ID,
+		Metadata:       tx.Metadata,
+		CreatedAt:      now,
+	})
+
+	txCopy := *tx
+	return &txCopy, nil
+}
+
+func (m *MemoryRepository) ReverseWalletCredit(ctx context.Context, userID string, amount int64, targetRefID, refID, desc string) (*WalletTransaction, error) {
+	if amount <= 0 {
+		return nil, ErrInvalidAmount
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	cleanedRef := strings.TrimSpace(refID)
+	if cleanedRef != "" {
+		if prevTxID, exists := m.reversalRefs[cleanedRef]; exists {
+			if prevTx, found := m.transactions[prevTxID]; found {
+				if prevTx.UserID == userID && prevTx.Amount == -amount {
+					txCopy := *prevTx
+					return &txCopy, nil
+				}
+				return nil, fmt.Errorf("%w: reversal reference %q already used for user %q with amount %d",
+					ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+			}
+		}
+	}
+
+	w, ok := m.wallets[userID]
+	if !ok {
+		return nil, ErrWalletNotFound
+	}
+	if w.AvailableBalance() < amount {
+		return nil, ErrInsufficientBalance
+	}
+
+	now := time.Now().UTC()
+	w.Balance -= amount
+	w.UpdatedAt = now
+
+	tx := &WalletTransaction{
+		ID:              generateID("tx_rev"),
+		UserID:          userID,
+		WalletID:        w.ID,
+		TransactionType: TxReversal,
+		Amount:          -amount,
+		BalanceAfter:    w.Balance,
+		ReservedAfter:   w.ReservedBalance,
+		ReferenceID:     refID,
+		Description:     desc,
+		Metadata: map[string]any{
+			"targetReferenceId": targetRefID,
+		},
+		CreatedAt: now,
+	}
+
+	m.transactions[tx.ID] = tx
+	m.userTxMap[userID] = append(m.userTxMap[userID], tx.ID)
+	if cleanedRef != "" {
+		if m.reversalRefs == nil {
+			m.reversalRefs = make(map[string]string)
+		}
+		m.reversalRefs[cleanedRef] = tx.ID
+	}
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerWalletReversal,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         -amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "reversal:" + tx.ID,
+		Metadata:       tx.Metadata,
+		CreatedAt:      now,
+	})
 
 	txCopy := *tx
 	return &txCopy, nil
@@ -569,9 +770,356 @@ func (m *MemoryRepository) AdjustWallet(ctx context.Context, userID string, amou
 
 	m.transactions[tx.ID] = tx
 	m.userTxMap[userID] = append(m.userTxMap[userID], tx.ID)
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerAdminAdjustment,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "adjust:" + tx.ID,
+		CreatedAt:      now,
+	})
 
 	txCopy := *tx
 	return &txCopy, nil
+}
+
+func (m *MemoryRepository) SaveFXSnapshot(ctx context.Context, snap *FXSnapshot) error {
+	if snap == nil || strings.TrimSpace(snap.ID) == "" || snap.BaseRateMicroPaisePerUSD <= 0 || snap.EffectiveRateMicroPaiseUSD <= 0 || strings.TrimSpace(snap.RateSource) == "" {
+		return ErrInvalidFXSnapshot
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fxSnapshots == nil {
+		m.fxSnapshots = make(map[string]*FXSnapshot)
+	}
+	cp := *snap
+	if cp.EffectiveAt.IsZero() {
+		cp.EffectiveAt = cp.ObservedAt
+	}
+	m.fxSnapshots[snap.ID] = &cp
+	return nil
+}
+
+func (m *MemoryRepository) GetFXSnapshot(ctx context.Context, id string) (*FXSnapshot, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.fxSnapshots[id]
+	if !ok {
+		return nil, ErrInvalidFXSnapshot
+	}
+	cp := *s
+	return &cp, nil
+}
+
+func (m *MemoryRepository) ListFXSnapshots(ctx context.Context, limit int) ([]FXSnapshot, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]FXSnapshot, 0, len(m.fxSnapshots))
+	for _, s := range m.fxSnapshots {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].EffectiveAt.Equal(out[j].EffectiveAt) {
+			return out[i].EffectiveAt.After(out[j].EffectiveAt)
+		}
+		return out[i].ObservedAt.After(out[j].ObservedAt)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *MemoryRepository) GetActiveFXSnapshot(ctx context.Context, now time.Time) (*FXSnapshot, error) {
+	snaps, err := m.ListFXSnapshots(ctx, 100)
+	if err != nil {
+		return nil, err
+	}
+	return SelectLatestValidFXSnapshot(snaps, now, DefaultMaxFXAge)
+}
+
+func (m *MemoryRepository) SaveCheckoutQuote(ctx context.Context, quote *CheckoutQuote) error {
+	if quote == nil || strings.TrimSpace(quote.ID) == "" {
+		return ErrQuoteNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.quotes == nil {
+		m.quotes = make(map[string]*CheckoutQuote)
+	}
+	cp := *quote
+	if quote.FXSnapshot != nil {
+		fxCp := *quote.FXSnapshot
+		cp.FXSnapshot = &fxCp
+	}
+	m.quotes[quote.ID] = &cp
+	return nil
+}
+
+func (m *MemoryRepository) GetCheckoutQuote(ctx context.Context, quoteID string) (*CheckoutQuote, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	q, ok := m.quotes[quoteID]
+	if !ok {
+		return nil, ErrQuoteNotFound
+	}
+	cp := *q
+	if q.FXSnapshot != nil {
+		fxCp := *q.FXSnapshot
+		cp.FXSnapshot = &fxCp
+	}
+	return &cp, nil
+}
+
+func (m *MemoryRepository) ConsumeCheckoutQuote(ctx context.Context, quoteID, orderID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q, ok := m.quotes[quoteID]
+	if !ok {
+		return ErrQuoteNotFound
+	}
+	if !q.Available {
+		return ErrQuoteUnavailable
+	}
+	if q.IsExpired(time.Now().UTC()) {
+		return ErrQuoteExpired
+	}
+	if q.ConsumedOrderID != "" {
+		return ErrQuoteAlreadyConsumed
+	}
+	q.ConsumedOrderID = orderID
+	return nil
+}
+
+func (m *MemoryRepository) AppendLedgerEntries(ctx context.Context, entries []LedgerEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range entries {
+		m.appendLedgerLocked(entry)
+	}
+	return nil
+}
+
+func (m *MemoryRepository) ListLedgerEntries(ctx context.Context, userID string, limit int) ([]LedgerEntry, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var results []LedgerEntry
+	for _, e := range m.ledgerEntries {
+		if userID == "" || e.UserID == userID {
+			results = append(results, e)
+		}
+	}
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].CreatedAt.After(results[j].CreatedAt)
+	})
+	if limit > 0 && len(results) > limit {
+		results = results[:limit]
+	}
+	if results == nil {
+		return []LedgerEntry{}, nil
+	}
+	return results, nil
+}
+
+func (m *MemoryRepository) RecordPaymentRefund(ctx context.Context, orderID, refundRefID string, refundPaise int64, reason string) (*Payment, *WalletTransaction, error) {
+	if refundPaise <= 0 {
+		return nil, nil, ErrInvalidAmount
+	}
+	cleanRef := strings.TrimSpace(refundRefID)
+	if cleanRef == "" {
+		return nil, nil, errors.New("refundRefID is required for idempotent refund accounting")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if prevOrderID, exists := m.refundRefs[cleanRef]; exists {
+		p, err := m.resolvePaymentLocked(prevOrderID)
+		if err != nil {
+			return nil, nil, err
+		}
+		pCopy := *p
+		return &pCopy, nil, nil
+	}
+
+	p, err := m.resolvePaymentLocked(orderID)
+	if err != nil {
+		return nil, nil, err
+	}
+	normCurr := NormalizePaymentStatus(p.Status)
+	if normCurr != PaymentStatusSucceeded && normCurr != PaymentStatusDisputed {
+		return nil, nil, ErrInvalidPaymentTransition
+	}
+	if refundPaise > p.AmountMinor {
+		return nil, nil, ErrInvalidAmount
+	}
+
+	w, ok := m.wallets[p.UserID]
+	if !ok {
+		return nil, nil, ErrWalletNotFound
+	}
+
+	refundMicro, err := PaiseToMicroPaise(refundPaise)
+	if err != nil {
+		return nil, nil, err
+	}
+	if refundMicro > p.CreditsGranted && p.CreditsGranted > 0 {
+		// Cap clawback at allocated AI wallet value when gross payment included pass-through PG fees
+		refundMicro = p.CreditsGranted
+	}
+
+	avail := w.AvailableBalance()
+	clawback := refundMicro
+	var shortfall int64
+	if clawback > avail {
+		clawback = avail
+		shortfall = refundMicro - clawback
+	}
+
+	now := time.Now().UTC()
+	w.Balance -= clawback
+	if shortfall > 0 {
+		w.DisputeFrozen = true
+		w.DisputeReason = fmt.Sprintf("Refund shortfall %s micro-paise on order %s: %s", FormatMicroPaiseINR(shortfall), p.ID, reason)
+	}
+	w.UpdatedAt = now
+
+	var txCopy *WalletTransaction
+	if clawback > 0 {
+		tx := &WalletTransaction{
+			ID:              generateID("tx_rfd"),
+			UserID:          p.UserID,
+			WalletID:        w.ID,
+			TransactionType: TxRefund,
+			Amount:          -clawback,
+			BalanceAfter:    w.Balance,
+			ReservedAfter:   w.ReservedBalance,
+			ReferenceID:     cleanRef,
+			Description:     reason,
+			Metadata: map[string]any{
+				"orderId":          p.ID,
+				"refundPaise":      refundPaise,
+				"shortfallMicro":   shortfall,
+				"accountingReversal": true,
+			},
+			CreatedAt: now,
+		}
+		m.transactions[tx.ID] = tx
+		m.userTxMap[p.UserID] = append(m.userTxMap[p.UserID], tx.ID)
+		c := *tx
+		txCopy = &c
+	}
+
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         p.UserID,
+		WalletID:       w.ID,
+		PaymentID:      p.ID,
+		OrderID:        p.ProviderOrderID,
+		EventType:      LedgerPaymentRefunded,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         -clawback,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    cleanRef,
+		IdempotencyKey: "pay_refund:" + cleanRef,
+		Metadata: map[string]any{
+			"refundPaise":    refundPaise,
+			"shortfallMicro": shortfall,
+			"reason":         reason,
+		},
+		CreatedAt: now,
+	})
+	if shortfall > 0 {
+		m.appendLedgerLocked(LedgerEntry{
+			UserID:         p.UserID,
+			WalletID:       w.ID,
+			PaymentID:      p.ID,
+			OrderID:        p.ProviderOrderID,
+			EventType:      LedgerPaymentRefunded,
+			AccountBucket:  "REFUND_SHORTFALL_RECEIVABLE",
+			Amount:         shortfall,
+			Unit:           WalletUnitMicroPaise,
+			Currency:       CurrencyINR,
+			ReferenceID:    cleanRef,
+			IdempotencyKey: "pay_refund_shortfall:" + cleanRef,
+			CreatedAt:      now,
+		})
+	}
+
+	p.Status = PaymentStatusRefunded
+	p.UpdatedAt = now
+	if m.refundRefs == nil {
+		m.refundRefs = make(map[string]string)
+	}
+	m.refundRefs[cleanRef] = p.ID
+	pCopy := *p
+	return &pCopy, txCopy, nil
+}
+
+func (m *MemoryRepository) RecordPaymentDispute(ctx context.Context, orderID, disputeRefID, reason string) (*Payment, error) {
+	cleanRef := strings.TrimSpace(disputeRefID)
+	if cleanRef == "" {
+		return nil, errors.New("disputeRefID is required")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if prevOrderID, exists := m.disputeRefs[cleanRef]; exists {
+		p, err := m.resolvePaymentLocked(prevOrderID)
+		if err != nil {
+			return nil, err
+		}
+		pCopy := *p
+		return &pCopy, nil
+	}
+
+	p, err := m.resolvePaymentLocked(orderID)
+	if err != nil {
+		return nil, err
+	}
+	normCurr := NormalizePaymentStatus(p.Status)
+	if normCurr != PaymentStatusSucceeded {
+		return nil, ErrInvalidPaymentTransition
+	}
+
+	now := time.Now().UTC()
+	if w, ok := m.wallets[p.UserID]; ok {
+		w.DisputeFrozen = true
+		w.DisputeReason = reason
+		w.UpdatedAt = now
+	}
+
+	p.Status = PaymentStatusDisputed
+	p.UpdatedAt = now
+	if m.disputeRefs == nil {
+		m.disputeRefs = make(map[string]string)
+	}
+	m.disputeRefs[cleanRef] = p.ID
+
+	m.appendLedgerLocked(LedgerEntry{
+		UserID:         p.UserID,
+		PaymentID:      p.ID,
+		OrderID:        p.ProviderOrderID,
+		EventType:      LedgerPaymentDisputed,
+		AccountBucket:  "PAYMENT_DISPUTE_HOLD",
+		Amount:         p.AmountMinor,
+		Unit:           "PAISE",
+		Currency:       CurrencyINR,
+		ReferenceID:    cleanRef,
+		IdempotencyKey: "pay_dispute:" + cleanRef,
+		Metadata: map[string]any{
+			"reason": reason,
+		},
+		CreatedAt: now,
+	})
+
+	pCopy := *p
+	return &pCopy, nil
 }
 
 func (m *MemoryRepository) ListTransactions(ctx context.Context, userID string, limit int) ([]WalletTransaction, error) {
@@ -1136,4 +1684,38 @@ func (m *MemoryRepository) ListAttempts(ctx context.Context, userID string, limi
 		result[i] = *cloneProviderAttempt(att)
 	}
 	return result, nil
+}
+
+func (m *MemoryRepository) SaveFeeRule(ctx context.Context, rule FeeRuleSet) error {
+	if err := ValidateFeeRule(rule); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.feeRules == nil {
+		m.feeRules = make(map[string]FeeRuleSet)
+	}
+	if strings.TrimSpace(rule.PaymentMethod) == "" {
+		rule.PaymentMethod = "default"
+	}
+	if rule.EffectiveFrom.IsZero() {
+		rule.EffectiveFrom = time.Now().UTC()
+	} else {
+		rule.EffectiveFrom = rule.EffectiveFrom.UTC()
+	}
+	m.feeRules[rule.RuleVersion] = rule
+	return nil
+}
+
+func (m *MemoryRepository) ListFeeRules(ctx context.Context) ([]FeeRuleSet, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]FeeRuleSet, 0, len(m.feeRules))
+	for _, r := range m.feeRules {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].EffectiveFrom.Before(out[j].EffectiveFrom)
+	})
+	return out, nil
 }

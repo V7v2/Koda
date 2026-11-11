@@ -234,6 +234,46 @@ func (cr *CapabilityRegistry) registerDefaults() {
 			Tags:             []string{"coding", "cost_effective"},
 		},
 
+		// 5b. Meta Llama via Groq (Ultra-fast, reliable open-weights inference)
+		{
+			ProviderID:       "meta",
+			ModelID:          "llama-3.3-70b-versatile",
+			DisplayName:      "Meta Llama 3.3 70B",
+			CodingScore:      91,
+			ResearchScore:    88,
+			ReasoningScore:   92,
+			DesignScore:      84,
+			VisionSupport:    false,
+			ToolCallSupport:  true,
+			StreamingSupport: true,
+			ContextLimit:     128000,
+			MaxOutput:        8192,
+			InputCostPerM:    590,
+			OutputCostPerM:   790,
+			Available:        true,
+			ReliabilityScore: 0.98,
+			Tags:             []string{"versatile", "coding", "reasoning", "fast"},
+		},
+		{
+			ProviderID:       "meta",
+			ModelID:          "llama-3.1-8b-instant",
+			DisplayName:      "Meta Llama 3.1 8B",
+			CodingScore:      78,
+			ResearchScore:    76,
+			ReasoningScore:   79,
+			DesignScore:      72,
+			VisionSupport:    false,
+			ToolCallSupport:  true,
+			StreamingSupport: true,
+			ContextLimit:     128000,
+			MaxOutput:        8192,
+			InputCostPerM:    50,
+			OutputCostPerM:   80,
+			Available:        true,
+			ReliabilityScore: 0.99,
+			Tags:             []string{"instant", "lightweight", "cost_effective"},
+		},
+
 		// 6. Diagnostic Sandbox (Zero-Cost Local Baseline)
 		{
 			ProviderID:       "sandbox",
@@ -399,6 +439,11 @@ func (ar *AutonomousRouter) suggestAlternatives(intent TaskIntent) []string {
 // SelectModel evaluates intent, complexity, and available models to make an explainable decision.
 // In Manual Mode, it never silently reroutes or selects a fallback; it returns an explicit error.
 func (ar *AutonomousRouter) SelectModel(ctx context.Context, intent TaskIntent, complexity ComplexityLevel, requestedMode OperatingMode, manualProvider, manualModel string) (RoutingDecision, error) {
+	return ar.SelectModelWithFilter(ctx, intent, complexity, requestedMode, manualProvider, manualModel, nil)
+}
+
+// SelectModelWithFilter selects a model while enforcing an optional eligibility filter (credentials, user preferences, wallet affordability).
+func (ar *AutonomousRouter) SelectModelWithFilter(ctx context.Context, intent TaskIntent, complexity ComplexityLevel, requestedMode OperatingMode, manualProvider, manualModel string, isAllowed func(providerID, modelID string) bool) (RoutingDecision, error) {
 	// 1. Manual Mode Override: User explicitly chose a provider and model
 	if requestedMode == ModeManual {
 		if manualProvider == "" || manualModel == "" {
@@ -462,6 +507,9 @@ func (ar *AutonomousRouter) SelectModel(ctx context.Context, intent TaskIntent, 
 
 	for _, m := range all {
 		if !m.Available || !ar.registry.IsProviderHealthy(m.ProviderID) {
+			continue
+		}
+		if isAllowed != nil && !isAllowed(m.ProviderID, m.ModelID) {
 			continue
 		}
 		// Calculate fit score for this intent

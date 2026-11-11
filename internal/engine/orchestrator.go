@@ -336,6 +336,10 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 	task.Status = StatusExecuting
 	task.UpdatedAt = time.Now().UTC()
 	_ = o.repo.SaveTask(taskCtx, task)
+	stageCount := len(task.Stages)
+	taskIDVal := task.ID
+	taskGoal := task.Goal
+	taskUserID := task.UserID
 	o.mu.Unlock()
 
 	defer func() {
@@ -347,18 +351,18 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 	o.emitEvent(EngineEvent{
 		EventID:   generateToken("evt"),
 		Type:      "task.started",
-		TaskID:    task.ID,
-		Message:   fmt.Sprintf("Autonomous execution started for goal: %q", task.Goal),
+		TaskID:    taskIDVal,
+		Message:   fmt.Sprintf("Autonomous execution started for goal: %q", taskGoal),
 		Timestamp: time.Now().UTC(),
 	})
 
-	defer o.policy.ClearTaskHistory(task.ID)
+	defer o.policy.ClearTaskHistory(taskIDVal)
 
 	var cumulativeOutput strings.Builder
 	stepCount := int64(0)
 	handoffCount := int64(0)
 
-	for i := range task.Stages {
+	for i := 0; i < stageCount; i++ {
 		// Context cancellation check
 		if err := taskCtx.Err(); err != nil {
 			o.mu.Lock()
@@ -369,21 +373,19 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 			return err
 		}
 
-		o.mu.RLock()
+		stageNow := time.Now().UTC()
+		o.mu.Lock()
 		if task.Status == StatusCancelled {
-			o.mu.RUnlock()
+			o.mu.Unlock()
 			return errors.New("task execution cancelled")
 		}
-		o.mu.RUnlock()
-
 		stage := &task.Stages[i]
-		stageNow := time.Now().UTC()
-
-		o.mu.Lock()
 		task.CurrentStage = i + 1
 		stage.StartedAt = &stageNow
 		stage.Status = StatusExecuting
 		_ = o.repo.SaveTask(taskCtx, task)
+		stageSnap := *stage
+		totalCreditsSnap := task.TotalCredits
 		o.mu.Unlock()
 
 		if i > 0 {
@@ -391,7 +393,7 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 		}
 
 		// Policy validation
-		if err := o.policy.ValidateTaskProgress(task.TotalCredits, stepCount, handoffCount); err != nil {
+		if err := o.policy.ValidateTaskProgress(totalCreditsSnap, stepCount, handoffCount); err != nil {
 			o.mu.Lock()
 			stage.Status = StatusFailed
 			stage.ErrorNote = err.Error()
@@ -403,8 +405,8 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 			o.emitEvent(EngineEvent{
 				EventID:   generateToken("evt"),
 				Type:      "task.failed",
-				TaskID:    task.ID,
-				StageID:   stage.ID,
+				TaskID:    taskIDVal,
+				StageID:   stageSnap.ID,
 				Message:   fmt.Sprintf("Safety policy stopped execution: %v", err),
 				Timestamp: time.Now().UTC(),
 			})
@@ -414,18 +416,18 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 		o.emitEvent(EngineEvent{
 			EventID:   generateToken("evt"),
 			Type:      "stage.started",
-			TaskID:    task.ID,
-			StageID:   stage.ID,
-			Message:   fmt.Sprintf("Stage %d/%d: %s (Assigned to %s)", stage.StageNumber, len(task.Stages), stage.Title, stage.AssignedModel),
-			Payload:   stage,
+			TaskID:    taskIDVal,
+			StageID:   stageSnap.ID,
+			Message:   fmt.Sprintf("Stage %d/%d: %s (Assigned to %s)", stageSnap.StageNumber, stageCount, stageSnap.Title, stageSnap.AssignedModel),
+			Payload:   stageSnap,
 			Timestamp: time.Now().UTC(),
 		})
 
 		// Tool execution within stage if requested
 		var toolOutputs strings.Builder
-		for _, toolID := range stage.Tools {
+		for _, toolID := range stageSnap.Tools {
 			stepCount++
-			if err := o.policy.RecordActionAndCheckLoop(task.ID, toolID, stage.Description); err != nil {
+			if err := o.policy.RecordActionAndCheckLoop(taskIDVal, toolID, stageSnap.Description); err != nil {
 				o.mu.Lock()
 				stage.Status = StatusFailed
 				stage.ErrorNote = err.Error()
@@ -435,8 +437,8 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 				return err
 			}
 
-			args := map[string]any{"query": task.Goal, "description": stage.Description}
-			toolOut, pending, err := o.tools.ExecuteTool(taskCtx, task.ID, stage.ID, task.UserID, toolID, args)
+			args := map[string]any{"query": taskGoal, "description": stageSnap.Description}
+			toolOut, pending, err := o.tools.ExecuteTool(taskCtx, taskIDVal, stageSnap.ID, taskUserID, toolID, args)
 
 			if errors.Is(err, ErrApprovalRequired) && pending != nil {
 				o.mu.Lock()
@@ -449,8 +451,8 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 				o.emitEvent(EngineEvent{
 					EventID:   generateToken("evt"),
 					Type:      "approval.required",
-					TaskID:    task.ID,
-					StageID:   stage.ID,
+					TaskID:    taskIDVal,
+					StageID:   stageSnap.ID,
 					Message:   fmt.Sprintf("Approval required for action: %s", pending.ActionTitle),
 					Payload:   pending,
 					Timestamp: time.Now().UTC(),
@@ -459,7 +461,9 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 			}
 
 			if err != nil {
+				o.mu.Lock()
 				stage.ErrorNote = fmt.Sprintf("Tool %s error: %v", toolID, err)
+				o.mu.Unlock()
 			} else {
 				toolOutputs.WriteString(fmt.Sprintf("[%s output: %s]\n", toolID, toolOut))
 			}
@@ -467,7 +471,7 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 
 		// ── PHASE D: Billing Authorization Boundary ──
 		estTokens := int64(1500)
-		resID, reservedCredits, reserveErr := o.billing.AuthorizeAndReserve(taskCtx, task.UserID, stage.AssignedProvider, stage.AssignedModel, task.ID, estTokens)
+		resID, reservedCredits, reserveErr := o.billing.AuthorizeAndReserve(taskCtx, taskUserID, stageSnap.AssignedProvider, stageSnap.AssignedModel, taskIDVal, estTokens)
 		_ = reservedCredits
 		if reserveErr != nil {
 			o.mu.Lock()
@@ -481,8 +485,8 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 			o.emitEvent(EngineEvent{
 				EventID:   generateToken("evt"),
 				Type:      "task.failed",
-				TaskID:    task.ID,
-				StageID:   stage.ID,
+				TaskID:    taskIDVal,
+				StageID:   stageSnap.ID,
 				Message:   fmt.Sprintf("Execution blocked: %v", reserveErr),
 				Timestamp: time.Now().UTC(),
 			})
@@ -490,6 +494,7 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 		}
 
 		// ── PHASE C: Context Chaining & Real Provider Execution ──
+		o.mu.Lock()
 		var contextBuf strings.Builder
 		contextBuf.WriteString(fmt.Sprintf("Goal: %s\n", task.Goal))
 		if i > 0 {
@@ -502,17 +507,18 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 			contextBuf.WriteString("\n--- TOOL OUTPUTS ---\n")
 			contextBuf.WriteString(toolOutputs.String())
 		}
-
 		stage.InputContext = contextBuf.String()
+		stageCopy := *stage
+		o.mu.Unlock()
 
 		provReq := ProviderRequest{
-			ProviderID:   stage.AssignedProvider,
-			ModelID:      stage.AssignedModel,
-			SystemPrompt: fmt.Sprintf("You are an autonomous AI executing Stage %d of %d (%s) for the user's objective.", stage.StageNumber, len(task.Stages), stage.Title),
+			ProviderID:   stageCopy.AssignedProvider,
+			ModelID:      stageCopy.AssignedModel,
+			SystemPrompt: fmt.Sprintf("You are an autonomous AI executing Stage %d of %d (%s) for the user's objective.", stageCopy.StageNumber, stageCount, stageCopy.Title),
 			Messages: []domain.Message{
 				{
 					Role:      domain.RoleUser,
-					Content:   fmt.Sprintf("%s\n\nCurrent Stage Objective: %s\nPlease execute this stage thoroughly and produce a structured deliverable.", stage.InputContext, stage.Description),
+					Content:   fmt.Sprintf("%s\n\nCurrent Stage Objective: %s\nPlease execute this stage thoroughly and produce a structured deliverable.", stageCopy.InputContext, stageCopy.Description),
 					CreatedAt: time.Now().UTC(),
 				},
 			},
@@ -527,7 +533,9 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 
 		resp, err := o.providerAPI.ExecuteTurn(taskCtx, provReq)
 		if err != nil {
-			_ = o.billing.ReleaseReservation(taskCtx, task.UserID, resID, task.ID, "Stage execution failed")
+			relCtx, relCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = o.billing.ReleaseReservation(relCtx, taskUserID, resID, taskIDVal, "Stage execution failed")
+			relCancel()
 			o.mu.Lock()
 			stage.Status = StatusFailed
 			stage.ErrorNote = fmt.Sprintf("Provider turn failed: %v", err)
@@ -548,18 +556,20 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 		}
 
 		var actualCredits int64
-		if resp.Simulated || stage.AssignedProvider == "sandbox" || stage.AssignedProvider == "koda-sandbox" {
+		if resp.Simulated || stageCopy.AssignedProvider == "sandbox" || stageCopy.AssignedProvider == "koda-sandbox" {
 			actualCredits = 0
 		} else {
-			actualCredits, _ = o.billing.CalculateActualCharge(stage.AssignedProvider, stage.AssignedModel, resp.Usage.InputTokens, resp.Usage.OutputTokens, 0)
+			actualCredits, _ = o.billing.CalculateActualCharge(stageCopy.AssignedProvider, stageCopy.AssignedModel, resp.Usage.InputTokens, resp.Usage.OutputTokens, 0)
 		}
 
 		// Settle or release reservation based on actual cost
 		if resID != "" {
 			if actualCredits == 0 {
-				_ = o.billing.ReleaseReservation(taskCtx, task.UserID, resID, task.ID, fmt.Sprintf("Zero-charge release for stage %d", stage.StageNumber))
+				relCtx, relCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = o.billing.ReleaseReservation(relCtx, taskUserID, resID, taskIDVal, fmt.Sprintf("Zero-charge release for stage %d", stageCopy.StageNumber))
+				relCancel()
 			} else {
-				settleErr := o.billing.SettleReservation(taskCtx, task.UserID, resID, actualCredits, task.ID, fmt.Sprintf("Stage %d execution", stage.StageNumber))
+				settleErr := o.billing.SettleReservation(taskCtx, taskUserID, resID, actualCredits, taskIDVal, fmt.Sprintf("Stage %d execution", stageCopy.StageNumber))
 				if settleErr != nil {
 					o.mu.Lock()
 					stage.Status = StatusFailed
@@ -572,8 +582,8 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 					o.emitEvent(EngineEvent{
 						EventID:   generateToken("evt"),
 						Type:      "task.failed",
-						TaskID:    task.ID,
-						Message:   fmt.Sprintf("Stage %d settlement failed: %v", stage.StageNumber, settleErr),
+						TaskID:    taskIDVal,
+						Message:   fmt.Sprintf("Stage %d settlement failed: %v", stageCopy.StageNumber, settleErr),
 						Timestamp: time.Now().UTC(),
 					})
 					return fmt.Errorf("financial settlement failed: %w", settleErr)
@@ -581,7 +591,7 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 			}
 		}
 
-		_ = o.billing.RecordUsage(taskCtx, task.UserID, stage.AssignedProvider, stage.AssignedModel, task.ID, resp.Usage.InputTokens, resp.Usage.OutputTokens, actualCredits)
+		_ = o.billing.RecordUsage(taskCtx, taskUserID, stageCopy.AssignedProvider, stageCopy.AssignedModel, taskIDVal, resp.Usage.InputTokens, resp.Usage.OutputTokens, actualCredits)
 
 		compNow := time.Now().UTC()
 		o.mu.Lock()
@@ -595,25 +605,30 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 		task.TotalCredits += actualCredits
 		task.UpdatedAt = compNow
 		_ = o.repo.SaveTask(taskCtx, task)
+		completedStageCopy := *stage
 		o.mu.Unlock()
 
-		cumulativeOutput.WriteString(fmt.Sprintf("### Stage %d: %s\n%s\n\n", stage.StageNumber, stage.Title, resp.Content))
+		cumulativeOutput.WriteString(fmt.Sprintf("### Stage %d: %s\n%s\n\n", completedStageCopy.StageNumber, completedStageCopy.Title, resp.Content))
 
 		o.emitEvent(EngineEvent{
 			EventID:   generateToken("evt"),
 			Type:      "stage.completed",
-			TaskID:    task.ID,
-			StageID:   stage.ID,
-			Message:   fmt.Sprintf("Completed stage %d: %s", stage.StageNumber, stage.Title),
-			Payload:   stage,
+			TaskID:    taskIDVal,
+			StageID:   completedStageCopy.ID,
+			Message:   fmt.Sprintf("Completed stage %d: %s", completedStageCopy.StageNumber, completedStageCopy.Title),
+			Payload:   completedStageCopy,
 			Timestamp: time.Now().UTC(),
 		})
 	}
 
 	finalDeliverable := cumulativeOutput.String()
 
+	o.mu.RLock()
+	taskCopyForEval := cloneTask(task)
+	o.mu.RUnlock()
+
 	// ── PHASE C Requirement 7 & 8: Completion Evaluator Gate ──
-	passed, critique, evalErr := o.evaluator.EvaluateCompletion(taskCtx, task.Goal, task.Stages, finalDeliverable)
+	passed, critique, evalErr := o.evaluator.EvaluateCompletion(taskCtx, taskCopyForEval.Goal, taskCopyForEval.Stages, finalDeliverable)
 	taskDoneNow := time.Now().UTC()
 
 	o.mu.Lock()
@@ -632,7 +647,7 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 		o.emitEvent(EngineEvent{
 			EventID:   generateToken("evt"),
 			Type:      "task.failed",
-			TaskID:    task.ID,
+			TaskID:    taskIDVal,
 			Message:   fmt.Sprintf("Task deliverable did not meet completion criteria: %s", critique),
 			Timestamp: time.Now().UTC(),
 		})
@@ -641,15 +656,16 @@ func (o *Orchestrator) ExecuteTask(ctx context.Context, taskID string, onDelta f
 
 	task.Status = StatusCompleted
 	task.CompletedAt = &taskDoneNow
+	totalCreditsDone := task.TotalCredits
 	_ = o.repo.SaveTask(context.Background(), task)
 	o.mu.Unlock()
 
 	o.emitEvent(EngineEvent{
 		EventID:   generateToken("evt"),
 		Type:      "task.completed",
-		TaskID:    task.ID,
+		TaskID:    taskIDVal,
 		Message:   "Autonomous workflow successfully completed and verified all stages.",
-		Payload:   map[string]any{"finalOutput": task.FinalOutput, "totalCredits": task.TotalCredits},
+		Payload:   map[string]any{"finalOutput": finalDeliverable, "totalCredits": totalCreditsDone},
 		Timestamp: time.Now().UTC(),
 	})
 

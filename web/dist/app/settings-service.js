@@ -1,6 +1,6 @@
 // settings-service.js — Reactive settings management and live persistence for Koda
 
-import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js?v=20261107_v2";
+import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js?v=20261111_m16";
 
 function getStorageKey() {
   try {

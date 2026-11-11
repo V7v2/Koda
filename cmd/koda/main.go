@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,10 +15,13 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/lib/pq"
 	"kodadev.in/koda/internal/agent"
+	"kodadev.in/koda/internal/billing"
 	"kodadev.in/koda/internal/config"
 	"kodadev.in/koda/internal/mcp"
 	"kodadev.in/koda/internal/provider"
+	"kodadev.in/koda/internal/security"
 	"kodadev.in/koda/internal/server"
 	"kodadev.in/koda/internal/store"
 	"kodadev.in/koda/web"
@@ -34,10 +38,43 @@ func main() {
 	operatorTokenFlag := flag.String("operator-token", "", "Dedicated authorization token for administrative operator actions")
 	simFlag := flag.Bool("enable-simulated-payments", cfg.EnableSimulatedPayments, "Enable simulated payment orders in non-production")
 	mcpFlag := flag.Bool("mcp", false, "Run in Model Context Protocol (MCP 2024-11-05) stdio mode for Claude Desktop, Cursor, or Gemini CLI")
+	migrateFlag := flag.Bool("migrate", false, "Apply pending PostgreSQL schema migrations and exit")
 	flag.Parse()
 
+	if *migrateFlag {
+		dbURL := strings.TrimSpace(cfg.DatabaseURL)
+		if dbURL == "" {
+			dbURL = strings.TrimSpace(os.Getenv("POSTGRES_URL"))
+		}
+		if dbURL == "" {
+			fmt.Fprintln(os.Stderr, "migration aborted: DATABASE_URL or POSTGRES_URL is not configured")
+			os.Exit(1)
+		}
+		db, err := sql.Open("postgres", dbURL)
+		if err != nil {
+			safeErr, _ := security.RedactSecrets(err.Error())
+			fmt.Fprintf(os.Stderr, "migration failed to open postgresql: %s\n", safeErr)
+			os.Exit(1)
+		}
+		defer db.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		applied, err := billing.ApplyMigrations(ctx, db)
+		if err != nil {
+			safeErr, _ := security.RedactSecrets(err.Error())
+			fmt.Fprintf(os.Stderr, "migration failed: %s\n", safeErr)
+			os.Exit(1)
+		}
+		fmt.Printf("PostgreSQL migrations verified/applied successfully (%d newly applied)\n", len(applied))
+		return
+	}
+
 	if *simFlag {
-		cfg.EnableSimulatedPayments = true
+		if cfg.IsProduction() {
+			cfg.EnableSimulatedPayments = false
+		} else {
+			cfg.EnableSimulatedPayments = true
+		}
 	}
 
 	cfg.Host = *hostFlag
@@ -133,9 +170,17 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down Koda workspace daemon...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	srv.SetShuttingDown()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		logger.Error("graceful HTTP shutdown error", "error", err)
+	}
+	if err := srv.Close(); err != nil {
+		logger.Error("failed to close server resources", "error", err)
+	} else {
+		logger.Info("Koda workspace daemon stopped cleanly")
+	}
 }
 
 func statusLabel(configured bool, envVar string) string {

@@ -32,8 +32,17 @@ var (
 	ErrDuplicateReservationAssociation = errors.New("reservation is already associated with another attempt")
 	ErrConflictingSettlement           = errors.New("conflicting settlement parameters for attempt")
 	ErrCannotReleaseSubmittedAttempt   = errors.New("cannot release reservation for submitted attempt: outcome unknown or already in flight")
-	ErrCannotReleaseReconciliation     = errors.New("cannot release reservation for attempt requiring reconciliation: non-dispatch cannot be automatically verified; manual reconciliation required")
+	ErrCannotReleaseReconciliation       = errors.New("cannot release reservation for attempt requiring reconciliation: non-dispatch cannot be automatically verified; manual reconciliation required")
 	ErrMissingUsagePendingReconciliation = errors.New("cannot settle attempt with missing provider usage: pending reconciliation")
+	ErrQuoteNotFound                     = errors.New("checkout quote not found")
+	ErrQuoteExpired                      = errors.New("checkout quote has expired; request a fresh quote")
+	ErrQuoteForbidden                    = errors.New("access to checkout quote is forbidden")
+	ErrQuoteUnavailable                  = errors.New("selected payment rail or fee schedule is unavailable")
+	ErrQuoteAlreadyConsumed              = errors.New("checkout quote has already been used for an order")
+	ErrFeeScheduleUnavailable            = errors.New("verified payment provider fee schedule is not configured")
+	ErrFeesExceedTopUpAmount             = errors.New("calculated fees exceed or equal the gross payment amount")
+	ErrDuplicateDispute                  = errors.New("dispute reference already recorded")
+	ErrWalletDisputeFrozen               = errors.New("wallet is frozen pending payment dispute or shortfall reconciliation")
 )
 
 const (
@@ -77,13 +86,55 @@ func ValidateProviderOrderID(id string) error {
 type TransactionType string
 
 const (
-	TxTopUp      TransactionType = "TOPUP"
-	TxReserve    TransactionType = "RESERVE"
-	TxCapture    TransactionType = "CAPTURE"
-	TxRelease    TransactionType = "RELEASE"
-	TxRefund     TransactionType = "REFUND"
-	TxAdjustment TransactionType = "ADJUSTMENT"
+	TxTopUp          TransactionType = "TOPUP"
+	TxReserve        TransactionType = "RESERVE"
+	TxCapture        TransactionType = "CAPTURE"
+	TxRelease        TransactionType = "RELEASE"
+	TxRefund         TransactionType = "REFUND" // Payment refund reversal (debit), distinct from goodwill credits
+	TxGoodwillCredit TransactionType = "GOODWILL_CREDIT"
+	TxReversal       TransactionType = "REVERSAL"
+	TxDisputeHold    TransactionType = "DISPUTE_HOLD"
+	TxAdjustment     TransactionType = "ADJUSTMENT"
 )
+
+type LedgerEventType string
+
+const (
+	LedgerTopUpReceived       LedgerEventType = "TOPUP_RECEIVED"
+	LedgerWalletCredited      LedgerEventType = "WALLET_CREDITED"
+	LedgerWalletReserved      LedgerEventType = "WALLET_RESERVED"
+	LedgerUsageConsumed       LedgerEventType = "USAGE_CONSUMED"
+	LedgerReservationReleased LedgerEventType = "RESERVATION_RELEASED"
+	LedgerPaymentRefunded     LedgerEventType = "PAYMENT_REFUNDED"
+	LedgerPaymentDisputed     LedgerEventType = "PAYMENT_DISPUTED"
+	LedgerGoodwillCredit      LedgerEventType = "GOODWILL_CREDIT"
+	LedgerWalletReversal      LedgerEventType = "WALLET_REVERSAL"
+	LedgerFeeAssessed         LedgerEventType = "FEE_ASSESSED"
+	LedgerFXAdjustment        LedgerEventType = "FX_ADJUSTMENT"
+	LedgerAdminAdjustment     LedgerEventType = "ADMIN_ADJUSTMENT"
+)
+
+// LedgerEntry is an immutable accounting event emitted atomically with wallet and payment mutations.
+type LedgerEntry struct {
+	ID             string          `json:"id"`
+	UserID         string          `json:"userId,omitempty"`
+	WalletID       string          `json:"walletId,omitempty"`
+	PaymentID      string          `json:"paymentId,omitempty"`
+	OrderID        string          `json:"orderId,omitempty"`
+	QuoteID        string          `json:"quoteId,omitempty"`
+	AttemptID      string          `json:"attemptId,omitempty"`
+	EventType      LedgerEventType `json:"eventType"`
+	AccountBucket  string          `json:"accountBucket"` // e.g. CUSTOMER_PREPAID_LIABILITY, PAYMENT_CLEARING, PG_FEE_EXPENSE, PG_TAX, FX_COST, KODA_SERVICE_FEE_REVENUE, AI_COGS_REIMBURSEMENT, REFUND_SHORTFALL
+	Amount         int64           `json:"amount"`        // Signed integer in Unit
+	Unit           string          `json:"unit"`          // PAISE, MICRO_PAISE, NANO_USD
+	Currency       string          `json:"currency"`      // INR, USD
+	ReferenceID    string          `json:"referenceId"`
+	IdempotencyKey string          `json:"idempotencyKey,omitempty"`
+	PricingVersion string          `json:"pricingVersion,omitempty"`
+	FXSnapshotID   string          `json:"fxSnapshotId,omitempty"`
+	Metadata       map[string]any  `json:"metadata,omitempty"`
+	CreatedAt      time.Time       `json:"createdAt"`
+}
 
 type PaymentStatus string
 
@@ -153,14 +204,17 @@ func IsValidPaymentTransition(from, to PaymentStatus) bool {
 	}
 }
 
-// Wallet represents an authenticated user's credit balance and reservation ledger.
-// Balance and ReservedBalance are integer credits. Floating-point arithmetic is strictly forbidden.
+// Wallet represents an authenticated user's prepaid balance and reservation ledger.
+// Balance and ReservedBalance are integer micro-paise (1 INR = 100,000 micro-paise; 1 paisa = 1,000).
+// Floating-point arithmetic is strictly forbidden.
 type Wallet struct {
 	ID              string    `json:"id"`
 	UserID          string    `json:"userId"`
-	Balance         int64     `json:"balance"`         // Total credits owned
-	ReservedBalance int64     `json:"reservedBalance"` // Credits locked in active flight
-	Currency        string    `json:"currency"`        // Default: "CREDITS"
+	Balance         int64     `json:"balance"`         // Total balance in micro-paise
+	ReservedBalance int64     `json:"reservedBalance"` // Micro-paise locked in active flight
+	Currency        string    `json:"currency"`        // Default: "MICRO_PAISE"
+	DisputeFrozen   bool      `json:"disputeFrozen,omitempty"`
+	DisputeReason   string    `json:"disputeReason,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
@@ -199,36 +253,54 @@ type WalletTransaction struct {
 	CreatedAt       time.Time       `json:"createdAt"`
 }
 
-// Payment records a checkout order and its gateway verification lifecycle.
+// Payment records a checkout order, immutable fee snapshot, and gateway verification lifecycle.
 type Payment struct {
-	ID                string         `json:"id"`
-	UserID            string         `json:"userId"`
-	Gateway           string         `json:"gateway"` // "razorpay"
-	ProviderOrderID   string         `json:"providerOrderId"`
-	ProviderPaymentID string         `json:"providerPaymentId,omitempty"`
-	AmountMinor       int64          `json:"amountMinor"` // in paise (e.g. 49900 = ₹499.00)
-	Currency          string         `json:"currency"`    // "INR", "USD"
-	CreditsGranted    int64          `json:"creditsGranted"`
-	Status            PaymentStatus  `json:"status"`
-	Signature         string         `json:"signature,omitempty"`
-	Metadata          map[string]any `json:"metadata,omitempty"`
-	CreatedAt         time.Time      `json:"createdAt"`
-	UpdatedAt         time.Time      `json:"updatedAt"`
+	ID                    string         `json:"id"`
+	UserID                string         `json:"userId"`
+	QuoteID               string         `json:"quoteId,omitempty"`
+	Gateway               string         `json:"gateway"` // e.g. "razorpay", "cashfree", "simulated"
+	PaymentMethod         string         `json:"paymentMethod,omitempty"`
+	FeeBearerMode         string         `json:"feeBearerMode,omitempty"`
+	ProviderOrderID       string         `json:"providerOrderId"`
+	ProviderPaymentID     string         `json:"providerPaymentId,omitempty"`
+	AmountMinor           int64          `json:"amountMinor"`           // Gross total payable in INR paise
+	AIAllocationPaise     int64          `json:"aiAllocationPaise"`     // INR paise allocated to AI usage wallet
+	PGFeePaise            int64          `json:"pgFeePaise"`            // Payment processing fee in INR paise
+	PGFeeTaxPaise         int64          `json:"pgFeeTaxPaise"`         // Applicable tax (GST) on PG fee in paise
+	FXConversionCostPaise int64          `json:"fxConversionCostPaise"` // Disclosed FX conversion cost in paise
+	KodaServiceFeePaise   int64          `json:"kodaServiceFeePaise"`   // Explicit optional Koda service fee in paise
+	AbsorbedFeePaise      int64          `json:"absorbedFeePaise"`      // Incurred fee absorbed by Koda in paise
+	Currency              string         `json:"currency"`              // "INR"
+	CreditsGranted        int64          `json:"creditsGranted"`        // Exact AIAllocationPaise * 1000 (micro-paise)
+	FeeRuleVersion        string         `json:"feeRuleVersion,omitempty"`
+	FXSnapshotID          string         `json:"fxSnapshotId,omitempty"`
+	Status                PaymentStatus  `json:"status"`
+	Signature             string         `json:"signature,omitempty"`
+	Metadata              map[string]any `json:"metadata,omitempty"`
+	CreatedAt             time.Time      `json:"createdAt"`
+	UpdatedAt             time.Time      `json:"updatedAt"`
 }
 
 // AIUsage reconciles billable token consumption from an LLM request turn.
+// Cost pass-through invariant: KodaMarkupMicroPaise == 0 and UsageCostMicroPaise equals ProviderCostNanoUSD converted via FXSnapshot.
 type AIUsage struct {
-	ID             string    `json:"id"`
-	UserID         string    `json:"userId"`
-	Provider       string    `json:"provider"`
-	Model          string    `json:"model"`
-	RequestID      string    `json:"requestId"`
-	InputTokens    int64     `json:"inputTokens"`
-	OutputTokens   int64     `json:"outputTokens"`
-	TotalTokens    int64     `json:"totalTokens"`
-	CreditsCharged int64     `json:"creditsCharged"`
-	PricingVersion string    `json:"pricingVersion"`
-	CreatedAt      time.Time `json:"createdAt"`
+	ID                   string    `json:"id"`
+	UserID               string    `json:"userId"`
+	Provider             string    `json:"provider"`
+	Model                string    `json:"model"`
+	RequestID            string    `json:"requestId"`
+	InputTokens          int64     `json:"inputTokens"`
+	OutputTokens         int64     `json:"outputTokens"`
+	TotalTokens          int64     `json:"totalTokens"`
+	ProviderCostNanoUSD  int64     `json:"providerCostNanoUsd"`
+	ProviderCostCredits  int64     `json:"providerCostCredits"` // Stored in micro-paise (same unit as wallet)
+	CreditsCharged       int64     `json:"creditsCharged"`      // Stored in micro-paise (same unit as wallet)
+	UsageCostMicroPaise  int64     `json:"usageCostMicroPaise"`
+	KodaMarkupMicroPaise int64     `json:"kodaMarkupMicroPaise"` // Strictly 0 under pass-through policy
+	FXSnapshotID         string    `json:"fxSnapshotId,omitempty"`
+	PricingVersion       string    `json:"pricingVersion"`
+	UsageEstimated       bool      `json:"usageEstimated,omitempty"`
+	CreatedAt            time.Time `json:"createdAt"`
 }
 
 // CreditPackage defines a predefined top-up tier.
@@ -243,47 +315,48 @@ type CreditPackage struct {
 	Popular      bool   `json:"popular"`
 }
 
-// PredefinedPackages returns Koda's official credit packages.
+// PredefinedPackages returns transparent INR top-up presets with zero bonus-credit distortion.
+// Every preset credits exact 1:1 INR into wallet micro-paise (1 paisa = 1,000 micro-paise) via the fee engine.
 func PredefinedPackages() []CreditPackage {
 	return []CreditPackage{
 		{
 			ID:           "pkg_starter",
-			Name:         "Starter Boost",
-			Description:  "Ideal for quick experiments and small coding tasks.",
+			Name:         "₹99 Top-Up",
+			Description:  "Quick INR top-up for lightweight coding and testing.",
 			PriceMinor:   9900, // ₹99.00
-			Currency:     "INR",
-			Credits:      1000,
+			Currency:     CurrencyINR,
+			Credits:      9900 * MicroPaisePerPaisa,
 			BonusCredits: 0,
 			Popular:      false,
 		},
 		{
 			ID:           "pkg_builder",
-			Name:         "Builder Pack",
-			Description:  "Most popular for active builders. Includes 20% bonus credits.",
+			Name:         "₹499 Top-Up",
+			Description:  "Standard INR top-up for active building and multi-model chats.",
 			PriceMinor:   49900, // ₹499.00
-			Currency:     "INR",
-			Credits:      6000,
-			BonusCredits: 1000,
+			Currency:     CurrencyINR,
+			Credits:      49900 * MicroPaisePerPaisa,
+			BonusCredits: 0,
 			Popular:      true,
 		},
 		{
 			ID:           "pkg_pro",
-			Name:         "Pro Studio",
-			Description:  "High-volume coding & multi-model consensus debate. 50% bonus credits.",
+			Name:         "₹999 Top-Up",
+			Description:  "Higher-capacity INR top-up for longer sessions and multi-model consensus.",
 			PriceMinor:   99900, // ₹999.00
-			Currency:     "INR",
-			Credits:      15000,
-			BonusCredits: 5000,
+			Currency:     CurrencyINR,
+			Credits:      99900 * MicroPaisePerPaisa,
+			BonusCredits: 0,
 			Popular:      false,
 		},
 		{
 			ID:           "pkg_enterprise",
-			Name:         "Autonomous Enterprise",
-			Description:  "Heavy batch analysis and deep research workloads. 100% bonus credits.",
+			Name:         "₹4,999 Top-Up",
+			Description:  "Large INR top-up for heavy agentic and research workloads.",
 			PriceMinor:   499900, // ₹4,999.00
-			Currency:     "INR",
-			Credits:      100000,
-			BonusCredits: 50000,
+			Currency:     CurrencyINR,
+			Credits:      499900 * MicroPaisePerPaisa,
+			BonusCredits: 0,
 			Popular:      false,
 		},
 	}
