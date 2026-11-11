@@ -310,6 +310,7 @@ async function bootstrap() {
   // Initial render
   render();
   try { initVideoBackground(); } catch (_) {}
+  try { initGoogleOneTap(); } catch (_) {}
 
   // Wire re-render on every state change
   subscribe(() => {
@@ -326,6 +327,62 @@ async function bootstrap() {
 
   // Attach global event handlers
   attachGlobalHandlers(tok);
+}
+
+function initGoogleOneTap() {
+  const s = getState();
+  const isNativeAuthed = !!(s.nativeAuth && s.nativeAuth.authenticated && s.nativeAuth.user);
+  const isGoogleAuthed = !!(s.googleAuth && s.googleAuth.authenticated && s.googleAuth.user);
+  if (isNativeAuthed || isGoogleAuthed) return;
+  try {
+    if (sessionStorage.getItem("koda_onetap_dismissed") === "1") return;
+  } catch (_) {}
+
+  const clientId = s.googleAuth?.clientId || "996217055398-nb71jjvd4pjmscb2spjtv1dtfckocpob.apps.googleusercontent.com";
+  if (!clientId) return;
+
+  const startPrompt = () => {
+    if (!window.google?.accounts?.id) return;
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      callback: async (response) => {
+        if (!response?.credential) return;
+        try {
+          const res = await kodaAPI.googleOneTapLogin(response.credential);
+          if (res?.user) {
+            localStorage.setItem("koda_google_user", JSON.stringify(res.user));
+            await reloadBootstrap(true);
+            showToast(`Signed in with Google as ${res.user.email}`, "ok", 4000);
+          }
+        } catch (err) {
+          showToast(err.message || "Google sign-in failed", "err", 4000);
+        }
+      },
+    });
+    window.google.accounts.id.prompt((notification) => {
+      if (notification.isDismissedMoment?.() || notification.isSkippedMoment?.()) {
+        try { sessionStorage.setItem("koda_onetap_dismissed", "1"); } catch (_) {}
+      }
+    });
+  };
+
+  if (window.google?.accounts?.id) {
+    startPrompt();
+    return;
+  }
+  const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+  if (existing) {
+    existing.addEventListener("load", startPrompt, { once: true });
+    return;
+  }
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.defer = true;
+  script.onload = startPrompt;
+  document.head.appendChild(script);
 }
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────

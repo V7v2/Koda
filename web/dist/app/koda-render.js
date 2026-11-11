@@ -143,11 +143,11 @@ function renderTopbar(s) {
           : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
       </button>
       ${!isAuthed ? `
-        <button type="button" class="btn btn-secondary" data-action="open-native-auth" data-mode="signin" style="font-size:12px;font-weight:600;padding:5px 12px;border-radius:9999px;cursor:pointer;" title="Sign in to your Koda account">
-          Sign In
+        <button type="button" class="btn btn-primary" data-action="open-native-auth" data-mode="entry" style="font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:9999px;cursor:pointer;" title="Log in to your Koda account">
+          Log in
         </button>
-        <button type="button" class="btn btn-primary" data-action="open-native-auth" data-mode="signup" style="font-size:12px;font-weight:600;padding:5px 14px;border-radius:9999px;cursor:pointer;" title="Create a Koda account">
-          Create Account
+        <button type="button" class="btn btn-secondary" data-action="open-native-auth" data-mode="entry" style="font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:9999px;cursor:pointer;" title="Sign up for a free Koda account">
+          Sign up for free
         </button>
       ` : `
         ${isNativeAuthed && !isEmailVerified ? `
@@ -1581,131 +1581,202 @@ function renderGoogleAuthModal(s) {
   </div>`;
 }
 
-// ─── Native Koda Identity Modal (Sign In / Create Account / Verify / Reset) ───
+// ─── Koda Identity Modal (ChatGPT-Style Entry -> Check Inbox -> Full Name & Age) ───
 function renderNativeAuthModal(s) {
   if (!s.authModalOpen) return "";
 
-  const mode = s.authModalMode || "signin";
+  const rawMode = s.authModalMode || "entry";
   const loading = !!s.authModalLoading;
   const errMsg = s.authModalError || "";
   const noticeMsg = s.authModalNotice || "";
   const nAuth = s.nativeAuth || {};
   const isNativeAuthed = !!(nAuth.authenticated && nAuth.user);
-  const emailConfigured = !!nAuth.emailProviderConfigured;
-  const googleConfigured = !!s.googleAuth?.configured;
+  const googleConfigured = s.googleAuth?.configured !== false;
+  const emailVal = s.authModalEmail || "";
+  const devCode = s.authDevCode || "";
 
-  const tabStyle = (active) =>
-    `flex:1;padding:7px 10px;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${active ? "var(--text)" : "var(--line)"};background:${active ? "var(--text)" : "transparent"};color:${active ? "var(--bg)" : "var(--text-muted)"};`;
-  const inputStyle =
-    "width:100%;box-sizing:border-box;padding:9px 11px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-family:var(--font-mono);font-size:12.5px;";
+  const mode = !isNativeAuthed && (rawMode === "signin" || rawMode === "signup") ? "entry" : rawMode;
+
+  const pillInputStyle =
+    "width:100%;box-sizing:border-box;height:46px;padding:0 18px;border-radius:9999px;border:1px solid var(--panel-border, rgba(255,255,255,0.22));background:rgba(0,0,0,0.35);color:var(--text);font-family:inherit;font-size:14px;outline:none;";
+  const primaryPillBtn =
+    "width:100%;height:46px;border-radius:9999px;border:none;background:#ffffff;color:#000000;font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:opacity 0.15s ease;";
+  const outlinePillBtn =
+    "width:100%;height:46px;border-radius:9999px;border:1px solid var(--panel-border, rgba(255,255,255,0.22));background:transparent;color:var(--text);font-size:14px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px;";
   const labelStyle =
-    "display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:5px;";
+    "display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px;";
+  const inputStyle =
+    "width:100%;box-sizing:border-box;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-family:var(--font-mono);font-size:13px;";
+
+  const googleIcon = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>`;
+
+  const legalFooter = `
+    <div style="margin-top:20px;text-align:center;font-size:11.5px;color:var(--text-muted);">
+      <a href="/terms" target="_blank" style="color:var(--text-muted);text-decoration:underline;">Terms of Use</a>
+      <span style="margin:0 8px;">|</span>
+      <a href="/privacy" target="_blank" style="color:var(--text-muted);text-decoration:underline;">Privacy Policy</a>
+    </div>`;
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" id="koda-auth-modal" role="dialog" aria-modal="true" aria-labelledby="koda-native-auth-title">
-    <div class="gateway-overlay-card" style="max-width:460px;text-align:left;">
-      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1.5px solid var(--line);padding-bottom:var(--s-3);margin-bottom:var(--s-3);">
-        <div>
-          <span class="mono" id="koda-native-auth-title" style="font-weight:800;font-size:13px;color:var(--text);text-transform:uppercase;letter-spacing:0.06em;">Koda Account</span>
-          <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Direct email &amp; password workspace identity</div>
+    <div class="gateway-overlay-card" style="max-width:400px;border-radius:20px;padding:28px 26px 24px;text-align:left;position:relative;">
+      <button type="button" class="gateway-close-btn" data-action="close-native-auth" aria-label="Close" style="position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:16px;">✕</button>
+
+      ${mode === "entry" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:22px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:24px;font-weight:700;margin:0 0 8px;color:var(--text);letter-spacing:-0.02em;">Log in or sign up</h2>
+          <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">You’ll get smarter responses and can upload files, images, and more.</p>
         </div>
-        <button type="button" class="gateway-close-btn" data-action="close-native-auth" aria-label="Close">✕</button>
-      </div>
 
-      <div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap;">
-        ${!isNativeAuthed ? `
-          <button type="button" data-action="switch-auth-mode" data-mode="signin" style="${tabStyle(mode === "signin")}">Sign In</button>
-          <button type="button" data-action="switch-auth-mode" data-mode="signup" style="${tabStyle(mode === "signup")}">Create Account</button>
-          <button type="button" data-action="switch-auth-mode" data-mode="forgot" style="${tabStyle(mode === "forgot" || mode === "reset")}">Recovery</button>
-        ` : `
-          <button type="button" data-action="switch-auth-mode" data-mode="verify" style="${tabStyle(mode === "verify" || mode === "signin")}">Account &amp; Verification</button>
-          <button type="button" data-action="switch-auth-mode" data-mode="reset" style="${tabStyle(mode === "reset" || mode === "forgot")}">Password Reset</button>
-        `}
-      </div>
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
+        ${noticeMsg ? `<div role="status" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.05);color:var(--text);font-size:12.5px;line-height:1.45;">${esc(noticeMsg)}</div>` : ""}
 
-      ${errMsg ? `
-        <div role="alert" style="margin-bottom:12px;padding:9px 11px;border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;line-height:1.45;">
-          ${esc(errMsg)}
-        </div>
-      ` : ""}
-
-      ${noticeMsg ? `
-        <div role="status" style="margin-bottom:12px;padding:9px 11px;border-radius:6px;border:1px solid var(--line);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;line-height:1.45;">
-          ${esc(noticeMsg)}
-        </div>
-      ` : ""}
-
-      ${mode === "signin" && !isNativeAuthed ? `
         <div style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label for="koda-auth-email" style="${labelStyle}">Email Address</label>
-            <input id="koda-auth-email" type="email" autocomplete="email" placeholder="operator@example.com" style="${inputStyle}" />
-          </div>
-          <div>
-            <label for="koda-auth-password" style="${labelStyle}">Password</label>
-            <input id="koda-auth-password" type="password" autocomplete="current-password" placeholder="Enter your password" style="${inputStyle}" />
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <button type="button" data-action="switch-auth-mode" data-mode="forgot" style="background:none;border:none;padding:0;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Forgot password?</button>
-            <button type="button" class="btn btn-primary" data-action="submit-native-login" ${loading ? "disabled" : ""} style="font-size:12.5px;font-weight:700;padding:8px 18px;">
-              ${loading ? "Signing In..." : "Sign In"}
-            </button>
-          </div>
           ${googleConfigured ? `
-            <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px;display:flex;flex-direction:column;gap:8px;">
-              <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-align:center;">OR</div>
-              <button type="button" class="btn btn-secondary" data-action="google-sign-in" style="width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:600;padding:8px 14px;">
-                <svg width="14" height="14" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-                <span>Continue with Google (Optional)</span>
-              </button>
+            <button type="button" data-action="google-sign-in" style="${outlinePillBtn}">
+              ${googleIcon}
+              <span>Continue with Google</span>
+            </button>
+            <div style="display:flex;align-items:center;gap:12px;margin:4px 0;">
+              <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
+              <span style="font-size:11px;font-weight:600;color:var(--text-muted);letter-spacing:0.06em;">OR</span>
+              <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
             </div>
           ` : ""}
+
+          <input id="koda-auth-email" type="email" autocomplete="email" value="${esc(emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
+          <button type="button" data-action="submit-email-start" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Sending code…" : "Continue"}
+          </button>
         </div>
+        ${legalFooter}
       ` : ""}
 
-      ${mode === "signup" && !isNativeAuthed ? `
+      ${mode === "verify-code" && !isNativeAuthed ? `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:22px;">
+          <img src="/icon.png" alt="Koda" width="24" height="24" style="width:24px;height:24px;border-radius:6px;object-fit:cover;" />
+          <span style="font-weight:700;font-size:15px;color:var(--text);">Koda</span>
+        </div>
+
+        <div style="text-align:center;margin-bottom:20px;">
+          <h2 id="koda-native-auth-title" style="font-size:24px;font-weight:700;margin:0 0 8px;color:var(--text);letter-spacing:-0.02em;">Check your inbox</h2>
+          <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">
+            Enter the verification code we just sent to <strong style="color:var(--text);">${esc(emailVal)}</strong> to create your account
+          </p>
+        </div>
+
+        ${devCode ? `
+          <div style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.05);font-size:12px;color:var(--text-muted);line-height:1.45;text-align:center;">
+            Email delivery is not configured on this server yet. Use verification code:
+            <div style="font-family:var(--font-mono);font-size:18px;font-weight:700;color:var(--text);letter-spacing:4px;margin-top:4px;">${esc(devCode)}</div>
+          </div>
+        ` : ""}
+
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
+        ${noticeMsg ? `<div role="status" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.05);color:var(--text);font-size:12.5px;line-height:1.45;">${esc(noticeMsg)}</div>` : ""}
+
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div>
-            <label for="koda-auth-name" style="${labelStyle}">Display Name (Optional)</label>
-            <input id="koda-auth-name" type="text" autocomplete="name" placeholder="Ada Lovelace" style="${inputStyle}" />
+            <label for="koda-auth-verify-code" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Code</label>
+            <input id="koda-auth-verify-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter 6-digit code" style="${pillInputStyle}letter-spacing:2px;font-family:var(--font-mono);" />
+          </div>
+          <button type="button" data-action="submit-email-verify-code" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Verifying…" : "Continue"}
+          </button>
+          <button type="button" data-action="resend-email-code" ${loading ? "disabled" : ""} style="background:none;border:none;color:var(--text);font-size:13px;font-weight:500;cursor:pointer;padding:6px;margin:0 auto;">
+            Resend email
+          </button>
+
+          <div style="display:flex;align-items:center;gap:12px;margin:2px 0;">
+            <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
+            <span style="font-size:11px;font-weight:600;color:var(--text-muted);letter-spacing:0.06em;">OR</span>
+            <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
+          </div>
+
+          <button type="button" data-action="switch-auth-mode" data-mode="password" style="${outlinePillBtn}">
+            Continue with password
+          </button>
+          <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;padding:2px;">
+            Use a different email
+          </button>
+        </div>
+        ${legalFooter}
+      ` : ""}
+
+      ${mode === "complete-profile" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:20px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:23px;font-weight:700;margin:0 0 8px;color:var(--text);letter-spacing:-0.02em;">Tell us about you</h2>
+          <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">Finish setting up your Koda account for <strong style="color:var(--text);">${esc(emailVal)}</strong>.</p>
+        </div>
+
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div>
+            <label for="koda-auth-fullname" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Full name</label>
+            <input id="koda-auth-fullname" type="text" autocomplete="name" placeholder="Full name" style="${pillInputStyle}" />
           </div>
           <div>
-            <label for="koda-auth-email" style="${labelStyle}">Email Address</label>
-            <input id="koda-auth-email" type="email" autocomplete="email" placeholder="operator@example.com" style="${inputStyle}" />
+            <label for="koda-auth-age" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Age</label>
+            <input id="koda-auth-age" type="number" min="13" max="120" placeholder="Age" style="${pillInputStyle}" />
           </div>
-          <div>
-            <label for="koda-auth-password" style="${labelStyle}">Password (8–128 characters)</label>
-            <input id="koda-auth-password" type="password" autocomplete="new-password" placeholder="At least 8 characters" style="${inputStyle}" />
-          </div>
-          <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:4px;">
-            <button type="button" class="btn btn-primary" data-action="submit-native-register" ${loading ? "disabled" : ""} style="width:100%;font-size:12.5px;font-weight:700;padding:9px 18px;">
-              ${loading ? "Creating Account..." : "Create Koda Account"}
-            </button>
+          <button type="button" data-action="submit-complete-profile" ${loading ? "disabled" : ""} style="${primaryPillBtn}margin-top:4px;opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Creating account…" : "Continue"}
+          </button>
+        </div>
+        ${legalFooter}
+      ` : ""}
+
+      ${mode === "password" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:20px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:22px;font-weight:700;margin:0 0 6px;color:var(--text);">Enter your password</h2>
+          <p style="font-size:13px;color:var(--text-muted);margin:0;">${esc(emailVal || "Sign in with your Koda password")}</p>
+        </div>
+
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;">${esc(errMsg)}</div>` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          ${!emailVal ? `<input id="koda-auth-email" type="email" autocomplete="email" placeholder="Email address" style="${pillInputStyle}" />` : ""}
+          <input id="koda-auth-password" type="password" autocomplete="current-password" placeholder="Password" style="${pillInputStyle}" />
+          <button type="button" data-action="submit-native-login" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Signing in…" : "Continue"}
+          </button>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 4px 0;">
+            <button type="button" data-action="switch-auth-mode" data-mode="verify-code" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="forgot" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Forgot password?</button>
           </div>
         </div>
+        ${legalFooter}
       ` : ""}
 
       ${mode === "forgot" ? `
+        <div style="text-align:center;margin-bottom:18px;">
+          <img src="/icon.png" alt="Koda" width="34" height="34" style="width:34px;height:34px;border-radius:8px;display:block;margin:0 auto 12px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:20px;font-weight:700;margin:0 0 6px;color:var(--text);">Reset your password</h2>
+        </div>
+        ${errMsg ? `<div role="alert" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(errMsg)}</div>` : ""}
+        ${noticeMsg ? `<div role="status" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(noticeMsg)}</div>` : ""}
         <div style="display:flex;flex-direction:column;gap:12px;">
-          ${!emailConfigured ? `
-            <div style="padding:9px 11px;border-radius:6px;border:1px solid var(--line);background:rgba(255,255,255,0.03);font-size:11.5px;color:var(--text-muted);line-height:1.45;">
-              Email delivery is not configured on this backend. Reset requests will explicitly report unavailable email delivery rather than failing silently.
-            </div>
-          ` : ""}
-          <div>
-            <label for="koda-auth-reset-email" style="${labelStyle}">Account Email</label>
-            <input id="koda-auth-reset-email" type="email" autocomplete="email" value="${esc(nAuth.user?.email || "")}" placeholder="operator@example.com" style="${inputStyle}" />
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <button type="button" data-action="switch-auth-mode" data-mode="reset" style="background:none;border:none;padding:0;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Enter Reset Token</button>
-            <button type="button" class="btn btn-primary" data-action="submit-password-reset-request" ${loading ? "disabled" : ""} style="font-size:12.5px;font-weight:700;padding:8px 16px;">
-              ${loading ? "Requesting..." : "Send Reset Link"}
-            </button>
+          <input id="koda-auth-reset-email" type="email" autocomplete="email" value="${esc(nAuth.user?.email || emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
+          <button type="button" data-action="submit-password-reset-request" ${loading ? "disabled" : ""} style="${primaryPillBtn}">
+            ${loading ? "Sending…" : "Send Reset Link"}
+          </button>
+          <div style="display:flex;justify-content:space-between;">
+            <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="reset" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Enter Reset Token</button>
           </div>
         </div>
       ` : ""}
 
       ${mode === "reset" ? `
+        <div style="text-align:center;margin-bottom:18px;">
+          <img src="/icon.png" alt="Koda" width="34" height="34" style="width:34px;height:34px;border-radius:8px;display:block;margin:0 auto 12px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:20px;font-weight:700;margin:0 0 6px;color:var(--text);">Set new password</h2>
+        </div>
+        ${errMsg ? `<div role="alert" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(errMsg)}</div>` : ""}
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div>
             <label for="koda-auth-reset-token" style="${labelStyle}">Reset Token</label>
@@ -1715,48 +1786,42 @@ function renderNativeAuthModal(s) {
             <label for="koda-auth-new-password" style="${labelStyle}">New Password (8–128 characters)</label>
             <input id="koda-auth-new-password" type="password" autocomplete="new-password" placeholder="Choose a new password" style="${inputStyle}" />
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <button type="button" data-action="switch-auth-mode" data-mode="forgot" style="background:none;border:none;padding:0;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Request New Token</button>
-            <button type="button" class="btn btn-primary" data-action="submit-password-reset-confirm" ${loading ? "disabled" : ""} style="font-size:12.5px;font-weight:700;padding:8px 16px;">
-              ${loading ? "Updating..." : "Reset Password"}
-            </button>
-          </div>
+          <button type="button" data-action="submit-password-reset-confirm" ${loading ? "disabled" : ""} style="${primaryPillBtn}">
+            ${loading ? "Updating…" : "Reset Password"}
+          </button>
         </div>
       ` : ""}
 
-      ${isNativeAuthed && (mode === "verify" || mode === "signin") ? `
+      ${isNativeAuthed && (mode === "verify" || mode === "entry" || mode === "signin") ? `
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+          <img src="/icon.png" alt="Koda" width="28" height="28" style="width:28px;height:28px;border-radius:7px;object-fit:cover;" />
+          <span id="koda-native-auth-title" style="font-weight:700;font-size:16px;color:var(--text);">Koda Account</span>
+        </div>
         <div style="display:flex;flex-direction:column;gap:12px;">
-          <div style="padding:12px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,0.03);">
+          <div style="padding:14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,0.03);">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <strong style="font-size:13px;color:var(--text);">${esc(nAuth.user.displayName || nAuth.user.email)}</strong>
+              <strong style="font-size:14px;color:var(--text);">${esc(nAuth.user.displayName || nAuth.user.email)}</strong>
               <span style="font-family:var(--font-mono);font-size:11px;padding:2px 8px;border-radius:9999px;border:1px solid var(--line);color:${nAuth.user.emailVerified ? "#22c55e" : "var(--text-muted)"};">
                 ${nAuth.user.emailVerified ? "Verified" : "Unverified"}
               </span>
             </div>
-            <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:4px;">${esc(nAuth.user.email)}</div>
+            <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:4px;">${esc(nAuth.user.email)}${nAuth.user.age ? ` · Age ${esc(nAuth.user.age)}` : ""}</div>
           </div>
 
           ${!nAuth.user.emailVerified ? `
             <div style="display:flex;flex-direction:column;gap:8px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                 <span style="font-size:12px;color:var(--text-muted);">Verify email ownership</span>
-                <button type="button" class="btn btn-secondary" data-action="request-email-verification" ${loading ? "disabled" : ""} style="font-size:11.5px;padding:5px 10px;">
-                  Resend Verification
-                </button>
+                <button type="button" class="btn btn-secondary" data-action="request-email-verification" ${loading ? "disabled" : ""} style="font-size:11.5px;padding:5px 10px;">Resend Verification</button>
               </div>
-              <div>
-                <label for="koda-auth-verify-token" style="${labelStyle}">Verification Token</label>
-                <input id="koda-auth-verify-token" type="text" autocomplete="one-time-code" placeholder="Paste verification token" style="${inputStyle}" />
-              </div>
-              <button type="button" class="btn btn-primary" data-action="confirm-email-verification" ${loading ? "disabled" : ""} style="font-size:12px;font-weight:700;padding:8px 14px;">
-                Confirm Verification
-              </button>
+              <input id="koda-auth-verify-token" type="text" autocomplete="one-time-code" placeholder="Paste verification token" style="${inputStyle}" />
+              <button type="button" class="btn btn-primary" data-action="confirm-email-verification" ${loading ? "disabled" : ""} style="font-size:12px;font-weight:700;padding:8px 14px;">Confirm Verification</button>
             </div>
           ` : ""}
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:12px;">
-            <button type="button" class="btn btn-secondary" data-action="revoke-all-sessions" style="font-size:11.5px;padding:6px 12px;">Sign Out All Devices</button>
-            <button type="button" class="btn btn-secondary" data-action="koda-sign-out" style="font-size:11.5px;padding:6px 12px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Log Out</button>
+            <button type="button" class="btn btn-secondary" data-action="revoke-all-sessions" style="font-size:12px;padding:6px 12px;">Sign Out All</button>
+            <button type="button" class="btn btn-secondary" data-action="koda-sign-out" style="font-size:12px;padding:6px 12px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Log Out</button>
           </div>
         </div>
       ` : ""}
@@ -2746,11 +2811,20 @@ function handleClick(e) {
       break;
     case "open-native-auth": {
       const btn = e.target.closest("[data-action='open-native-auth']");
-      const mode = btn?.dataset.mode || "signin";
-      setState({ authModalOpen: true, authModalMode: mode, authModalError: "", authModalNotice: "", accountCenterModalOpen: false, googleAuthModalOpen: false });
+      const rawMode = btn?.dataset.mode || "entry";
+      const mode = (rawMode === "signin" || rawMode === "signup") ? "entry" : rawMode;
+      setState({
+        authModalOpen: true,
+        authModalMode: mode,
+        authModalError: "",
+        authModalNotice: "",
+        authDevCode: "",
+        accountCenterModalOpen: false,
+        googleAuthModalOpen: false,
+      });
       render();
       setTimeout(() => {
-        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-reset-email") || document.getElementById("koda-auth-verify-token");
+        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-verify-code") || document.getElementById("koda-auth-fullname") || document.getElementById("koda-auth-reset-email") || document.getElementById("koda-auth-verify-token");
         focusEl?.focus();
       }, 40);
       break;
@@ -2761,13 +2835,134 @@ function handleClick(e) {
       break;
     case "switch-auth-mode": {
       const btn = e.target.closest("[data-action='switch-auth-mode']");
-      const mode = btn?.dataset.mode || "signin";
+      const mode = btn?.dataset.mode || "entry";
       setState({ authModalMode: mode, authModalError: "", authModalNotice: "" });
       render();
+      setTimeout(() => {
+        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-verify-code") || document.getElementById("koda-auth-password") || document.getElementById("koda-auth-fullname");
+        focusEl?.focus();
+      }, 40);
+      break;
+    }
+    case "submit-email-start":
+    case "resend-email-code": {
+      const inputEmail = document.getElementById("koda-auth-email")?.value?.trim();
+      const email = inputEmail || getState().authModalEmail || "";
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        setState({ authModalError: "Enter a valid email address." });
+        render();
+        break;
+      }
+      setState({
+        authModalLoading: true,
+        authModalError: "",
+        authModalNotice: "",
+        authModalEmail: email,
+      });
+      render();
+      kodaAPI.startEmailAuth(email).then((res) => {
+        setState({
+          authModalLoading: false,
+          authModalMode: "verify-code",
+          authModalEmail: res.email || email,
+          authChallengeToken: res.challengeToken || "",
+          authDevCode: res.devCode || "",
+          authDeliveryMode: res.deliveryMode || "",
+          authModalNotice: res.emailSent ? `Verification code sent to ${res.email || email}.` : "",
+        });
+        render();
+        setTimeout(() => document.getElementById("koda-auth-verify-code")?.focus(), 40);
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Could not send verification code." });
+        render();
+      });
+      break;
+    }
+    case "submit-email-verify-code": {
+      const st = getState();
+      const email = st.authModalEmail || "";
+      const code = document.getElementById("koda-auth-verify-code")?.value?.trim() || "";
+      if (!code || code.length < 4) {
+        setState({ authModalError: "Enter the 6-digit verification code." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.verifyEmailCode({ email, code, challengeToken: st.authChallengeToken }).then((res) => {
+        setState({
+          authModalLoading: false,
+          authModalMode: "complete-profile",
+          authVerificationProof: res.verificationProof || "",
+          authDevCode: "",
+          authModalError: "",
+          authModalNotice: "",
+        });
+        render();
+        setTimeout(() => document.getElementById("koda-auth-fullname")?.focus(), 40);
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Invalid or expired verification code." });
+        render();
+      });
+      break;
+    }
+    case "submit-complete-profile": {
+      const st = getState();
+      const email = st.authModalEmail || "";
+      const fullName = document.getElementById("koda-auth-fullname")?.value?.trim() || "";
+      const ageVal = document.getElementById("koda-auth-age")?.value?.trim() || "";
+      const ageNum = Number(ageVal);
+      if (!fullName || fullName.length < 2) {
+        setState({ authModalError: "Please enter your full name." });
+        render();
+        break;
+      }
+      if (!Number.isInteger(ageNum) || ageNum < 13 || ageNum > 120) {
+        setState({ authModalError: "Please enter a valid age (13–120)." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.completeEmailOnboarding({
+        email,
+        verificationProof: st.authVerificationProof,
+        fullName,
+        age: ageNum,
+      }).then(async (res) => {
+        localStorage.removeItem("koda_google_user");
+        setState({
+          authModalLoading: false,
+          authModalOpen: false,
+          authModalMode: "entry",
+          authModalError: "",
+          authModalNotice: "",
+          authChallengeToken: "",
+          authVerificationProof: "",
+          authDevCode: "",
+        });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        } else {
+          setState({
+            nativeAuth: {
+              enabled: true,
+              authenticated: true,
+              authMethod: "koda_native",
+              user: res.user || { email, displayName: fullName, age: ageNum, emailVerified: true },
+            }
+          });
+        }
+        showToast(`Welcome to Koda, ${fullName}!`, "ok", 3000);
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Could not finish creating account." });
+        render();
+      });
       break;
     }
     case "submit-native-login": {
-      const email = document.getElementById("koda-auth-email")?.value?.trim() || "";
+      const email = document.getElementById("koda-auth-email")?.value?.trim() || getState().authModalEmail || "";
       const password = document.getElementById("koda-auth-password")?.value || "";
       if (!email || !password) {
         setState({ authModalError: "Email address and password are required." });
@@ -3757,6 +3952,30 @@ function handleKeydown(e) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
+      return;
+    }
+  }
+  if (e.key === "Enter") {
+    const eid = e.target?.id;
+    if (eid === "koda-auth-email") {
+      e.preventDefault();
+      const targetBtn = document.querySelector("[data-action='submit-email-start']") || document.querySelector("[data-action='submit-native-login']");
+      targetBtn?.click();
+      return;
+    }
+    if (eid === "koda-auth-verify-code") {
+      e.preventDefault();
+      document.querySelector("[data-action='submit-email-verify-code']")?.click();
+      return;
+    }
+    if (eid === "koda-auth-fullname" || eid === "koda-auth-age") {
+      e.preventDefault();
+      document.querySelector("[data-action='submit-complete-profile']")?.click();
+      return;
+    }
+    if (eid === "koda-auth-password") {
+      e.preventDefault();
+      document.querySelector("[data-action='submit-native-login']")?.click();
       return;
     }
   }

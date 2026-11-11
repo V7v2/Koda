@@ -8,9 +8,11 @@ export default function handler(req, res) {
     } catch (_) {}
   }
 
+  const clientId = process.env.GOOGLE_CLIENT_ID || "996217055398-nb71jjvd4pjmscb2spjtv1dtfckocpob.apps.googleusercontent.com";
+
   res.status(200).json({
     configured: true,
-    clientId: "1083594424497-o42vrvhns79kugi0o2ro15mchp7cdo38.apps.googleusercontent.com",
+    clientId,
     authenticated: !!user,
     user
   });

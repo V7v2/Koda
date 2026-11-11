@@ -104,7 +104,12 @@ let _state = {
     emailProviderConfigured: false,
   },
   authModalOpen: false,
-  authModalMode: "signin", // "signin" | "signup" | "verify" | "forgot" | "reset"
+  authModalMode: "entry", // "entry" | "verify-code" | "complete-profile" | "password" | "verify" | "forgot" | "reset"
+  authModalEmail: "",
+  authChallengeToken: "",
+  authVerificationProof: "",
+  authDevCode: "",
+  authDeliveryMode: "",
   authModalLoading: false,
   authModalError: "",
   authModalNotice: "",

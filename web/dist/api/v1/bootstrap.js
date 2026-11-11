@@ -1,3 +1,22 @@
+import crypto from "crypto";
+
+function verifySignedCookie(token) {
+  if (!token || typeof token !== "string" || !token.includes(".")) return null;
+  const secret = process.env.AUTH_SECRET || process.env.GOOGLE_CLIENT_SECRET || "koda-dev-ephemeral-secret";
+  const [body, sig] = token.split(".", 2);
+  const expected = crypto.createHmac("sha256", secret).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8"));
+    if (!parsed || typeof parsed.exp !== "number" || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
 export default function handler(req, res) {
   let googleUser = null;
   const cookie = req.headers.cookie || "";
@@ -8,6 +27,15 @@ export default function handler(req, res) {
     } catch (_) {}
   }
 
+  let nativeUser = null;
+  const nativeMatch = cookie.match(/koda_native_session=([^;]+)/);
+  if (nativeMatch) {
+    const sess = verifySignedCookie(nativeMatch[1]);
+    if (sess && sess.purpose === "koda_native_session" && sess.user) {
+      nativeUser = sess.user;
+    }
+  }
+
   let accounts = [];
   const acctMatch = cookie.match(/koda_byoa_accounts=([^;]+)/);
   if (acctMatch) {
@@ -16,7 +44,16 @@ export default function handler(req, res) {
     } catch (_) {}
   }
 
-  const profile = {
+  const profile = nativeUser ? {
+    id: nativeUser.id,
+    email: nativeUser.email,
+    name: nativeUser.displayName || nativeUser.email,
+    age: nativeUser.age || null,
+    authStatus: "koda_authenticated",
+    isPrimary: true,
+    linkedEmails: nativeUser.email ? [nativeUser.email] : [],
+    googleIdentity: null
+  } : {
     id: googleUser?.sub ? `user_google_${googleUser.sub}` : "user_local_demo",
     email: googleUser?.email || "",
     name: googleUser?.name || "Guest",
@@ -92,13 +129,23 @@ export default function handler(req, res) {
   const hasOpenAIKey = accounts.some(a => a.providerId === "chatgpt" && a.secret && !a.secret.startsWith("byoa_"));
   const hasDeepSeekKey = accounts.some(a => a.providerId === "deepseek" && a.secret && !a.secret.startsWith("byoa_"));
 
+  const googleClientId = process.env.GOOGLE_CLIENT_ID || "996217055398-nb71jjvd4pjmscb2spjtv1dtfckocpob.apps.googleusercontent.com";
+
   res.status(200).json({
     sessionToken: "koda_sess_" + Math.random().toString(36).slice(2, 12),
     profile,
+    nativeAuth: {
+      enabled: true,
+      authenticated: !!nativeUser,
+      authMethod: nativeUser ? "koda_native" : "",
+      user: nativeUser,
+      emailProviderConfigured: !!(process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim())
+    },
     googleAuth: {
       configured: true,
-      authenticated: !!googleUser,
-      user: googleUser
+      clientId: googleClientId,
+      authenticated: !nativeUser && !!googleUser,
+      user: nativeUser ? null : googleUser
     },
     runtime: {
       productDomain: "kodadev.in",

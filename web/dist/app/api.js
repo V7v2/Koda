@@ -1106,6 +1106,47 @@ export const kodaAPI = {
     return requestJSON("/api/v1/auth/status");
   },
 
+  async startEmailAuth(email) {
+    return requestJSON("/api/v1/auth/email/start", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "" }),
+    });
+  },
+
+  async verifyEmailCode({ email, code, challengeToken } = {}) {
+    return requestJSON("/api/v1/auth/email/verify-code", {
+      method: "POST",
+      body: JSON.stringify({
+        email: email || "",
+        code: code || "",
+        challengeToken: challengeToken || "",
+      }),
+    });
+  },
+
+  async completeEmailOnboarding({ email, verificationProof, fullName, age } = {}) {
+    const res = await requestJSON("/api/v1/auth/email/complete", {
+      method: "POST",
+      body: JSON.stringify({
+        email: email || "",
+        verificationProof: verificationProof || "",
+        fullName: fullName || "",
+        age: Number(age),
+      }),
+    });
+    if (res && typeof res.sessionToken === "string" && res.sessionToken) {
+      sessionToken = res.sessionToken;
+    }
+    return res;
+  },
+
+  async googleOneTapLogin(credential) {
+    return requestJSON("/api/auth/google/onetap", {
+      method: "POST",
+      body: JSON.stringify({ credential: credential || "" }),
+    });
+  },
+
   async registerNative({ email, password, displayName } = {}) {
     if (_isWebDemo) {
       return Promise.reject(new Error("Native registration requires the live Koda backend server."));
