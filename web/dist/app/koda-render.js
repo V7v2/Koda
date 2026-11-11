@@ -1581,7 +1581,7 @@ function renderGoogleAuthModal(s) {
   </div>`;
 }
 
-// ─── Koda Identity Modal (ChatGPT-Style Entry -> Check Inbox -> Full Name & Age) ───
+// ─── Koda Identity Modal (Canonical Go Auth with ChatGPT-Style Flow) ─────────
 function renderNativeAuthModal(s) {
   if (!s.authModalOpen) return "";
 
@@ -1591,11 +1591,12 @@ function renderNativeAuthModal(s) {
   const noticeMsg = s.authModalNotice || "";
   const nAuth = s.nativeAuth || {};
   const isNativeAuthed = !!(nAuth.authenticated && nAuth.user);
-  const googleConfigured = s.googleAuth?.configured !== false;
+  const canonicalRequired = !!nAuth.canonicalBackendRequired;
+  const googleConfigured = !!s.googleAuth?.configured;
   const emailVal = s.authModalEmail || "";
-  const devCode = s.authDevCode || "";
+  const emailConfigured = !!nAuth.emailProviderConfigured;
 
-  const mode = !isNativeAuthed && (rawMode === "signin" || rawMode === "signup") ? "entry" : rawMode;
+  const mode = !isNativeAuthed && rawMode === "signin" ? "entry" : rawMode;
 
   const pillInputStyle =
     "width:100%;box-sizing:border-box;height:46px;padding:0 18px;border-radius:9999px;border:1px solid var(--panel-border, rgba(255,255,255,0.22));background:rgba(0,0,0,0.35);color:var(--text);font-family:inherit;font-size:14px;outline:none;";
@@ -1617,6 +1618,11 @@ function renderNativeAuthModal(s) {
       <a href="/privacy" target="_blank" style="color:var(--text-muted);text-decoration:underline;">Privacy Policy</a>
     </div>`;
 
+  const backendNotice = canonicalRequired ? `
+    <div style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(245,158,11,0.35);background:rgba(245,158,11,0.08);color:#fbbf24;font-size:12px;line-height:1.45;">
+      Canonical Koda Go backend is not connected yet. <a href="/settings/developer" style="color:#fff;text-decoration:underline;">Configure backend URL</a> to sign in or register.
+    </div>` : "";
+
   return `
   <div class="gateway-overlay-backdrop is-dismissible" id="koda-auth-modal" role="dialog" aria-modal="true" aria-labelledby="koda-native-auth-title">
     <div class="gateway-overlay-card" style="max-width:400px;border-radius:20px;padding:28px 26px 24px;text-align:left;position:relative;">
@@ -1629,6 +1635,7 @@ function renderNativeAuthModal(s) {
           <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">You’ll get smarter responses and can upload files, images, and more.</p>
         </div>
 
+        ${backendNotice}
         ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
         ${noticeMsg ? `<div role="status" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.05);color:var(--text);font-size:12.5px;line-height:1.45;">${esc(noticeMsg)}</div>` : ""}
 
@@ -1646,84 +1653,11 @@ function renderNativeAuthModal(s) {
           ` : ""}
 
           <input id="koda-auth-email" type="email" autocomplete="email" value="${esc(emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
-          <button type="button" data-action="submit-email-start" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
-            ${loading ? "Sending code…" : "Continue"}
+          <button type="button" data-action="submit-email-continue" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            Continue
           </button>
-        </div>
-        ${legalFooter}
-      ` : ""}
-
-      ${mode === "verify-code" && !isNativeAuthed ? `
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:22px;">
-          <img src="/icon.png" alt="Koda" width="24" height="24" style="width:24px;height:24px;border-radius:6px;object-fit:cover;" />
-          <span style="font-weight:700;font-size:15px;color:var(--text);">Koda</span>
-        </div>
-
-        <div style="text-align:center;margin-bottom:20px;">
-          <h2 id="koda-native-auth-title" style="font-size:24px;font-weight:700;margin:0 0 8px;color:var(--text);letter-spacing:-0.02em;">Check your inbox</h2>
-          <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">
-            Enter the verification code we just sent to <strong style="color:var(--text);">${esc(emailVal)}</strong> to create your account
-          </p>
-        </div>
-
-        ${devCode ? `
-          <div style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.05);font-size:12px;color:var(--text-muted);line-height:1.45;text-align:center;">
-            Email delivery is not configured on this server yet. Use verification code:
-            <div style="font-family:var(--font-mono);font-size:18px;font-weight:700;color:var(--text);letter-spacing:4px;margin-top:4px;">${esc(devCode)}</div>
-          </div>
-        ` : ""}
-
-        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
-        ${noticeMsg ? `<div role="status" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.05);color:var(--text);font-size:12.5px;line-height:1.45;">${esc(noticeMsg)}</div>` : ""}
-
-        <div style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label for="koda-auth-verify-code" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Code</label>
-            <input id="koda-auth-verify-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter 6-digit code" style="${pillInputStyle}letter-spacing:2px;font-family:var(--font-mono);" />
-          </div>
-          <button type="button" data-action="submit-email-verify-code" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
-            ${loading ? "Verifying…" : "Continue"}
-          </button>
-          <button type="button" data-action="resend-email-code" ${loading ? "disabled" : ""} style="background:none;border:none;color:var(--text);font-size:13px;font-weight:500;cursor:pointer;padding:6px;margin:0 auto;">
-            Resend email
-          </button>
-
-          <div style="display:flex;align-items:center;gap:12px;margin:2px 0;">
-            <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
-            <span style="font-size:11px;font-weight:600;color:var(--text-muted);letter-spacing:0.06em;">OR</span>
-            <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
-          </div>
-
-          <button type="button" data-action="switch-auth-mode" data-mode="password" style="${outlinePillBtn}">
-            Continue with password
-          </button>
-          <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;padding:2px;">
-            Use a different email
-          </button>
-        </div>
-        ${legalFooter}
-      ` : ""}
-
-      ${mode === "complete-profile" && !isNativeAuthed ? `
-        <div style="text-align:center;margin-bottom:20px;">
-          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
-          <h2 id="koda-native-auth-title" style="font-size:23px;font-weight:700;margin:0 0 8px;color:var(--text);letter-spacing:-0.02em;">Tell us about you</h2>
-          <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">Finish setting up your Koda account for <strong style="color:var(--text);">${esc(emailVal)}</strong>.</p>
-        </div>
-
-        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
-
-        <div style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label for="koda-auth-fullname" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Full name</label>
-            <input id="koda-auth-fullname" type="text" autocomplete="name" placeholder="Full name" style="${pillInputStyle}" />
-          </div>
-          <div>
-            <label for="koda-auth-age" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Age</label>
-            <input id="koda-auth-age" type="number" min="13" max="120" placeholder="Age" style="${pillInputStyle}" />
-          </div>
-          <button type="button" data-action="submit-complete-profile" ${loading ? "disabled" : ""} style="${primaryPillBtn}margin-top:4px;opacity:${loading ? "0.6" : "1"};">
-            ${loading ? "Creating account…" : "Continue"}
+          <button type="button" data-action="switch-auth-mode" data-mode="signup" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;padding:4px;">
+            New to Koda? <span style="color:var(--text);text-decoration:underline;">Create an account</span>
           </button>
         </div>
         ${legalFooter}
@@ -1733,9 +1667,10 @@ function renderNativeAuthModal(s) {
         <div style="text-align:center;margin-bottom:20px;">
           <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
           <h2 id="koda-native-auth-title" style="font-size:22px;font-weight:700;margin:0 0 6px;color:var(--text);">Enter your password</h2>
-          <p style="font-size:13px;color:var(--text-muted);margin:0;">${esc(emailVal || "Sign in with your Koda password")}</p>
+          <p style="font-size:13px;color:var(--text-muted);margin:0;">${esc(emailVal || "Sign in to your Koda account")}</p>
         </div>
 
+        ${backendNotice}
         ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;">${esc(errMsg)}</div>` : ""}
 
         <div style="display:flex;flex-direction:column;gap:12px;">
@@ -1745,8 +1680,36 @@ function renderNativeAuthModal(s) {
             ${loading ? "Signing in…" : "Continue"}
           </button>
           <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 4px 0;">
-            <button type="button" data-action="switch-auth-mode" data-mode="verify-code" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
             <button type="button" data-action="switch-auth-mode" data-mode="forgot" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Forgot password?</button>
+          </div>
+          <button type="button" data-action="switch-auth-mode" data-mode="signup" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;padding:2px;">
+            Don’t have an account? <span style="color:var(--text);text-decoration:underline;">Sign up</span>
+          </button>
+        </div>
+        ${legalFooter}
+      ` : ""}
+
+      ${mode === "signup" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:20px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:22px;font-weight:700;margin:0 0 6px;color:var(--text);">Create your account</h2>
+          <p style="font-size:13px;color:var(--text-muted);margin:0;">Set your Koda email and password.</p>
+        </div>
+
+        ${backendNotice}
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;">${esc(errMsg)}</div>` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <input id="koda-auth-name" type="text" autocomplete="name" placeholder="Full name (optional)" style="${pillInputStyle}" />
+          <input id="koda-auth-email" type="email" autocomplete="email" value="${esc(emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
+          <input id="koda-auth-password" type="password" autocomplete="new-password" placeholder="Password (8+ characters)" style="${pillInputStyle}" />
+          <button type="button" data-action="submit-native-register" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Creating account…" : "Create Koda Account"}
+          </button>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 4px 0;">
+            <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="password" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Sign in instead</button>
           </div>
         </div>
         ${legalFooter}
@@ -1757,6 +1720,7 @@ function renderNativeAuthModal(s) {
           <img src="/icon.png" alt="Koda" width="34" height="34" style="width:34px;height:34px;border-radius:8px;display:block;margin:0 auto 12px;object-fit:cover;" />
           <h2 id="koda-native-auth-title" style="font-size:20px;font-weight:700;margin:0 0 6px;color:var(--text);">Reset your password</h2>
         </div>
+        ${!emailConfigured ? `<div style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,0.03);font-size:11.5px;color:var(--text-muted);line-height:1.45;">Email delivery is not configured on this backend. Reset requests will report unavailable email delivery cleanly.</div>` : ""}
         ${errMsg ? `<div role="alert" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(errMsg)}</div>` : ""}
         ${noticeMsg ? `<div role="status" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(noticeMsg)}</div>` : ""}
         <div style="display:flex;flex-direction:column;gap:12px;">
@@ -1805,7 +1769,7 @@ function renderNativeAuthModal(s) {
                 ${nAuth.user.emailVerified ? "Verified" : "Unverified"}
               </span>
             </div>
-            <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:4px;">${esc(nAuth.user.email)}${nAuth.user.age ? ` · Age ${esc(nAuth.user.age)}` : ""}</div>
+            <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:4px;">${esc(nAuth.user.email)}</div>
           </div>
 
           ${!nAuth.user.emailVerified ? `
@@ -1832,7 +1796,7 @@ function renderNativeAuthModal(s) {
 // ─── Anthropic Claude Sign-In & Connect Modal ────────────────────────────────
 function renderClaudeAuthModal(s) {
   if (!s.claudeAuthModalOpen) return "";
-  const userEmail = s.googleAuth?.user?.email || s.profile?.email || "aarancooldki@gmail.com";
+  const userEmail = s.googleAuth?.user?.email || s.nativeAuth?.user?.email || s.profile?.email || "";
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="claude-auth-modal-title">
@@ -1880,7 +1844,7 @@ function renderClaudeAuthModal(s) {
 // ─── OpenAI ChatGPT Sign-In & Connect Modal ──────────────────────────────────
 function renderChatGPTAuthModal(s) {
   if (!s.chatgptAuthModalOpen) return "";
-  const userEmail = s.googleAuth?.user?.email || s.profile?.email || "aarancooldki@gmail.com";
+  const userEmail = s.googleAuth?.user?.email || s.nativeAuth?.user?.email || s.profile?.email || "";
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="chatgpt-auth-modal-title">
@@ -2757,7 +2721,10 @@ function handleClick(e) {
       break;
     case "google-sign-in": {
       const returnDest = typeof window !== "undefined" ? `${window.location.origin}/app.html` : "/app.html";
-      kodaAPI.initiateGoogleLogin(returnDest);
+      if (!kodaAPI.initiateGoogleLogin(returnDest)) {
+        setState({ authModalError: "Canonical Koda Go backend URL is not configured yet." });
+        render();
+      }
       break;
     }
     case "connect-backend-url": {
@@ -2812,19 +2779,18 @@ function handleClick(e) {
     case "open-native-auth": {
       const btn = e.target.closest("[data-action='open-native-auth']");
       const rawMode = btn?.dataset.mode || "entry";
-      const mode = (rawMode === "signin" || rawMode === "signup") ? "entry" : rawMode;
+      const mode = rawMode === "signin" ? "entry" : rawMode;
       setState({
         authModalOpen: true,
         authModalMode: mode,
         authModalError: "",
         authModalNotice: "",
-        authDevCode: "",
         accountCenterModalOpen: false,
         googleAuthModalOpen: false,
       });
       render();
       setTimeout(() => {
-        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-verify-code") || document.getElementById("koda-auth-fullname") || document.getElementById("koda-auth-reset-email") || document.getElementById("koda-auth-verify-token");
+        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-name") || document.getElementById("koda-auth-reset-email") || document.getElementById("koda-auth-verify-token");
         focusEl?.focus();
       }, 40);
       break;
@@ -2836,129 +2802,35 @@ function handleClick(e) {
     case "switch-auth-mode": {
       const btn = e.target.closest("[data-action='switch-auth-mode']");
       const mode = btn?.dataset.mode || "entry";
-      setState({ authModalMode: mode, authModalError: "", authModalNotice: "" });
+      const typedEmail = document.getElementById("koda-auth-email")?.value?.trim();
+      setState({
+        authModalMode: mode,
+        authModalEmail: typedEmail || getState().authModalEmail || "",
+        authModalError: "",
+        authModalNotice: "",
+      });
       render();
       setTimeout(() => {
-        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-verify-code") || document.getElementById("koda-auth-password") || document.getElementById("koda-auth-fullname");
+        const focusEl = document.getElementById("koda-auth-password") || document.getElementById("koda-auth-email") || document.getElementById("koda-auth-name");
         focusEl?.focus();
       }, 40);
       break;
     }
-    case "submit-email-start":
-    case "resend-email-code": {
-      const inputEmail = document.getElementById("koda-auth-email")?.value?.trim();
-      const email = inputEmail || getState().authModalEmail || "";
+    case "submit-email-continue": {
+      const email = document.getElementById("koda-auth-email")?.value?.trim() || "";
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
         setState({ authModalError: "Enter a valid email address." });
         render();
         break;
       }
       setState({
-        authModalLoading: true,
+        authModalMode: "password",
+        authModalEmail: email,
         authModalError: "",
         authModalNotice: "",
-        authModalEmail: email,
       });
       render();
-      kodaAPI.startEmailAuth(email).then((res) => {
-        setState({
-          authModalLoading: false,
-          authModalMode: "verify-code",
-          authModalEmail: res.email || email,
-          authChallengeToken: res.challengeToken || "",
-          authDevCode: res.devCode || "",
-          authDeliveryMode: res.deliveryMode || "",
-          authModalNotice: res.emailSent ? `Verification code sent to ${res.email || email}.` : "",
-        });
-        render();
-        setTimeout(() => document.getElementById("koda-auth-verify-code")?.focus(), 40);
-      }).catch((err) => {
-        setState({ authModalLoading: false, authModalError: err.message || "Could not send verification code." });
-        render();
-      });
-      break;
-    }
-    case "submit-email-verify-code": {
-      const st = getState();
-      const email = st.authModalEmail || "";
-      const code = document.getElementById("koda-auth-verify-code")?.value?.trim() || "";
-      if (!code || code.length < 4) {
-        setState({ authModalError: "Enter the 6-digit verification code." });
-        render();
-        break;
-      }
-      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
-      render();
-      kodaAPI.verifyEmailCode({ email, code, challengeToken: st.authChallengeToken }).then((res) => {
-        setState({
-          authModalLoading: false,
-          authModalMode: "complete-profile",
-          authVerificationProof: res.verificationProof || "",
-          authDevCode: "",
-          authModalError: "",
-          authModalNotice: "",
-        });
-        render();
-        setTimeout(() => document.getElementById("koda-auth-fullname")?.focus(), 40);
-      }).catch((err) => {
-        setState({ authModalLoading: false, authModalError: err.message || "Invalid or expired verification code." });
-        render();
-      });
-      break;
-    }
-    case "submit-complete-profile": {
-      const st = getState();
-      const email = st.authModalEmail || "";
-      const fullName = document.getElementById("koda-auth-fullname")?.value?.trim() || "";
-      const ageVal = document.getElementById("koda-auth-age")?.value?.trim() || "";
-      const ageNum = Number(ageVal);
-      if (!fullName || fullName.length < 2) {
-        setState({ authModalError: "Please enter your full name." });
-        render();
-        break;
-      }
-      if (!Number.isInteger(ageNum) || ageNum < 13 || ageNum > 120) {
-        setState({ authModalError: "Please enter a valid age (13–120)." });
-        render();
-        break;
-      }
-      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
-      render();
-      kodaAPI.completeEmailOnboarding({
-        email,
-        verificationProof: st.authVerificationProof,
-        fullName,
-        age: ageNum,
-      }).then(async (res) => {
-        localStorage.removeItem("koda_google_user");
-        setState({
-          authModalLoading: false,
-          authModalOpen: false,
-          authModalMode: "entry",
-          authModalError: "",
-          authModalNotice: "",
-          authChallengeToken: "",
-          authVerificationProof: "",
-          authDevCode: "",
-        });
-        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
-          await window.__kodaReloadBootstrap(true);
-        } else {
-          setState({
-            nativeAuth: {
-              enabled: true,
-              authenticated: true,
-              authMethod: "koda_native",
-              user: res.user || { email, displayName: fullName, age: ageNum, emailVerified: true },
-            }
-          });
-        }
-        showToast(`Welcome to Koda, ${fullName}!`, "ok", 3000);
-        render();
-      }).catch((err) => {
-        setState({ authModalLoading: false, authModalError: err.message || "Could not finish creating account." });
-        render();
-      });
+      setTimeout(() => document.getElementById("koda-auth-password")?.focus(), 40);
       break;
     }
     case "submit-native-login": {
@@ -2972,8 +2844,8 @@ function handleClick(e) {
       setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
       render();
       kodaAPI.loginNative({ email, password }).then(async (res) => {
-        localStorage.removeItem("koda_google_user");
-        setState({ authModalLoading: false, authModalOpen: false, authModalError: "", authModalNotice: "" });
+        try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+        setState({ authModalLoading: false, authModalOpen: false, authModalMode: "entry", authModalEmail: "", authModalError: "", authModalNotice: "" });
         if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
           await window.__kodaReloadBootstrap(true);
         } else {
@@ -2997,7 +2869,7 @@ function handleClick(e) {
     }
     case "submit-native-register": {
       const displayName = document.getElementById("koda-auth-name")?.value?.trim() || "";
-      const email = document.getElementById("koda-auth-email")?.value?.trim() || "";
+      const email = document.getElementById("koda-auth-email")?.value?.trim() || getState().authModalEmail || "";
       const password = document.getElementById("koda-auth-password")?.value || "";
       if (!email || password.length < 8) {
         setState({ authModalError: "Enter a valid email address and a password of at least 8 characters." });
@@ -3007,8 +2879,16 @@ function handleClick(e) {
       setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
       render();
       kodaAPI.registerNative({ email, password, displayName }).then(async (res) => {
-        localStorage.removeItem("koda_google_user");
-        setState({ authModalLoading: false, authModalOpen: false, authModalError: "", authModalNotice: "" });
+        try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+        const needsVerify = !!res.emailVerificationSent;
+        setState({
+          authModalLoading: false,
+          authModalOpen: needsVerify,
+          authModalMode: needsVerify ? "verify" : "entry",
+          authModalEmail: "",
+          authModalError: "",
+          authModalNotice: needsVerify ? "Account created! Check your inbox for the verification token." : "",
+        });
         if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
           await window.__kodaReloadBootstrap(true);
         } else {
@@ -3024,7 +2904,7 @@ function handleClick(e) {
         }
         const msg = res.emailVerificationSent
           ? "Account created! Verification email sent."
-          : "Account created! Verify email once email delivery is configured.";
+          : "Account created! You can verify email once email delivery is configured.";
         showToast(msg, "ok", 4000);
         render();
       }).catch((err) => {
@@ -3200,7 +3080,7 @@ function handleClick(e) {
         render();
         break;
       }
-      const userEmail = getState().googleAuth?.user?.email || getState().profile?.email || "aarancooldki@gmail.com";
+      const userEmail = getState().googleAuth?.user?.email || getState().nativeAuth?.user?.email || getState().profile?.email || "";
       const provNames = { gemini: "Google Gemini", claude: "Anthropic Claude", chatgpt: "OpenAI ChatGPT", deepseek: "DeepSeek", perplexity: "Perplexity AI", grok: "xAI Grok", meta: "Meta AI", mistral: "Mistral AI" };
       const label = (provNames[prov] || prov.toUpperCase()) + " Account";
 
@@ -3240,7 +3120,7 @@ function handleClick(e) {
     case "submit-claude-signin": {
       const emailInput = document.getElementById("claude-signin-email");
       const tierSelect = document.getElementById("claude-signin-tier");
-      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().profile?.email || "aarancooldki@gmail.com";
+      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().nativeAuth?.user?.email || getState().profile?.email || "";
       const tier = tierSelect?.value || "Claude Pro Session";
 
       kodaAPI.addAccount({
@@ -3281,7 +3161,7 @@ function handleClick(e) {
     case "submit-chatgpt-signin": {
       const emailInput = document.getElementById("chatgpt-signin-email");
       const tierSelect = document.getElementById("chatgpt-signin-tier");
-      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().profile?.email || "aarancooldki@gmail.com";
+      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().nativeAuth?.user?.email || getState().profile?.email || "";
       const tier = tierSelect?.value || "ChatGPT Plus Session";
 
       kodaAPI.addAccount({
@@ -3959,23 +3839,14 @@ function handleKeydown(e) {
     const eid = e.target?.id;
     if (eid === "koda-auth-email") {
       e.preventDefault();
-      const targetBtn = document.querySelector("[data-action='submit-email-start']") || document.querySelector("[data-action='submit-native-login']");
+      const targetBtn = document.querySelector("[data-action='submit-email-continue']") || document.querySelector("[data-action='submit-native-register']") || document.querySelector("[data-action='submit-native-login']");
       targetBtn?.click();
-      return;
-    }
-    if (eid === "koda-auth-verify-code") {
-      e.preventDefault();
-      document.querySelector("[data-action='submit-email-verify-code']")?.click();
-      return;
-    }
-    if (eid === "koda-auth-fullname" || eid === "koda-auth-age") {
-      e.preventDefault();
-      document.querySelector("[data-action='submit-complete-profile']")?.click();
       return;
     }
     if (eid === "koda-auth-password") {
       e.preventDefault();
-      document.querySelector("[data-action='submit-native-login']")?.click();
+      const targetBtn = document.querySelector("[data-action='submit-native-register']") || document.querySelector("[data-action='submit-native-login']");
+      targetBtn?.click();
       return;
     }
   }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -738,6 +739,9 @@ func TestNativeAuth_LogoutAndWorkspaceRoutesNever404(t *testing.T) {
 	if postLogout.Code != http.StatusOK {
 		t.Fatalf("POST /api/v1/auth/logout unauthenticated expected 200 idempotent clear, got %d: %s", postLogout.Code, postLogout.Body.String())
 	}
+	if gc := extractCookie(postLogout, "koda_google_user"); gc == nil || !gc.HttpOnly {
+		t.Fatalf("expected HttpOnly on koda_google_user clear cookie, got %+v", gc)
+	}
 
 	// GET /app, /workspace, /settings, and /settings/account must serve HTML instead of 404
 	for _, route := range []string{"/app", "/app.html", "/workspace", "/settings", "/settings.html", "/settings/account"} {
@@ -748,5 +752,116 @@ func TestNativeAuth_LogoutAndWorkspaceRoutesNever404(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s expected 200, got %d", route, rec.Code)
 		}
+	}
+}
+
+type failingSessionRepo struct {
+	auth.NativeAuthRepository
+}
+
+func (f *failingSessionRepo) CreateSession(_ context.Context, _ auth.NativeSession) error {
+	return errors.New("simulated database outage")
+}
+
+func TestNativeAuth_GoogleCallbackRejectsMissingStateCookieAndFailsClosedOnPersistError(t *testing.T) {
+	priv, kid, jwk := generateTestRSAKeyForServer(t)
+	var capturedNonce string
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			now := time.Now().Unix()
+			idTok := signTestJWTForServer(t, priv, kid, auth.IDTokenClaims{
+				Iss:           "https://accounts.google.com",
+				Aud:           "g-client-id",
+				Sub:           "google_sub_csrf_test",
+				Email:         "csrf-test@example.com",
+				EmailVerified: true,
+				Name:          "CSRF Test",
+				Nonce:         capturedNonce,
+				Iat:           now,
+				Exp:           now + 3600,
+			})
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "acc", "id_token": idTok, "expires_in": 3600})
+		case "/certs":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(auth.GoogleJWKS{Keys: []auth.GoogleJWK{jwk}})
+		}
+	}))
+	defer mockGoogle.Close()
+
+	cfg := config.Config{
+		Host:               "127.0.0.1",
+		Port:               8420,
+		DataDir:            t.TempDir(),
+		Environment:        "staging",
+		AllowedHosts:       []string{"127.0.0.1"},
+		GoogleClientID:     "g-client-id",
+		GoogleClientSecret: "g-client-secret",
+		GoogleRedirectURL:  "http://127.0.0.1:8420/auth/google/callback",
+		OperatorToken:      "op_csrf_persist_16",
+	}
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	srv, err := New(cfg, st, provider.NewRegistry(cfg, nil), nil, nil)
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	gAuth := auth.NewGoogleOAuthService(cfg, mockGoogle.Client())
+	gAuth.SetEndpoints(mockGoogle.URL+"/auth", mockGoogle.URL+"/token", mockGoogle.URL+"/certs")
+	srv.SetGoogleAuth(gAuth)
+	h := srv.Handler()
+
+	// 1. Initiate OAuth login, then attempt callback WITHOUT koda_oauth_state cookie (Login CSRF)
+	loginRec := doJSONReq(t, h, http.MethodGet, "/auth/google/login?return_to=/app.html", nil, nil, "")
+	parsedURL, _ := url.Parse(loginRec.Header().Get("Location"))
+	stateParam := parsedURL.Query().Get("state")
+	capturedNonce = parsedURL.Query().Get("nonce")
+
+	csrfRec := doJSONReq(t, h, http.MethodGet, "/auth/google/callback?code=code1&state="+url.QueryEscape(stateParam), nil, nil, "")
+	if csrfRec.Code != http.StatusBadRequest {
+		t.Fatalf("callback without koda_oauth_state cookie expected 400 (Login CSRF blocked), got %d: %s", csrfRec.Code, csrfRec.Body.String())
+	}
+
+	// 2. Even with valid state cookie, DB session persistence failure in hosted mode must fail closed (503, no cookie/redirect)
+	srv.nativeAuth = auth.NewNativeAuthService(&failingSessionRepo{NativeAuthRepository: auth.NewMemoryNativeAuthRepository()}, nil)
+	failRec := doJSONReq(t, h, http.MethodGet, "/auth/google/callback?code=code1&state="+url.QueryEscape(stateParam), nil, loginRec.Result().Cookies(), "")
+	if failRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("hosted callback with session persistence failure expected 503 fail-closed, got %d: %s", failRec.Code, failRec.Body.String())
+	}
+	if sessC := extractCookie(failRec, "koda_session"); sessC != nil {
+		t.Fatalf("expected no koda_session cookie on persistence failure, got %+v", sessC)
+	}
+}
+
+func TestNativeAuth_ProductionOriginSchemeEnforcement(t *testing.T) {
+	srv, _ := setupAuthTestServer(t, config.Config{
+		Environment:              "production",
+		AllowInMemoryStoreInTest: true,
+		AllowedHosts:             []string{"127.0.0.1", "koda-workspace.vercel.app"},
+	})
+	h := srv.Handler()
+
+	for _, badOrigin := range []string{"http://koda-workspace.vercel.app", "ftp://koda-workspace.vercel.app", "null"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+		req.Host = "127.0.0.1:8420"
+		req.Header.Set("Origin", badOrigin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for Origin %q in production, got %d", badOrigin, rec.Code)
+		}
+	}
+
+	goodReq := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	goodReq.Host = "127.0.0.1:8420"
+	goodReq.Header.Set("Origin", "https://koda-workspace.vercel.app")
+	goodRec := httptest.NewRecorder()
+	h.ServeHTTP(goodRec, goodReq)
+	if goodRec.Code != http.StatusOK || goodRec.Header().Get("Access-Control-Allow-Origin") != "https://koda-workspace.vercel.app" {
+		t.Fatalf("expected 200 with HTTPS ACAO in production, got %d (ACAO=%q)", goodRec.Code, goodRec.Header().Get("Access-Control-Allow-Origin"))
 	}
 }

@@ -239,7 +239,7 @@ export function renderSectionContent(sectionId, s) {
 // ── Section 1: Account & Profile
 function renderAccountSection(s) {
   const acct = s.account || {};
-  const nativeUi = (typeof window !== "undefined" && window.__koda_native_ui) || { mode: "entry", email: "", challengeToken: "", verificationProof: "", devCode: "", error: "", notice: "", loading: false };
+  const nativeUi = (typeof window !== "undefined" && window.__koda_native_ui) || { mode: "entry", email: "", error: "", notice: "", loading: false };
   const authBoot = (typeof window !== "undefined" && window.__koda_auth_bootstrap) || {};
   const nAuth = authBoot.nativeAuth || {};
   const gAuth = authBoot.googleAuth || {};
@@ -248,7 +248,9 @@ function renderAccountSection(s) {
   const isGoogle = !isNative && (!!(gAuth.authenticated && gAuth.user) || !!acct.googleConnected);
   const isConnected = isNative || isGoogle;
   const emailVerified = isNative ? !!(nAuth.user ? nAuth.user.emailVerified : acct.emailVerified) : true;
-  const googleConfigured = gAuth.configured !== undefined ? !!gAuth.configured : true;
+  const canonicalRequired = !!nAuth.canonicalBackendRequired;
+  const googleConfigured = !!gAuth.configured;
+  const emailConfigured = !!nAuth.emailProviderConfigured;
 
   const inputStyle = "width:100%;box-sizing:border-box;padding:10px 14px;border-radius:10px;border:1px solid var(--panel-border);background:var(--bg, #000);color:var(--text);font-family:var(--font-mono);font-size:13px;";
   const labelStyle = "display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;";
@@ -256,6 +258,10 @@ function renderAccountSection(s) {
   const primaryPillBtn = "width:100%;height:44px;border-radius:9999px;border:none;background:#ffffff;color:#000000;font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;";
   const outlinePillBtn = "width:100%;height:44px;border-radius:9999px;border:1px solid var(--panel-border);background:transparent;color:var(--text);font-size:14px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px;";
   const googleSvg = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>`;
+  const backendNotice = canonicalRequired ? `
+    <div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(245,158,11,0.35);background:rgba(245,158,11,0.08);color:#fbbf24;font-size:12px;line-height:1.45;">
+      Canonical Koda Go backend is not connected yet. <a href="/settings/developer" data-nav-section="developer" style="color:#fff;text-decoration:underline;">Configure backend URL</a> to sign in or register.
+    </div>` : "";
 
   return `
   <div class="settings-group">
@@ -286,7 +292,7 @@ function renderAccountSection(s) {
               </span>
             `}
           </div>
-          <div style="font-size:12px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">${esc(acct.email || nAuth.user?.email || acct.googleEmail)}${(nAuth.user?.age || acct.age) ? ` · Age ${esc(nAuth.user?.age || acct.age)}` : ""}</div>
+          <div style="font-size:12px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">${esc(acct.email || nAuth.user?.email || acct.googleEmail)}</div>
           <div class="settings-avatar-card-actions" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
             <input type="file" id="avatar-file-input" accept="image/*" style="display:none;" />
             <button type="button" class="btn btn-secondary" data-action="upload-avatar-click" style="font-size:11px;padding:4px 12px;cursor:pointer;">Upload Avatar</button>
@@ -314,75 +320,48 @@ function renderAccountSection(s) {
         </div>
       ` : ""}
     ` : `
-      <!-- Logged Out: ChatGPT-Style Log in or sign up Card -->
+      <!-- Logged Out: Canonical Go ChatGPT-Style Log in or sign up Card -->
       <div class="settings-auth-hero-card" style="max-width:420px;margin:0 auto 28px;padding:28px 26px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:18px;display:flex;flex-direction:column;gap:14px;">
-        ${nativeUi.mode === "verify-code" ? `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-            <img src="/icon.png" alt="Koda" width="24" height="24" style="width:24px;height:24px;border-radius:6px;object-fit:cover;" />
-            <span style="font-weight:700;font-size:14px;color:var(--text);">Koda</span>
-          </div>
-          <div style="text-align:center;margin-bottom:4px;">
-            <h3 style="font-size:22px;font-weight:700;color:var(--text);margin:0 0 6px;">Check your inbox</h3>
-            <p style="font-size:13px;color:var(--text-muted);margin:0;line-height:1.45;">
-              Enter the verification code we just sent to <strong style="color:var(--text);">${esc(nativeUi.email || "")}</strong> to create your account
-            </p>
-          </div>
-          ${nativeUi.devCode ? `
-            <div style="padding:10px 14px;border-radius:12px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.04);font-size:12px;color:var(--text-muted);text-align:center;">
-              Email delivery is not configured on this server yet. Use code:
-              <div style="font-family:var(--font-mono);font-size:18px;font-weight:700;color:var(--text);letter-spacing:4px;margin-top:4px;">${esc(nativeUi.devCode)}</div>
-            </div>
-          ` : ""}
-          ${nativeUi.error ? `<div role="alert" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
-          ${nativeUi.notice ? `<div role="status" style="padding:9px 12px;border-radius:10px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(nativeUi.notice)}</div>` : ""}
-          <div>
-            <label for="settings-verify-code" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Code</label>
-            <input id="settings-verify-code" type="text" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" style="${pillInputStyle}letter-spacing:2px;font-family:var(--font-mono);" />
-          </div>
-          <button type="button" data-action="settings-email-verify" ${nativeUi.loading ? "disabled" : ""} style="${primaryPillBtn}">${nativeUi.loading ? "Verifying…" : "Continue"}</button>
-          <button type="button" data-action="settings-email-start" style="background:none;border:none;color:var(--text);font-size:13px;font-weight:500;cursor:pointer;padding:4px;margin:0 auto;">Resend email</button>
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div style="flex:1;height:1px;background:var(--panel-border);"></div>
-            <span style="font-size:11px;font-weight:600;color:var(--text-muted);">OR</span>
-            <div style="flex:1;height:1px;background:var(--panel-border);"></div>
-          </div>
-          <button type="button" data-action="settings-native-mode" data-mode="password" style="${outlinePillBtn}">Continue with password</button>
-          <button type="button" data-action="settings-native-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;">Use a different email</button>
-        ` : nativeUi.mode === "complete-profile" ? `
-          <div style="text-align:center;">
-            <img src="/icon.png" alt="Koda" width="36" height="36" style="width:36px;height:36px;border-radius:9px;display:block;margin:0 auto 12px;object-fit:cover;" />
-            <h3 style="font-size:21px;font-weight:700;color:var(--text);margin:0 0 6px;">Tell us about you</h3>
-            <p style="font-size:13px;color:var(--text-muted);margin:0;">Finish setting up your Koda account for <strong style="color:var(--text);">${esc(nativeUi.email || "")}</strong>.</p>
-          </div>
-          ${nativeUi.error ? `<div role="alert" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
-          <div>
-            <label for="settings-auth-fullname" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Full name</label>
-            <input id="settings-auth-fullname" type="text" placeholder="Full name" style="${pillInputStyle}" />
-          </div>
-          <div>
-            <label for="settings-auth-age" style="display:block;font-size:11.5px;color:var(--text-muted);margin:0 0 5px 14px;">Age</label>
-            <input id="settings-auth-age" type="number" min="13" max="120" placeholder="Age" style="${pillInputStyle}" />
-          </div>
-          <button type="button" data-action="settings-email-complete" ${nativeUi.loading ? "disabled" : ""} style="${primaryPillBtn}">${nativeUi.loading ? "Creating account…" : "Continue"}</button>
-        ` : nativeUi.mode === "password" ? `
+        ${nativeUi.mode === "password" ? `
           <div style="text-align:center;">
             <img src="/icon.png" alt="Koda" width="36" height="36" style="width:36px;height:36px;border-radius:9px;display:block;margin:0 auto 12px;object-fit:cover;" />
             <h3 style="font-size:20px;font-weight:700;color:var(--text);margin:0 0 4px;">Enter your password</h3>
-            <p style="font-size:12.5px;color:var(--text-muted);margin:0;">${esc(nativeUi.email || "Sign in with your Koda password")}</p>
+            <p style="font-size:12.5px;color:var(--text-muted);margin:0;">${esc(nativeUi.email || "Sign in to your Koda account")}</p>
           </div>
+          ${backendNotice}
           ${nativeUi.error ? `<div role="alert" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
           ${!nativeUi.email ? `<input id="settings-auth-email" type="email" placeholder="Email address" style="${pillInputStyle}" />` : ""}
           <input id="settings-auth-password" type="password" placeholder="Password" style="${pillInputStyle}" />
-          <button type="button" data-action="settings-submit-login" style="${primaryPillBtn}">Continue</button>
+          <button type="button" data-action="settings-submit-login" ${nativeUi.loading ? "disabled" : ""} style="${primaryPillBtn}">${nativeUi.loading ? "Signing in…" : "Continue"}</button>
           <div style="display:flex;justify-content:space-between;">
-            <button type="button" data-action="settings-native-mode" data-mode="verify-code" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="settings-native-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
             <button type="button" data-action="settings-native-mode" data-mode="forgot" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Forgot password?</button>
+          </div>
+          <button type="button" data-action="settings-native-mode" data-mode="signup" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;">
+            Don’t have an account? <span style="color:var(--text);text-decoration:underline;">Sign up</span>
+          </button>
+        ` : nativeUi.mode === "signup" ? `
+          <div style="text-align:center;">
+            <img src="/icon.png" alt="Koda" width="36" height="36" style="width:36px;height:36px;border-radius:9px;display:block;margin:0 auto 12px;object-fit:cover;" />
+            <h3 style="font-size:21px;font-weight:700;color:var(--text);margin:0 0 6px;">Create your account</h3>
+            <p style="font-size:13px;color:var(--text-muted);margin:0;">Set your Koda email and password.</p>
+          </div>
+          ${backendNotice}
+          ${nativeUi.error ? `<div role="alert" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
+          <input id="settings-auth-name" type="text" placeholder="Full name (optional)" style="${pillInputStyle}" />
+          <input id="settings-auth-email" type="email" value="${esc(nativeUi.email || "")}" placeholder="Email address" style="${pillInputStyle}" />
+          <input id="settings-auth-password" type="password" placeholder="Password (8+ characters)" style="${pillInputStyle}" />
+          <button type="button" data-action="settings-submit-register" ${nativeUi.loading ? "disabled" : ""} style="${primaryPillBtn}">${nativeUi.loading ? "Creating account…" : "Create Koda Account"}</button>
+          <div style="display:flex;justify-content:space-between;">
+            <button type="button" data-action="settings-native-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="settings-native-mode" data-mode="password" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Sign in instead</button>
           </div>
         ` : nativeUi.mode === "forgot" ? `
           <h3 style="font-size:18px;font-weight:700;color:var(--text);margin:0;">Reset your password</h3>
+          ${!emailConfigured ? `<div style="padding:8px 10px;border-radius:8px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.03);font-size:11.5px;color:var(--text-muted);">Email delivery is not configured on this backend.</div>` : ""}
           ${nativeUi.error ? `<div role="alert" style="padding:8px 10px;border-radius:8px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
           ${nativeUi.notice ? `<div role="status" style="padding:8px 10px;border-radius:8px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(nativeUi.notice)}</div>` : ""}
-          <input id="settings-reset-email" type="email" placeholder="Email address" style="${pillInputStyle}" />
+          <input id="settings-reset-email" type="email" value="${esc(nativeUi.email || "")}" placeholder="Email address" style="${pillInputStyle}" />
           <button type="button" data-action="settings-submit-reset-req" style="${primaryPillBtn}">Send Reset Instructions</button>
           <div style="display:flex;justify-content:space-between;">
             <button type="button" data-action="settings-native-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
@@ -401,6 +380,7 @@ function renderAccountSection(s) {
             <h3 style="font-size:22px;font-weight:700;color:var(--text);margin:0 0 6px;">Log in or sign up</h3>
             <p style="font-size:13px;color:var(--text-muted);margin:0;line-height:1.45;">You’ll get smarter responses and can upload files, images, and more.</p>
           </div>
+          ${backendNotice}
           ${nativeUi.error ? `<div role="alert" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
           ${nativeUi.notice ? `<div role="status" style="padding:9px 12px;border-radius:10px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(nativeUi.notice)}</div>` : ""}
           ${googleConfigured ? `
@@ -415,7 +395,10 @@ function renderAccountSection(s) {
             </div>
           ` : ""}
           <input id="settings-auth-email" type="email" value="${esc(nativeUi.email || "")}" placeholder="Email address" style="${pillInputStyle}" />
-          <button type="button" data-action="settings-email-start" ${nativeUi.loading ? "disabled" : ""} style="${primaryPillBtn}">${nativeUi.loading ? "Sending code…" : "Continue"}</button>
+          <button type="button" data-action="settings-email-continue" style="${primaryPillBtn}">Continue</button>
+          <button type="button" data-action="settings-native-mode" data-mode="signup" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;padding:2px;">
+            New to Koda? <span style="color:var(--text);text-decoration:underline;">Create an account</span>
+          </button>
         `}
         <div style="text-align:center;font-size:11.5px;color:var(--text-muted);margin-top:4px;">
           <a href="/terms" target="_blank" style="color:var(--text-muted);text-decoration:underline;">Terms of Use</a>

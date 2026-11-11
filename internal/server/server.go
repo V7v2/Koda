@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -189,7 +190,11 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 		billingRepo = billing.NewMemoryRepository()
 		nativeAuthRepo = auth.NewMemoryNativeAuthRepository()
 	}
-	nativeAuth := auth.NewNativeAuthService(nativeAuthRepo, nil)
+	var emailSender auth.EmailSender = &auth.UnconfiguredEmailSender{}
+	if strings.TrimSpace(cfg.ResendAPIKey) != "" {
+		emailSender = auth.NewResendEmailSender(cfg.ResendAPIKey, cfg.AuthEmailFrom)
+	}
+	nativeAuth := auth.NewNativeAuthService(nativeAuthRepo, emailSender)
 
 	walletService := billing.NewWalletService(billingRepo, nil)
 	attemptTracker := billing.NewAttemptTracker(billingRepo, walletService)
@@ -424,7 +429,7 @@ func (s *Server) isPlatformHealthProbe(r *http.Request) bool {
 	return h == "healthcheck.railway.app"
 }
 
-// isAllowedOrigin verifies that any browser Origin header matches an allowed host to block cross-origin abuse.
+// isAllowedOrigin verifies that any browser Origin header has a valid scheme and matches an allowed host to block cross-origin abuse.
 func (s *Server) isAllowedOrigin(originHeader string) bool {
 	raw := strings.TrimSpace(originHeader)
 	if raw == "" {
@@ -433,6 +438,16 @@ func (s *Server) isAllowedOrigin(originHeader string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "https" && scheme != "http" {
+		return false
+	}
+	if s.cfg.IsProduction() && scheme != "https" {
+		h := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+		if h != "127.0.0.1" && h != "localhost" && h != "::1" {
+			return false
+		}
 	}
 	return s.isAllowedHost(u.Host)
 }
@@ -974,9 +989,8 @@ func (s *Server) registerRoutes() {
 		})
 
 		s.mux.Handle("GET /styles/", assetHandler)
-		s.mux.Handle("GET /app", assetHandler)
-		s.mux.Handle("GET /app/", assetHandler)
 		s.mux.Handle("GET /icon.svg", assetHandler)
+		s.mux.Handle("GET /icon.png", assetHandler)
 		s.mux.Handle("GET /manifest.json", assetHandler)
 		s.mux.Handle("GET /states.html", assetHandler)
 		s.mux.Handle("GET /", assetHandler)
@@ -2935,13 +2949,17 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Defense-in-depth: check state cookie if present
-	if stateCookie, err := r.Cookie("koda_oauth_state"); err == nil && stateCookie != nil {
-		if stateCookie.Value != stateParam {
-			s.store.RecordAudit("google_oauth", "auth.csrf_state_mismatch", stateParam, "Cookie state does not match callback query state")
-			writeError(w, http.StatusBadRequest, "OAUTH_STATE_MISMATCH", "OAuth state cookie mismatch (login CSRF detected)")
-			return
-		}
+	// Bind OAuth callback strictly to the browser session that initiated /auth/google/login (Login CSRF defense).
+	stateCookie, err := r.Cookie("koda_oauth_state")
+	if err != nil || stateCookie == nil || strings.TrimSpace(stateCookie.Value) == "" {
+		s.store.RecordAudit("google_oauth", "auth.csrf_state_cookie_missing", stateParam, "Missing OAuth state cookie on callback")
+		writeError(w, http.StatusBadRequest, "OAUTH_STATE_MISSING", "Missing OAuth state cookie (login CSRF check failed)")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(stateParam)) != 1 {
+		s.store.RecordAudit("google_oauth", "auth.csrf_state_mismatch", stateParam, "Cookie state does not match callback query state")
+		writeError(w, http.StatusBadRequest, "OAUTH_STATE_MISMATCH", "OAuth state cookie mismatch (login CSRF detected)")
+		return
 	}
 
 	var oauthState *auth.OAuthState
@@ -3032,9 +3050,8 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:  time.Now().UTC().Add(24 * time.Hour),
 		LastSeenAt: time.Now().UTC(),
 	}
-	_ = s.store.SaveSession(sessionRecord)
 	if s.nativeAuth != nil {
-		_ = s.nativeAuth.PersistExternalSession(r.Context(), sessID, auth.NativeSession{
+		if err := s.nativeAuth.PersistExternalSession(r.Context(), sessID, auth.NativeSession{
 			UserID:        identity.Subject,
 			AuthMethod:    auth.AuthMethodGoogleOIDC,
 			GoogleSub:     identity.Subject,
@@ -3044,8 +3061,14 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 			ExpiresAt:     sessionRecord.ExpiresAt,
 			CreatedAt:     sessionRecord.CreatedAt,
 			LastSeenAt:    sessionRecord.LastSeenAt,
-		})
+		}); err != nil {
+			if s.cfg.IsHosted() {
+				writeError(w, http.StatusServiceUnavailable, "SESSION_PERSIST_UNAVAILABLE", "Unable to persist authenticated session")
+				return
+			}
+		}
 	}
+	_ = s.store.SaveSession(sessionRecord)
 
 	cookieSameSite := http.SameSiteLaxMode
 	if s.cfg.IsHosted() && isRequestSecure(r) {
@@ -3101,6 +3124,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isRequestSecure(r),
 		SameSite: cookieSameSite,
 	})
 
@@ -3323,9 +3348,9 @@ func (s *Server) checkRateLimit(bucketKey string, maxRequests int, window time.D
 		return true
 	}
 	type rateWindow struct {
-		mu         sync.Mutex
+		mu          sync.Mutex
 		windowStart time.Time
-		count      int
+		count       int
 	}
 	now := time.Now().UTC()
 	actual, _ := s.rateBuckets.LoadOrStore(bucketKey, &rateWindow{windowStart: now})

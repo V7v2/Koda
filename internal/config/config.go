@@ -12,25 +12,25 @@ import (
 // Config holds server-only runtime configuration and provider credentials.
 // Credentials must never be serialized to client responses.
 type Config struct {
-	Host                    string   `json:"-"`
-	Port                    int      `json:"-"`
-	DataDir                 string   `json:"-"`
-	OpenAIAPIKey            string   `json:"-"`
-	OpenAIBaseURL           string   `json:"-"`
-	AnthropicAPIKey         string   `json:"-"`
-	AnthropicBaseURL        string   `json:"-"`
-	GeminiAPIKey            string   `json:"-"`
-	GeminiBaseURL           string   `json:"-"`
-	DeepSeekAPIKey          string   `json:"-"`
-	DeepSeekBaseURL         string   `json:"-"`
-	GrokAPIKey              string   `json:"-"`
-	GrokBaseURL             string   `json:"-"`
-	PerplexityAPIKey        string   `json:"-"`
-	PerplexityBaseURL       string   `json:"-"`
-	MistralAPIKey           string   `json:"-"`
-	MistralBaseURL          string   `json:"-"`
-	MetaAPIKey              string   `json:"-"`
-	MetaBaseURL             string   `json:"-"`
+	Host                     string   `json:"-"`
+	Port                     int      `json:"-"`
+	DataDir                  string   `json:"-"`
+	OpenAIAPIKey             string   `json:"-"`
+	OpenAIBaseURL            string   `json:"-"`
+	AnthropicAPIKey          string   `json:"-"`
+	AnthropicBaseURL         string   `json:"-"`
+	GeminiAPIKey             string   `json:"-"`
+	GeminiBaseURL            string   `json:"-"`
+	DeepSeekAPIKey           string   `json:"-"`
+	DeepSeekBaseURL          string   `json:"-"`
+	GrokAPIKey               string   `json:"-"`
+	GrokBaseURL              string   `json:"-"`
+	PerplexityAPIKey         string   `json:"-"`
+	PerplexityBaseURL        string   `json:"-"`
+	MistralAPIKey            string   `json:"-"`
+	MistralBaseURL           string   `json:"-"`
+	MetaAPIKey               string   `json:"-"`
+	MetaBaseURL              string   `json:"-"`
 	GoogleClientID           string   `json:"-"`
 	GoogleClientSecret       string   `json:"-"`
 	GoogleRedirectURL        string   `json:"-"`
@@ -38,9 +38,11 @@ type Config struct {
 	PaymentProvider          string   `json:"-"`
 	PaymentWebhookSecret     string   `json:"-"`
 	DatabaseURL              string   `json:"-"`
-	AllowedHosts            []string `json:"-"`
+	AllowedHosts             []string `json:"-"`
 	OperatorToken            string   `json:"-"`
 	SessionSecret            string   `json:"-"`
+	ResendAPIKey             string   `json:"-"`
+	AuthEmailFrom            string   `json:"-"`
 	Environment              string   `json:"-"`
 	EnableSimulatedPayments  bool     `json:"-"`
 	AllowInMemoryStoreInTest bool     `json:"-"`
@@ -147,7 +149,7 @@ func Load(workDir string) Config {
 		allowedHosts = appendUniqueHost(allowedHosts, vercelURL)
 	}
 	// Explicit production domains only (never blanket *.vercel.app wildcard)
-	for _, d := range []string{"koda-genesis.vercel.app", "kodadev.in", "*.kodadev.in"} {
+	for _, d := range []string{"koda-workspace.vercel.app", "koda-genesis.vercel.app", "kodadev.in", "*.kodadev.in"} {
 		allowedHosts = appendUniqueHost(allowedHosts, d)
 	}
 
@@ -275,6 +277,8 @@ func Load(workDir string) Config {
 		AllowedHosts:            allowedHosts,
 		OperatorToken:           loadOperatorToken(),
 		SessionSecret:           strings.TrimSpace(os.Getenv("KODA_SESSION_SECRET")),
+		ResendAPIKey:            strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		AuthEmailFrom:           strings.TrimSpace(os.Getenv("AUTH_EMAIL_FROM")),
 	}
 }
 

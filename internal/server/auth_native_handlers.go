@@ -61,6 +61,8 @@ func (s *Server) clearSessionCookies(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isRequestSecure(r),
 		SameSite: cookieSameSite,
 	})
 }
@@ -103,7 +105,6 @@ func (s *Server) handleNativeRegister(w http.ResponseWriter, r *http.Request) {
 		"user":                    res.User,
 		"emailProviderConfigured": s.nativeAuth.IsEmailProviderConfigured(),
 		"emailVerificationSent":   res.EmailVerificationSent,
-		"sessionToken":            res.SessionToken,
 	})
 }
 
@@ -120,7 +121,8 @@ func (s *Server) handleNativeLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "Malformed JSON request")
 		return
 	}
-	if !s.checkRateLimit(clientRateKey(r, "login", req.Email), 8, time.Minute) {
+	if !s.checkRateLimit(clientRateKey(r, "login", req.Email), 8, time.Minute) ||
+		!s.checkRateLimit(clientRateKey(r, "login_ip", "ip"), 20, time.Minute) {
 		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts; please wait before trying again")
 		return
 	}
@@ -138,7 +140,6 @@ func (s *Server) handleNativeLogin(w http.ResponseWriter, r *http.Request) {
 		"userId":                  user.ID,
 		"user":                    user,
 		"emailProviderConfigured": s.nativeAuth.IsEmailProviderConfigured(),
-		"sessionToken":            rawTok,
 	})
 }
 
@@ -186,7 +187,7 @@ func (s *Server) handleConfirmEmailVerification(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "Malformed JSON request")
 		return
 	}
-	if !s.checkRateLimit(clientRateKey(r, "verify_confirm", "global"), 20, time.Minute) {
+	if !s.checkRateLimit(clientRateKey(r, "verify_confirm", "ip"), 20, time.Minute) {
 		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many verification attempts")
 		return
 	}
@@ -254,7 +255,7 @@ func (s *Server) handleConfirmPasswordReset(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "INVALID_JSON", "Malformed JSON request")
 		return
 	}
-	if !s.checkRateLimit(clientRateKey(r, "pw_reset_confirm", "global"), 10, time.Minute) {
+	if !s.checkRateLimit(clientRateKey(r, "pw_reset_confirm", "ip"), 10, time.Minute) {
 		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many password reset attempts")
 		return
 	}

@@ -8,53 +8,22 @@ let _demoState = null;
 function initDemoState() {
   if (_demoState) return _demoState;
 
-  let savedUser = null;
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (raw) savedUser = JSON.parse(raw);
-  } catch (_) {}
-
-  let savedAccounts = [];
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem("koda_byoa_accounts") : null;
-    if (raw) savedAccounts = JSON.parse(raw);
-  } catch (_) {}
-
-  if (savedUser && !savedAccounts.some(a => a.providerId === "gemini")) {
-    savedAccounts.unshift({
-      id: "acct_gemini_" + (savedUser.sub || "primary"),
-      provider: "gemini",
-      providerId: "gemini",
-      label: "Google Gemini (BYOA)",
-      email: savedUser.email || "aarancooldki@gmail.com",
-      accountTier: "Google Workspace / AI Account",
-      authType: "oauth_bearer",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected",
-      maskedSecret: "byoa_google_oidc_verified",
-      statusNote: "Connected via Google OIDC Account Session",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
-
   _demoState = {
     isWebDemo: true,
     sessionToken: "demo_tok_" + Math.random().toString(36).slice(2, 10),
     profile: {
-      id: savedUser?.sub ? `user_google_${savedUser.sub}` : "user_web_demo",
-      email: savedUser?.email || "",
-      name: savedUser?.name || "Guest",
-      authStatus: savedUser ? "google_authenticated" : "demo_guest",
+      id: "user_web_demo",
+      email: "",
+      name: "Guest",
+      authStatus: "demo_guest",
       isPrimary: true,
-      linkedEmails: savedUser?.email ? [savedUser.email] : [],
-      googleIdentity: savedUser || null,
+      linkedEmails: [],
+      googleIdentity: null,
     },
     googleAuth: {
-      configured: true,
-      authenticated: !!savedUser,
-      user: savedUser,
+      configured: false,
+      authenticated: false,
+      user: null,
     },
     projects: [
       {
@@ -294,7 +263,7 @@ export const kodaAPI = {
     } catch (err) {
       const host = typeof window !== "undefined" ? window.location.hostname : "";
       const isLocalhost = host === "localhost" || host === "127.0.0.1";
-      const isProdHost = host === "kodadev.in" || host.endsWith(".kodadev.in") || host === "koda-genesis.vercel.app";
+      const isProdHost = host === "kodadev.in" || host.endsWith(".kodadev.in") || host === "koda-genesis.vercel.app" || host === "koda-workspace.vercel.app" || host.endsWith(".vercel.app");
       const explicitDemo = !isProdHost && typeof window !== "undefined" && (
         new URLSearchParams(window.location.search).get("demo") === "true" ||
         localStorage.getItem("koda_allow_client_demo") === "true"
@@ -883,15 +852,8 @@ export const kodaAPI = {
       remoteAccounts = await requestJSON("/api/v1/accounts");
     } catch (_) {}
 
-    let localAccounts = [];
-    try {
-      const raw = typeof window !== "undefined" ? localStorage.getItem("koda_byoa_accounts") : null;
-      if (raw) localAccounts = JSON.parse(raw);
-    } catch (_) {}
-
     const map = new Map();
     for (const a of (remoteAccounts || [])) { if (a && a.id) map.set(a.id, a); }
-    for (const a of (localAccounts || [])) { if (a && a.id) map.set(a.id, a); }
     if (typeof _demoState !== "undefined" && _demoState && _demoState.accounts) {
       for (const a of _demoState.accounts) { if (a && a.id) map.set(a.id, a); }
     }
@@ -903,69 +865,14 @@ export const kodaAPI = {
   },
 
   async addAccount(payload) {
-    const provId = payload.providerId || payload.provider || "gemini";
-    let email = payload.email || "";
-    if (!email && typeof window !== "undefined") {
-      try {
-        const u = JSON.parse(localStorage.getItem("koda_google_user") || "{}");
-        if (u.email) email = u.email;
-      } catch (_) {}
+    const data = await requestJSON("/api/v1/accounts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (typeof _demoState !== "undefined" && _demoState && data?.account) {
+      _demoState.accounts = [data.account, ...(_demoState.accounts || []).filter(a => a.id !== data.account.id)];
     }
-    if (!email) email = "aarancooldki@gmail.com";
-
-    const label = payload.label || (provId.toUpperCase() + " Account (BYOA)");
-    const tier = payload.accountTier || "Active BYOA Session";
-    const secret = (payload.secret || "").trim();
-
-    const acct = {
-      id: "acct_" + provId + "_" + Date.now().toString(36),
-      provider: provId,
-      providerId: provId,
-      label,
-      email,
-      accountTier: tier,
-      authType: secret ? "api_key" : "oauth_bearer",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected",
-      maskedSecret: secret ? (secret.length > 8 ? secret.slice(0, 4) + "..." + secret.slice(-4) : "••••••••") : "byoa_session_verified",
-      secret: secret || ("byoa_" + provId + "_session"),
-      isDefault: true,
-      statusNote: "Verified BYOA Account Connection",
-      assignedCategory: payload.assignedCategory || "general",
-      priority: payload.priority || 5,
-      createdAt: new Date().toISOString(),
-    };
-
-    // Save to localStorage
-    try {
-      let existing = [];
-      const raw = localStorage.getItem("koda_byoa_accounts");
-      if (raw) existing = JSON.parse(raw);
-      existing = [acct, ...existing.filter(a => a.providerId !== provId)];
-      localStorage.setItem("koda_byoa_accounts", JSON.stringify(existing));
-    } catch (_) {}
-
-    // Send to serverless API
-    try {
-      await requestJSON("/api/v1/accounts", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-    } catch (_) {}
-
-    if (typeof _demoState !== "undefined" && _demoState) {
-      _demoState.accounts = [acct, ...(_demoState.accounts || []).filter(a => a.providerId !== provId)];
-      if (_demoState.providers) {
-        const p = _demoState.providers.find(x => x.id === provId);
-        if (p) {
-          p.authConfigured = true;
-          p.connectionState = "connected_validated";
-          p.providerStatus = "ready";
-        }
-      }
-    }
-    return acct;
+    return data;
   },
 
   async toggleAccount(accountId, enabled) {
@@ -1106,73 +1013,24 @@ export const kodaAPI = {
     return requestJSON("/api/v1/auth/status");
   },
 
-  async startEmailAuth(email) {
-    return requestJSON("/api/v1/auth/email/start", {
-      method: "POST",
-      body: JSON.stringify({ email: email || "" }),
-    });
-  },
-
-  async verifyEmailCode({ email, code, challengeToken } = {}) {
-    return requestJSON("/api/v1/auth/email/verify-code", {
-      method: "POST",
-      body: JSON.stringify({
-        email: email || "",
-        code: code || "",
-        challengeToken: challengeToken || "",
-      }),
-    });
-  },
-
-  async completeEmailOnboarding({ email, verificationProof, fullName, age } = {}) {
-    const res = await requestJSON("/api/v1/auth/email/complete", {
-      method: "POST",
-      body: JSON.stringify({
-        email: email || "",
-        verificationProof: verificationProof || "",
-        fullName: fullName || "",
-        age: Number(age),
-      }),
-    });
-    if (res && typeof res.sessionToken === "string" && res.sessionToken) {
-      sessionToken = res.sessionToken;
-    }
-    return res;
-  },
-
-  async googleOneTapLogin(credential) {
-    return requestJSON("/api/auth/google/onetap", {
-      method: "POST",
-      body: JSON.stringify({ credential: credential || "" }),
-    });
-  },
-
   async registerNative({ email, password, displayName } = {}) {
     if (_isWebDemo) {
       return Promise.reject(new Error("Native registration requires the live Koda backend server."));
     }
-    const res = await requestJSON("/api/v1/auth/register", {
+    return requestJSON("/api/v1/auth/register", {
       method: "POST",
       body: JSON.stringify({ email: email || "", password: password || "", displayName: displayName || "" }),
     });
-    if (res && typeof res.sessionToken === "string" && res.sessionToken) {
-      sessionToken = res.sessionToken;
-    }
-    return res;
   },
 
   async loginNative({ email, password } = {}) {
     if (_isWebDemo) {
       return Promise.reject(new Error("Native sign-in requires the live Koda backend server."));
     }
-    const res = await requestJSON("/api/v1/auth/login", {
+    return requestJSON("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ email: email || "", password: password || "" }),
     });
-    if (res && typeof res.sessionToken === "string" && res.sessionToken) {
-      sessionToken = res.sessionToken;
-    }
-    return res;
   },
 
   requestEmailVerification() {
@@ -1268,6 +1126,11 @@ export const kodaAPI = {
     if (base) {
       window.location.href = `${base}/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
       return true;
+    }
+    const host = typeof window !== "undefined" ? window.location.hostname : "";
+    const isHostedStatic = host === "kodadev.in" || host.endsWith(".kodadev.in") || host.endsWith(".vercel.app");
+    if (isHostedStatic) {
+      return false;
     }
     window.location.href = `/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
     return true;

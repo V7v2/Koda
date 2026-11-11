@@ -428,7 +428,7 @@ Voice Output:   ${speechSynthSupported ? "Browser speechSynthesis TTS available"
 
           <div class="modal-actions" style="justify-content:space-between;">
             <div style="display:flex;gap:8px;">
-              <a href="/api/v1/workspace/snapshot${state && state.sessionToken ? '?token=' + encodeURIComponent(state.sessionToken) : ''}" class="ghost-btn" style="text-decoration:none;">Export Snapshot JSON</a>
+              <a href="/api/v1/workspace/snapshot" class="ghost-btn" style="text-decoration:none;">Export Snapshot JSON</a>
               <button type="button" class="danger-btn" data-action="reset-workspace">Reset Workspace Data</button>
             </div>
             <button type="button" class="primary-btn" data-action="close-modal">Done</button>
@@ -440,13 +440,13 @@ Voice Output:   ${speechSynthSupported ? "Browser speechSynthesis TTS available"
 
   if (state.activeModal === "accounts") {
     const profile = state.profile || {
-      email: "aarancooldki@gmail.com",
-      name: "Aaran (Founder)",
-      isPrimary: true,
+      email: "",
+      name: "Guest",
+      isPrimary: false,
       linkedEmails: [],
     };
     const accounts = state.accounts || [];
-    const primaryEmail = profile.email || "aarancooldki@gmail.com";
+    const primaryEmail = profile.email || "";
     const linkedEmails = profile.linkedEmails || [];
 
     const top6Providers = [
@@ -690,7 +690,7 @@ Voice Output:   ${speechSynthSupported ? "Browser speechSynthesis TTS available"
 
           <div class="modal-actions" style="margin-top:20px;justify-content:space-between;">
             <div style="display:flex;gap:8px;">
-              <a href="/api/v1/workspace/snapshot${state && state.sessionToken ? '?token=' + encodeURIComponent(state.sessionToken) : ''}" class="ghost-btn" style="text-decoration:none;">Export Vault Snapshot</a>
+              <a href="/api/v1/workspace/snapshot" class="ghost-btn" style="text-decoration:none;">Export Vault Snapshot</a>
               <button type="button" class="danger-btn" data-action="reset-workspace">Reset All State</button>
             </div>
             <button type="button" class="primary-btn" data-action="close-modal">Done</button>
@@ -1092,7 +1092,7 @@ export function renderGatewayOverlay(state) {
   if (hasActiveAccount && state.activeModal !== "gateway") return "";
 
   const canDismiss = hasActiveAccount && state.activeModal === "gateway";
-  const profile = state.profile || { email: "aarancooldki@gmail.com" };
+  const profile = state.profile || { email: "" };
 
   return `
   <div class="gateway-overlay-backdrop ${canDismiss ? 'is-dismissible' : 'is-mandatory'}" role="dialog" aria-modal="true" aria-labelledby="gateway-title">
@@ -1118,7 +1118,7 @@ export function renderGatewayOverlay(state) {
             <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
             <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
           </svg>
-          <span style="font-weight:600;">Continue with Google (${escapeHTML(profile.email || "aarancooldki@gmail.com")})</span>
+          <span style="font-weight:600;">Continue with Google${profile.email ? ` (${escapeHTML(profile.email)})` : ""}</span>
         </button>
 
         <div class="gateway-divider">

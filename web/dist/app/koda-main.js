@@ -28,45 +28,13 @@ export async function reloadBootstrap(silent = true) {
 
   const isNativeAuthed = !!(data.nativeAuth && data.nativeAuth.authenticated && data.nativeAuth.user);
   const isGoogleServerAuthed = !!(data.googleAuth && data.googleAuth.authenticated && data.googleAuth.user);
-  let savedGoogleUser = null;
-  if (!isNativeAuthed && (isGoogleServerAuthed || data.isWebDemo)) {
-    try {
-      const raw = localStorage.getItem("koda_google_user");
-      if (raw) savedGoogleUser = JSON.parse(raw);
-    } catch (_) {}
-  }
-
-  let savedAccounts = [];
   try {
-    const raw = localStorage.getItem("koda_byoa_accounts");
-    if (raw) savedAccounts = JSON.parse(raw);
+    localStorage.removeItem("koda_google_user");
+    localStorage.removeItem("koda_byoa_accounts");
   } catch (_) {}
-
-  if (savedGoogleUser && !savedAccounts.some(a => a.providerId === "gemini")) {
-    savedAccounts.unshift({
-      id: "acct_gemini_" + (savedGoogleUser.sub || "primary"),
-      provider: "gemini",
-      providerId: "gemini",
-      label: "Google Gemini (BYOA)",
-      email: savedGoogleUser.email,
-      accountTier: "Google Workspace / AI Account",
-      authType: "oauth_bearer",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected",
-      maskedSecret: "byoa_google_oidc_verified",
-      statusNote: "Connected via Google OIDC Account Session",
-      isPrimary: true,
-      createdAt: new Date().toISOString()
-    });
-    try {
-      localStorage.setItem("koda_byoa_accounts", JSON.stringify(savedAccounts));
-    } catch (_) {}
-  }
 
   const mergedMap = new Map();
   for (const a of (data.accounts || [])) { if (a && a.id) mergedMap.set(a.id, a); }
-  for (const a of savedAccounts) { if (a && a.id) mergedMap.set(a.id, a); }
 
   const accounts = Array.from(mergedMap.values()).map(a => ({
     ...a,
@@ -99,32 +67,22 @@ export async function reloadBootstrap(silent = true) {
     bootstrapped: true,
     isWebDemo: !!data.isWebDemo,
     sessionToken: tok,
-    profile: data.profile || (savedGoogleUser ? {
-      id: `user_google_${savedGoogleUser.sub}`,
-      email: savedGoogleUser.email,
-      name: savedGoogleUser.name,
-      authStatus: "google_authenticated",
-      isPrimary: true,
-      linkedEmails: [savedGoogleUser.email],
-      googleIdentity: savedGoogleUser
-    } : null),
+    profile: data.profile || null,
     googleAuth: isNativeAuthed
       ? { configured: !!(data.googleAuth && data.googleAuth.configured), authenticated: false, user: null }
-      : ((data.googleAuth && data.googleAuth.user) ? data.googleAuth : (savedGoogleUser ? {
+      : {
           configured: !!(data.googleAuth && data.googleAuth.configured),
-          authenticated: true,
-          user: savedGoogleUser
-        } : {
-          configured: !!(data.googleAuth && data.googleAuth.configured),
-          authenticated: false,
-          user: null
-        })),
+          authenticated: isGoogleServerAuthed,
+          canonicalBackendRequired: !!(data.googleAuth && data.googleAuth.canonicalBackendRequired),
+          user: isGoogleServerAuthed ? data.googleAuth.user : null
+        },
     nativeAuth: data.nativeAuth || {
       enabled: true,
       authenticated: false,
       authMethod: "",
       user: null,
       emailProviderConfigured: false,
+      canonicalBackendRequired: false,
     },
     accounts,
     conversations,
@@ -235,66 +193,29 @@ async function bootstrap() {
     return;
   }
 
-  // Handle OAuth redirect notifications in URL query params
+  // Handle OAuth redirect notifications in URL query params (no tokens or PII in URL)
   const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get("auth") === "success") {
-    let googleUser = null;
-    const gAuthParam = urlParams.get("google_auth");
-    if (gAuthParam) {
-      try {
-        googleUser = JSON.parse(atob(gAuthParam.replace(/-/g, "+").replace(/_/g, "/")));
-        localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
-      } catch (e) {
-        try {
-          googleUser = JSON.parse(decodeURIComponent(gAuthParam));
-          localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
-        } catch (_) {}
-      }
-    }
-    if (!googleUser) {
-      try {
-        const stored = localStorage.getItem("koda_google_user");
-        if (stored) googleUser = JSON.parse(stored);
-      } catch (_) {}
-    }
-    if (googleUser) {
-      setState({
-        profile: {
-          id: `user_google_${googleUser.sub}`,
-          email: googleUser.email,
-          name: googleUser.name,
-          authStatus: "google_authenticated",
-          isPrimary: true,
-          linkedEmails: [googleUser.email],
-          googleIdentity: googleUser
-        },
-        googleAuth: {
-          configured: true,
-          authenticated: true,
-          user: googleUser
-        }
-      });
-      showToast(`Signed in with Google as ${googleUser.email}`, "ok", 4500);
+    const gUser = getState().googleAuth?.user;
+    if (gUser?.email) {
+      showToast(`Signed in with Google as ${gUser.email}`, "ok", 4500);
     } else {
-      showToast("Signed in with Google successfully", "ok", 4000);
-    }
-    const sessionParam = urlParams.get("session");
-    if (sessionParam) {
-      kodaAPI.setSessionToken(sessionParam);
-      setStreamToken(sessionParam);
-      setState({ sessionToken: sessionParam });
+      showToast("Signed in successfully", "ok", 3500);
     }
     window.history.replaceState(null, "", window.location.pathname);
+  } else if (urlParams.get("auth") === "signup" || urlParams.get("auth") === "signin") {
+    const requestedMode = urlParams.get("auth") === "signup" ? "signup" : "entry";
+    setState({ authModalOpen: true, authModalMode: requestedMode, authModalError: "", authModalNotice: "" });
+    window.history.replaceState(null, "", window.location.pathname);
   } else if (urlParams.get("auth") === "logged_out") {
-    localStorage.removeItem("koda_google_user");
     setState({
       googleAuth: {
-        configured: true,
+        configured: !!getState().googleAuth?.configured,
         authenticated: false,
         user: null
       }
     });
-    showToast("Signed out of Google session", "ok", 3000);
+    showToast("Signed out", "ok", 3000);
     window.history.replaceState(null, "", window.location.pathname);
   } else if (urlParams.get("auth_error")) {
     const errCode = urlParams.get("auth_error");
@@ -310,7 +231,6 @@ async function bootstrap() {
   // Initial render
   render();
   try { initVideoBackground(); } catch (_) {}
-  try { initGoogleOneTap(); } catch (_) {}
 
   // Wire re-render on every state change
   subscribe(() => {
@@ -326,67 +246,11 @@ async function bootstrap() {
   }
 
   // Attach global event handlers
-  attachGlobalHandlers(tok);
-}
-
-function initGoogleOneTap() {
-  const s = getState();
-  const isNativeAuthed = !!(s.nativeAuth && s.nativeAuth.authenticated && s.nativeAuth.user);
-  const isGoogleAuthed = !!(s.googleAuth && s.googleAuth.authenticated && s.googleAuth.user);
-  if (isNativeAuthed || isGoogleAuthed) return;
-  try {
-    if (sessionStorage.getItem("koda_onetap_dismissed") === "1") return;
-  } catch (_) {}
-
-  const clientId = s.googleAuth?.clientId || "996217055398-nb71jjvd4pjmscb2spjtv1dtfckocpob.apps.googleusercontent.com";
-  if (!clientId) return;
-
-  const startPrompt = () => {
-    if (!window.google?.accounts?.id) return;
-    window.google.accounts.id.initialize({
-      client_id: clientId,
-      auto_select: false,
-      cancel_on_tap_outside: true,
-      callback: async (response) => {
-        if (!response?.credential) return;
-        try {
-          const res = await kodaAPI.googleOneTapLogin(response.credential);
-          if (res?.user) {
-            localStorage.setItem("koda_google_user", JSON.stringify(res.user));
-            await reloadBootstrap(true);
-            showToast(`Signed in with Google as ${res.user.email}`, "ok", 4000);
-          }
-        } catch (err) {
-          showToast(err.message || "Google sign-in failed", "err", 4000);
-        }
-      },
-    });
-    window.google.accounts.id.prompt((notification) => {
-      if (notification.isDismissedMoment?.() || notification.isSkippedMoment?.()) {
-        try { sessionStorage.setItem("koda_onetap_dismissed", "1"); } catch (_) {}
-      }
-    });
-  };
-
-  if (window.google?.accounts?.id) {
-    startPrompt();
-    return;
-  }
-  const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
-  if (existing) {
-    existing.addEventListener("load", startPrompt, { once: true });
-    return;
-  }
-  const script = document.createElement("script");
-  script.src = "https://accounts.google.com/gsi/client";
-  script.async = true;
-  script.defer = true;
-  script.onload = startPrompt;
-  document.head.appendChild(script);
+  attachGlobalHandlers();
 }
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
-function attachGlobalHandlers(tok) {
+function attachGlobalHandlers() {
   // Composer send
   document.addEventListener("koda:send", async (e) => {
     const { prompt } = e.detail;
@@ -729,11 +593,13 @@ function launchApp() {
       console.error("Koda bootstrap error:", err);
       const root = document.getElementById("koda-app");
       if (root) {
+        root.className = "";
+        delete root.dataset.rendered;
         root.innerHTML = `
-          <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#F3EDE0;color:#1A1A1A;font-family:sans-serif;text-align:center;padding:20px;">
-            <h2 style="margin-bottom:8px;">Koda Workspace Initialization Notice</h2>
-            <p style="color:#666;max-width:500px;margin-bottom:16px;">${err?.message || "An unexpected error occurred while starting the workspace interface."}</p>
-            <button onclick="location.reload()" style="padding:8px 16px;background:#C85A32;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Reload Workspace</button>
+          <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:100vw;min-height:100vh;background:#09090b;color:#f4f4f5;font-family:sans-serif;text-align:center;padding:24px;box-sizing:border-box;">
+            <h2 style="margin-bottom:8px;font-size:20px;">Koda Workspace Initialization Notice</h2>
+            <p style="color:#a1a1aa;max-width:500px;margin-bottom:16px;font-size:14px;">${err?.message || "An unexpected error occurred while starting the workspace interface."}</p>
+            <button onclick="location.reload()" style="padding:10px 18px;background:#ffffff;color:#000000;border:none;border-radius:9999px;cursor:pointer;font-weight:600;">Reload Workspace</button>
           </div>`;
       }
     });
