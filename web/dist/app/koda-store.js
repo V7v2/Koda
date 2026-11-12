@@ -34,7 +34,7 @@ let _state = {
   accounts: [],             // domain.Account[]
   vaultOpen: false,         // slide-over drawer
   vaultCollapsed: true,     // closed by default
-  sidebarExpanded: false,   // collapsed compact rail by default
+  sidebarExpanded: typeof window !== "undefined" ? window.innerWidth > 900 : true,
 
   // ── Debate / Feed ─────────────────────────────────────────────────────────
   debateId: null,

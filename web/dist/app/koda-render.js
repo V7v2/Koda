@@ -2253,7 +2253,19 @@ function _patchFeed(s) {
   }
 
   const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
-  const targetConvId = conv?.id || "";
+  if (!conv) {
+    if (feed.dataset.convId !== "") {
+      _rebuildFeedInner(s);
+      return;
+    }
+    const inner = feed.querySelector(".feed__inner");
+    if (!inner || !inner.querySelector(".home-hero")) {
+      _rebuildFeedInner(s);
+    }
+    return;
+  }
+
+  const targetConvId = conv.id || "";
   if (feed.dataset.convId !== targetConvId) {
     _rebuildFeedInner(s);
     return;
