@@ -126,6 +126,34 @@ export function renderMarkdownSafe(text) {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:#93c5fd;background:rgba(255,255,255,0.04);padding:1px 5px;border-radius:3px;">${formula.trim()}</code>`;
   });
 
+  // 7c. Parse Markdown Tables (| col1 | col2 | \n | --- | --- | \n | val1 | val2 |)
+  s = s.replace(/((?:^|\n)\|[^\n]+\|\r?\n\|[-:\s|]+\|\r?\n(?:\|[^\n]+\|\r?\n?)+)/g, (tableText) => {
+    const rawLines = tableText.trim().split("\n").map(l => l.trim()).filter(Boolean);
+    if (rawLines.length < 2) return tableText;
+
+    const headerLine = rawLines[0];
+    const headerCells = headerLine.split("|").slice(1, -1).map(c => c.trim());
+
+    const sepLine = rawLines[1];
+    if (!sepLine.includes("-")) return tableText;
+
+    const bodyLines = rawLines.slice(2);
+    const theadHTML = `<thead><tr style="border-bottom:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);">${headerCells.map(c => `<th style="text-align:left;padding:10px 14px;font-weight:600;font-size:12.5px;color:var(--text);letter-spacing:0.02em;">${c}</th>`).join("")}</tr></thead>`;
+
+    const tbodyHTML = `<tbody>${bodyLines.map(rowLine => {
+      const cells = rowLine.split("|").slice(1, -1).map(c => c.trim());
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);transition:background 0.15s ease;">${cells.map(c => `<td style="padding:10px 14px;font-size:13px;line-height:1.55;color:var(--text);">${c}</td>`).join("")}</tr>`;
+    }).join("")}</tbody>`;
+
+    return `
+    <div class="table-wrapper" style="margin:16px 0;overflow-x:auto;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
+        ${theadHTML}
+        ${tbodyHTML}
+      </table>
+    </div>`;
+  });
+
   // 8. Numbered lists (1. item) & Bullet points (- item or * item)
   s = s.replace(/^\s*(\d+)\.\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);font-weight:600;flex-shrink:0;min-width:18px;">$1.</span><span>$2</span></div>');
   s = s.replace(/^\s*[\*\-]\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
@@ -154,7 +182,7 @@ export function renderMarkdownSafe(text) {
           <span>Copy code</span>
         </button>
       </div>
-      <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;"><code>${item.code}</code></pre>
+      <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
     </div>`;
   });
 
@@ -1481,7 +1509,11 @@ function renderToast(s) {
 // ─── Scroll pill ──────────────────────────────────────────────────────────────
 function renderScrollPill(s) {
   if (s.scrollAtBottom) return "";
-  return `<button class="scroll-pill" data-action="scroll-to-bottom" aria-label="New output">↓ New output</button>`;
+  const isStreaming = s.conn === "live";
+  if (isStreaming) {
+    return `<button class="scroll-pill is-streaming" data-action="scroll-to-bottom" aria-label="New output"><span class="pill-dot"></span><span>↓ New output</span></button>`;
+  }
+  return `<button class="scroll-pill is-idle" data-action="scroll-to-bottom" title="Scroll to bottom" aria-label="Scroll to bottom"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
 }
 
 // ─── Scrim ────────────────────────────────────────────────────────────────────
