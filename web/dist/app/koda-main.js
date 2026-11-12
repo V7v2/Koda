@@ -104,7 +104,8 @@ export async function reloadBootstrap(silent = true) {
     executableModels: Array.isArray(data.executableModels) ? data.executableModels : [],
     userModelPreferences: data.userModelPreferences || { routingMode: "auto", preferredManualModel: "", enabledModels: [] },
     hasConfiguredProviders: !!data.hasConfiguredProviders,
-    wallet: data.wallet || null,
+    airouterConfigured: !!data.airouterConfigured,
+    userApiKeys: Array.isArray(data.userApiKeys) ? data.userApiKeys : [],
     selectedProviderId: (() => {
       const prefs = data.userModelPreferences || {};
       if (prefs.routingMode !== "manual") return "auto";
@@ -127,27 +128,17 @@ export async function reloadBootstrap(silent = true) {
     conn: "closed",
   });
 
-  // Hydrate live wallet summary & packages asynchronously
+  // Hydrate user API keys & model preferences asynchronously
   await Promise.all([
-    kodaAPI.getWalletSummary().catch(() => null),
-    kodaAPI.getWalletTransactions().catch(() => null),
-    kodaAPI.getWalletUsage().catch(() => null),
+    kodaAPI.listUserAPIKeys().catch(() => null),
     kodaAPI.getUserPreferences().catch(() => null),
-  ]).then(([walSum, walTx, walUsage, userPrefsRes]) => {
+  ]).then(([keysRes, userPrefsRes]) => {
     const patch = {};
-    if (walSum && walSum.wallet) {
-      patch.wallet = walSum.wallet;
-      if (Array.isArray(walSum.packages)) patch.walletPackages = walSum.packages;
-      if (Array.isArray(walSum.recentTransactions)) patch.walletTransactions = walSum.recentTransactions;
-    } else {
-      patch.wallet = data.wallet || null;
-      patch.walletTransactions = [];
-    }
-    if (walTx && Array.isArray(walTx.transactions)) {
-      patch.walletTransactions = walTx.transactions;
-    }
-    if (walUsage) {
-      patch.walletUsage = walUsage;
+    if (keysRes) {
+      if (Array.isArray(keysRes.apiKeys)) patch.userApiKeys = keysRes.apiKeys;
+      if (typeof keysRes.airouterConfigured === "boolean") patch.airouterConfigured = keysRes.airouterConfigured;
+      if (Array.isArray(keysRes.executableModels)) patch.executableModels = keysRes.executableModels;
+      if (typeof keysRes.hasConfiguredProviders === "boolean") patch.hasConfiguredProviders = keysRes.hasConfiguredProviders;
     }
     if (userPrefsRes && userPrefsRes.preferences) {
       const prefs = userPrefsRes.preferences;
@@ -445,21 +436,7 @@ function attachGlobalHandlers() {
             render();
             autoScroll();
 
-            // Refresh live wallet balance, usage, and sidebar conversation titles (including async AI title updates)
-            Promise.all([
-              kodaAPI.getWalletSummary().catch(() => null),
-              kodaAPI.getWalletUsage().catch(() => null),
-              kodaAPI.getWalletTransactions().catch(() => null),
-            ]).then(([walSum, walUsage, walTx]) => {
-              const patch = {};
-              if (walSum?.wallet) patch.wallet = walSum.wallet;
-              if (walUsage) patch.walletUsage = walUsage;
-              if (walTx?.transactions) patch.walletTransactions = walTx.transactions;
-              if (Object.keys(patch).length > 0) {
-                setState(patch);
-                render();
-              }
-            });
+            // Refresh sidebar conversation titles (including async AI title updates)
             setTimeout(() => {
               kodaAPI.bootstrap().then(b => {
                 if (b && Array.isArray(b.conversations)) {

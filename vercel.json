@@ -12,11 +12,11 @@
     },
     {
       "source": "/login",
-      "destination": "/api/auth/google/login"
+      "destination": "/login"
     },
     {
       "source": "/signup",
-      "destination": "/api/auth/google/login"
+      "destination": "/login"
     },
     {
       "source": "/logout",

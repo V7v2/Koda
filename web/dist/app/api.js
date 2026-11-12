@@ -752,12 +752,7 @@ export const kodaAPI = {
     if (!resp.ok) {
       const errData = await resp.json().catch(() => ({}));
       let errMsg = errData.message || errData.error || `HTTP ${resp.status}`;
-      let errCode = errData.code || (resp.status === 402 ? "INSUFFICIENT_BALANCE" : `HTTP_${resp.status}`);
-
-      if (resp.status === 402 || errCode === "INSUFFICIENT_BALANCE" || errCode === "INSUFFICIENT_CREDITS") {
-        errCode = "INSUFFICIENT_BALANCE";
-        errMsg = "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.";
-      }
+      let errCode = errData.code || `HTTP_${resp.status}`;
 
       const err = new Error(errMsg);
       err.code = errCode;
@@ -1326,6 +1321,30 @@ export const kodaAPI = {
     return requestJSON("/api/v1/user/preferences", {
       method: "PUT",
       body: JSON.stringify(payload || {})
+    });
+  },
+
+  async listUserAPIKeys() {
+    return requestJSON("/api/v1/user/api-keys");
+  },
+
+  async saveUserAPIKey(payload) {
+    return requestJSON("/api/v1/user/api-keys", {
+      method: "PUT",
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async deleteUserAPIKey(providerId) {
+    return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}`, {
+      method: "DELETE"
+    });
+  },
+
+  async validateUserAPIKey(providerId, apiKey = "", baseUrl = "") {
+    return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}/validate`, {
+      method: "POST",
+      body: JSON.stringify({ apiKey, baseUrl })
     });
   },
 

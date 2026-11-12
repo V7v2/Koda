@@ -122,12 +122,9 @@ async function syncBackendSettingsData() {
     }
     saveSettings({ account: acct });
   }
-  const [userPrefsRes, walSum, walUsage, walTx, walQuote] = await Promise.all([
+  const [userPrefsRes, keysRes] = await Promise.all([
     kodaAPI.getUserPreferences().catch(() => null),
-    kodaAPI.getWalletSummary().catch(() => null),
-    kodaAPI.getWalletUsage().catch(() => null),
-    kodaAPI.getWalletTransactions().catch(() => null),
-    kodaAPI.createCheckoutQuote({ packageId: "pkg_builder", provider: "simulated", feeBearerMode: "DEDUCTED_FROM_GROSS" }).catch(() => null),
+    kodaAPI.listUserAPIKeys().catch(() => null),
   ]);
   if (userPrefsRes) {
     if (Array.isArray(userPrefsRes.executableModels)) {
@@ -152,13 +149,11 @@ async function syncBackendSettingsData() {
   if (activeSection === "developer" || !window.__koda_dev_health) {
     await probeDeveloperHealth().catch(() => null);
   }
-  if (walSum) {
-    window.__koda_wallet = walSum.wallet || walSum;
-    if (Array.isArray(walSum.packages)) window.__koda_wallet_packages = walSum.packages;
+  if (keysRes) {
+    if (Array.isArray(keysRes.apiKeys)) window.__koda_user_apikeys = keysRes.apiKeys;
+    window.__koda_airouter_configured = !!keysRes.airouterConfigured;
+    if (Array.isArray(keysRes.executableModels)) window.__koda_executable_models = keysRes.executableModels;
   }
-  if (walUsage) window.__koda_wallet_usage = walUsage;
-  if (walTx) window.__koda_wallet_txs = walTx.transactions || walTx;
-  if (walQuote) window.__koda_wallet_quote = walQuote;
   render();
 }
 
@@ -178,11 +173,8 @@ function render() {
   if (!mount) return;
 
   const settings = getSettings();
-  if (window.__koda_wallet) settings.wallet = window.__koda_wallet;
-  if (window.__koda_wallet_packages) settings.walletPackages = window.__koda_wallet_packages;
-  if (window.__koda_wallet_usage) settings.walletUsage = window.__koda_wallet_usage;
-  if (window.__koda_wallet_txs) settings.walletTransactions = window.__koda_wallet_txs;
-  if (window.__koda_wallet_quote) settings.walletQuote = window.__koda_wallet_quote;
+  if (window.__koda_user_apikeys) settings.userApiKeys = window.__koda_user_apikeys;
+  settings.airouterConfigured = !!window.__koda_airouter_configured;
   if (window.__koda_executable_models) settings.executableModels = window.__koda_executable_models;
   mount.innerHTML = renderSettingsPage(activeSection, settings, searchQuery);
 
@@ -464,8 +456,14 @@ function attachEvents() {
       const displayName = document.getElementById("settings-auth-name")?.value?.trim() || "";
       const email = document.getElementById("settings-auth-email")?.value?.trim() || prev.email || "";
       const password = document.getElementById("settings-auth-password")?.value || "";
+      const confirmPassword = document.getElementById("settings-auth-password-confirm")?.value || "";
       if (!email || password.length < 8) {
         window.__koda_native_ui = { ...prev, mode: "signup", email, error: "Enter a valid email address and password (8+ characters).", notice: "", loading: false };
+        render();
+        return;
+      }
+      if (password !== confirmPassword) {
+        window.__koda_native_ui = { ...prev, mode: "signup", email, error: "Passwords do not match.", notice: "", loading: false };
         render();
         return;
       }
@@ -846,62 +844,83 @@ function attachEvents() {
       return;
     }
 
-    // Quote preview in settings (authoritative backend quote)
-    const quoteBtn = e.target.closest("[data-action='preview-settings-quote']");
-    if (quoteBtn) {
-      const pkgId = quoteBtn.dataset.pkg || "";
-      const customEl = document.getElementById("settings-custom-inr");
-      const modeEl = document.getElementById("settings-fee-mode");
-      const feeBearerMode = modeEl?.value || "DEDUCTED_FROM_GROSS";
-      let payload;
-      if (pkgId) {
-        payload = { packageId: pkgId, provider: "simulated", feeBearerMode };
-      } else {
-        const s = String(customEl?.value || "499").trim();
-        if (!/^\d+(\.\d{1,2})?$/.test(s)) {
-          showToast("Enter a valid INR amount (e.g. 499 or 499.00)", "err");
-          return;
-        }
-        const parts = s.split(".");
-        const paise = (parseInt(parts[0], 10) || 0) * 100 + (parts[1] ? parseInt(parts[1].padEnd(2, "0"), 10) : 0);
-        payload = { requestedAmountPaise: paise, provider: "simulated", feeBearerMode };
-      }
-      kodaAPI.createCheckoutQuote(payload).then(quote => {
-        window.__koda_wallet_quote = quote;
-        render();
-      }).catch(err => showToast("Quote error: " + err.message, "err"));
+    // Preset AiRouter base URL
+    const presetBtn = e.target.closest("[data-action='preset-settings-airouter-url']");
+    if (presetBtn) {
+      const input = document.getElementById("settings-airouter-baseurl");
+      if (input && presetBtn.dataset.url) input.value = presetBtn.dataset.url;
       return;
     }
 
-    // Top-up simulation in settings bound strictly to stored quoteId
-    const topupBtn = e.target.closest("[data-action='simulate-settings-topup']") || e.target.closest("[data-action='open-wallet-topup']");
-    if (topupBtn) {
-      const quoteId = topupBtn.dataset.quoteId || window.__koda_wallet_quote?.quoteId || "";
-      const pkg = topupBtn.dataset.pkg || "pkg_builder";
-      showToast("Creating order from stored quote (simulation mode)...", "ok");
-      const orderReq = quoteId
-        ? kodaAPI.createPaymentOrder({ quoteId })
-        : kodaAPI.createPaymentOrder({ packageId: pkg, currency: "INR", provider: "simulated" });
-      orderReq.then(order => {
-        const orderId = order?.order?.id || order?.id || order?.orderId;
-        return kodaAPI.simulatePaymentComplete(orderId, "success");
-      }).then(() => {
-        return Promise.all([
-          kodaAPI.getWalletSummary(),
-          kodaAPI.getWalletUsage(),
-          kodaAPI.getWalletTransactions(),
-        ]);
-      }).then(([summary, usage, txs]) => {
-        window.__koda_wallet = summary?.wallet || summary;
-        if (Array.isArray(summary?.packages)) window.__koda_wallet_packages = summary.packages;
-        window.__koda_wallet_usage = usage;
-        window.__koda_wallet_txs = txs?.transactions || summary?.recentTransactions || [];
-        window.__koda_wallet_quote = null;
-        showToast("Simulation complete: INR balance added to wallet.", "ok");
+    // Save AiRouter or Provider API Key
+    const saveKeyBtn = e.target.closest("[data-action='save-settings-apikey']");
+    if (saveKeyBtn) {
+      const provId = saveKeyBtn.dataset.provider || "airouter";
+      const keyEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+      const baseEl = provId === "airouter" ? document.getElementById("settings-airouter-baseurl") : null;
+      const apiKey = keyEl?.value?.trim() || "";
+      const baseUrl = baseEl?.value?.trim() || "";
+      if (!apiKey) {
+        showToast("Please enter an API key first", "err");
+        return;
+      }
+      saveKeyBtn.disabled = true;
+      saveKeyBtn.textContent = "Connecting...";
+      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: false }).then(res => {
+        if (keyEl) keyEl.value = "";
+        window.__koda_user_apikeys = Array.isArray(res?.apiKeys) ? res.apiKeys : [];
+        window.__koda_airouter_configured = !!res?.airouterConfigured;
+        if (Array.isArray(res?.executableModels)) window.__koda_executable_models = res.executableModels;
+        if (res?.preferences) {
+          updateSection("ai", {
+            routingMode: res.preferences.routingMode === "manual" ? "manual" : "auto",
+            enabledModels: Array.isArray(res.preferences.enabledModels) ? res.preferences.enabledModels : [],
+            preferredManualModel: res.preferences.preferredManualModel || "",
+          });
+        }
+        showToast(`${provId === "airouter" ? "AiRouter" : provId.toUpperCase()} API key connected!`, "ok");
         render();
       }).catch(err => {
-        showToast("Top-up simulation error: " + err.message, "err");
+        showToast("Failed to save API key: " + err.message, "err");
+        saveKeyBtn.disabled = false;
+        saveKeyBtn.textContent = provId === "airouter" ? "Connect AiRouter" : "Save";
       });
+      return;
+    }
+
+    // Validate API Key
+    const valKeyBtn = e.target.closest("[data-action='validate-settings-apikey']");
+    if (valKeyBtn) {
+      const provId = valKeyBtn.dataset.provider || "airouter";
+      const keyEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+      const baseEl = provId === "airouter" ? document.getElementById("settings-airouter-baseurl") : null;
+      valKeyBtn.disabled = true;
+      valKeyBtn.textContent = "Testing...";
+      kodaAPI.validateUserAPIKey(provId, keyEl?.value?.trim() || "", baseEl?.value?.trim() || "").then(res => {
+        if (res?.valid) showToast("API key verified with upstream!", "ok");
+        else showToast("Verification failed: " + (res?.error || "Invalid key"), "err");
+        valKeyBtn.disabled = false;
+        valKeyBtn.textContent = "Test";
+      }).catch(err => {
+        showToast("Test error: " + err.message, "err");
+        valKeyBtn.disabled = false;
+        valKeyBtn.textContent = "Test";
+      });
+      return;
+    }
+
+    // Delete API Key
+    const delKeyBtn = e.target.closest("[data-action='delete-settings-apikey']");
+    if (delKeyBtn) {
+      const provId = delKeyBtn.dataset.provider || "";
+      if (!provId) return;
+      kodaAPI.deleteUserAPIKey(provId).then(res => {
+        window.__koda_user_apikeys = Array.isArray(res?.apiKeys) ? res.apiKeys : [];
+        window.__koda_airouter_configured = !!res?.airouterConfigured;
+        if (Array.isArray(res?.executableModels)) window.__koda_executable_models = res.executableModels;
+        showToast(`Disconnected ${provId}`, "ok");
+        render();
+      }).catch(err => showToast("Remove failed: " + err.message, "err"));
       return;
     }
   });

@@ -334,6 +334,22 @@ func (fm *FederationManager) GetDecryptedSecret(accountID string) (string, error
 	return fm.vault.Decrypt(acc.EncryptedSecret)
 }
 
+// EncryptSecret encrypts a plaintext API key using the federation AES-256-GCM vault.
+func (fm *FederationManager) EncryptSecret(plaintext string) (string, error) {
+	if fm == nil || fm.vault == nil {
+		return "", errors.New("vault unavailable")
+	}
+	return fm.vault.Encrypt(plaintext)
+}
+
+// DecryptSecret decrypts an AES-256-GCM encrypted API key from the federation vault.
+func (fm *FederationManager) DecryptSecret(cipherB64 string) (string, error) {
+	if fm == nil || fm.vault == nil {
+		return "", errors.New("vault unavailable")
+	}
+	return fm.vault.Decrypt(cipherB64)
+}
+
 // ToggleAccount toggles the active/disabled status of an account.
 func (fm *FederationManager) ToggleAccount(accountID string, enabled bool) (*domain.ProviderAccount, error) {
 	return fm.store.UpdateAccount(accountID, func(a *domain.ProviderAccount) {

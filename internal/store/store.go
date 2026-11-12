@@ -35,6 +35,7 @@ type persistedState struct {
 	AuditLog           []domain.AuditEvent                    `json:"auditLog"`
 	Sessions           []domain.UserSession                   `json:"sessions,omitempty"`
 	UserPreferences    map[string]domain.UserModelPreferences `json:"userPreferences,omitempty"`
+	UserAPIKeys        map[string]map[string]domain.UserAPIKey `json:"userApiKeys,omitempty"`
 }
 
 // Store provides concurrency-safe, atomic file-backed persistence for Koda workspaces.
@@ -1081,6 +1082,101 @@ func (s *Store) UpdateUserModelPreferences(userID string, prefs domain.UserModel
 		return domain.UserModelPreferences{}, err
 	}
 	return next, nil
+}
+
+// SetUserAPIKey stores or updates an encrypted API key for a user and provider.
+func (s *Store) SetUserAPIKey(userID, providerID, baseURL, encryptedSecret, maskedSecret string) (domain.UserAPIKeyView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	prov := strings.ToLower(strings.TrimSpace(providerID))
+	if prov == "" {
+		return domain.UserAPIKeyView{}, fmt.Errorf("providerId is required")
+	}
+	if s.state.UserAPIKeys == nil {
+		s.state.UserAPIKeys = make(map[string]map[string]domain.UserAPIKey)
+	}
+	if s.state.UserAPIKeys[userID] == nil {
+		s.state.UserAPIKeys[userID] = make(map[string]domain.UserAPIKey)
+	}
+	rec := domain.UserAPIKey{
+		ProviderID:      prov,
+		BaseURL:         strings.TrimSpace(baseURL),
+		EncryptedSecret: encryptedSecret,
+		MaskedSecret:    maskedSecret,
+		Enabled:         true,
+		UpdatedAt:       time.Now().UTC(),
+	}
+	s.state.UserAPIKeys[userID][prov] = rec
+	s.recordAuditLocked(userID, "user.api_key_saved", prov, fmt.Sprintf("Saved API key for provider %s", prov))
+	if err := s.saveLocked(); err != nil {
+		return domain.UserAPIKeyView{}, err
+	}
+	return domain.UserAPIKeyView{
+		ProviderID:   rec.ProviderID,
+		BaseURL:      rec.BaseURL,
+		MaskedSecret: rec.MaskedSecret,
+		Enabled:      rec.Enabled,
+		Configured:   true,
+		UpdatedAt:    rec.UpdatedAt,
+	}, nil
+}
+
+// DeleteUserAPIKey removes a user's stored API key for a provider.
+func (s *Store) DeleteUserAPIKey(userID, providerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	prov := strings.ToLower(strings.TrimSpace(providerID))
+	if s.state.UserAPIKeys != nil && s.state.UserAPIKeys[userID] != nil {
+		delete(s.state.UserAPIKeys[userID], prov)
+		s.recordAuditLocked(userID, "user.api_key_deleted", prov, fmt.Sprintf("Removed API key for provider %s", prov))
+		return s.saveLocked()
+	}
+	return nil
+}
+
+// GetUserAPIKey retrieves a user's stored encrypted API key record for a provider.
+func (s *Store) GetUserAPIKey(userID, providerID string) (domain.UserAPIKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	prov := strings.ToLower(strings.TrimSpace(providerID))
+	if s.state.UserAPIKeys == nil || s.state.UserAPIKeys[userID] == nil {
+		return domain.UserAPIKey{}, false
+	}
+	rec, ok := s.state.UserAPIKeys[userID][prov]
+	return rec, ok && rec.Enabled && rec.EncryptedSecret != ""
+}
+
+// ListUserAPIKeys returns safe, non-secret views of all API keys saved by a user.
+func (s *Store) ListUserAPIKeys(userID string) []domain.UserAPIKeyView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	if s.state.UserAPIKeys == nil || s.state.UserAPIKeys[userID] == nil {
+		return []domain.UserAPIKeyView{}
+	}
+	out := make([]domain.UserAPIKeyView, 0, len(s.state.UserAPIKeys[userID]))
+	for _, rec := range s.state.UserAPIKeys[userID] {
+		out = append(out, domain.UserAPIKeyView{
+			ProviderID:   rec.ProviderID,
+			BaseURL:      rec.BaseURL,
+			MaskedSecret: rec.MaskedSecret,
+			Enabled:      rec.Enabled,
+			Configured:   rec.Enabled && rec.EncryptedSecret != "",
+			UpdatedAt:    rec.UpdatedAt,
+		})
+	}
+	return out
 }
 
 // DeleteConversation deletes a conversation by ID.

@@ -88,6 +88,7 @@ func NewRegistry(cfg config.Config, httpClient *http.Client) *Registry {
 	deepSeekAdapter := NewDeepSeekAdapter(cfg.DeepSeekAPIKey, cfg.DeepSeekBaseURL, httpClient)
 	mistralAdapter := NewMistralAdapter(cfg.MistralAPIKey, cfg.MistralBaseURL, httpClient)
 	metaAdapter := NewMetaAdapter(cfg.MetaAPIKey, cfg.MetaBaseURL, httpClient)
+	aiRouterAdapter := NewAiRouterAdapter(cfg.AiRouterAPIKey, cfg.AiRouterBaseURL, httpClient)
 	sandboxAdapter := NewSandboxAdapter()
 
 	r := &Registry{
@@ -103,10 +104,11 @@ func NewRegistry(cfg config.Config, httpClient *http.Client) *Registry {
 			"mistral":      mistralAdapter,
 			"meta":         metaAdapter,
 			"llama":        metaAdapter, // alias
+			"airouter":     aiRouterAdapter,
 			"koda-sandbox": sandboxAdapter,
 			"sandbox":      sandboxAdapter, // alias
 		},
-		order: []string{"chatgpt", "claude", "perplexity", "gemini", "grok", "deepseek", "mistral", "meta", "koda-sandbox"},
+		order: []string{"chatgpt", "claude", "perplexity", "gemini", "grok", "deepseek", "mistral", "meta", "airouter", "koda-sandbox"},
 	}
 	return r
 }

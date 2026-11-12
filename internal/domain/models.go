@@ -458,6 +458,26 @@ type UserModelPreferences struct {
 	UpdatedAt            time.Time `json:"updatedAt"`
 }
 
+// UserAPIKey stores a user-supplied encrypted provider or AiRouter API key.
+type UserAPIKey struct {
+	ProviderID      string    `json:"providerId"`
+	BaseURL         string    `json:"baseUrl,omitempty"`
+	EncryptedSecret string    `json:"encryptedSecret,omitempty"`
+	MaskedSecret    string    `json:"maskedSecret"`
+	Enabled         bool      `json:"enabled"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+// UserAPIKeyView is the safe, non-secret representation returned to clients.
+type UserAPIKeyView struct {
+	ProviderID   string    `json:"providerId"`
+	BaseURL      string    `json:"baseUrl,omitempty"`
+	MaskedSecret string    `json:"maskedSecret"`
+	Enabled      bool      `json:"enabled"`
+	Configured   bool      `json:"configured"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
 // DefaultRoutingPreferences returns Koda's standard baseline routing policies:
 // Coding selection: ASK EACH TIME; Multi-model collaboration: OFF BY DEFAULT.
 func DefaultRoutingPreferences() RoutingPreferences {

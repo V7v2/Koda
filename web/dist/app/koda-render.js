@@ -203,9 +203,9 @@ function renderRail(s) {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <span class="rail__btn-label">Search</span>
       </button>
-      <button class="rail__btn" type="button" data-action="open-wallet-modal" title="Wallet & Credits" aria-label="Wallet & Credits">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
-        <span class="rail__btn-label">Wallet</span>
+      <button class="rail__btn" type="button" data-action="open-apikeys-modal" title="AiRouter &amp; API Keys" aria-label="AiRouter &amp; API Keys">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        <span class="rail__btn-label">API Keys</span>
       </button>
       <button class="rail__btn ${s.vaultOpen ? 'is-active' : ''}" type="button" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
@@ -226,9 +226,9 @@ function renderRail(s) {
       `).join("")}
     </div>
 
-    <div class="rail__wallet-pill" data-action="open-wallet-modal" title="Open Koda Pay Wallet & Usage Ledger" style="margin: 0 10px 8px; padding: 7px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
-      <span style="color: var(--text-muted); font-weight: 500;">Koda Pay</span>
-      <span class="num" style="color: var(--text); font-weight: 700;">${s.wallet ? esc(fmtMicroPaiseINR(s.wallet.availableBalance, s.wallet.availableInr)) : "—"}</span>
+    <div class="rail__wallet-pill" data-action="open-apikeys-modal" title="Connect AiRouter or Provider API Keys" style="margin: 0 10px 8px; padding: 7px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
+      <span style="color: var(--text-muted); font-weight: 500;">AiRouter</span>
+      <span class="num" style="color: ${s.airouterConfigured || s.hasConfiguredProviders ? '#10b981' : '#f59e0b'}; font-weight: 700;">${s.airouterConfigured ? "Connected" : (s.hasConfiguredProviders ? "Key Ready" : "Add Key")}</span>
     </div>
     <div class="rail__footer">
       <button class="rail__btn" type="button" data-action="toggle-theme" title="Toggle Theme" aria-label="Toggle Theme">
@@ -585,7 +585,7 @@ function renderConversationMessage(m) {
 
   let errHTML = "";
   if (isErrored) {
-    const isInsufficient = !!m.insufficientBalance || m.error_code === "INSUFFICIENT_BALANCE" || m.error_code === "INSUFFICIENT_CREDITS";
+    const isInsufficient = m.error_code === "API_KEY_REQUIRED" || m.error_code === "CREDENTIAL_REQUIRED";
     const isConnRequired = m.error_code === "ACCOUNT_REQUIRED" ||
                            m.error_code === "NO_ACTIVE_PROVIDER_ACCOUNT" ||
                            m.error_code === "MANUAL_PROVIDER_UNAVAILABLE" ||
@@ -598,16 +598,16 @@ function renderConversationMessage(m) {
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="status-indicator status-indicator--rejected"></span>
-            <strong style="color:#f59e0b;">Insufficient Koda Credits</strong>
+            <strong style="color:#f59e0b;">API Key Required</strong>
           </div>
-          <span class="type-data" style="font-size:11px;color:var(--text-muted);">402 PAYMENT REQUIRED</span>
+          <span class="type-data" style="font-size:11px;color:var(--text-muted);">AIROUTER / BYOK</span>
         </div>
         <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin-bottom:12px;">
-          ${esc(m.error_msg || "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.")}
+          ${esc(m.error_msg || "Connect your AiRouter API key (or a provider API key) to enable task-based model routing and live AI responses.")}
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn--primary" style="font-size:12px;padding:6px 14px;" data-action="open-wallet-modal">Add Credits / Open Wallet</button>
-          <a href="/settings/usage" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none;">Billing Settings</a>
+          <button type="button" class="btn btn--primary" style="font-size:12px;padding:6px 14px;" data-action="open-apikeys-modal">Connect AiRouter / API Key</button>
+          <a href="/settings/usage" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none;">API Key Settings</a>
         </div>
       </div>`;
     } else if (isConnRequired) {
@@ -1675,7 +1675,10 @@ function renderNativeAuthModal(s) {
 
         <div style="display:flex;flex-direction:column;gap:12px;">
           ${!emailVal ? `<input id="koda-auth-email" type="email" autocomplete="email" placeholder="Email address" style="${pillInputStyle}" />` : ""}
-          <input id="koda-auth-password" type="password" autocomplete="current-password" placeholder="Password" style="${pillInputStyle}" />
+          <div style="position:relative;display:flex;align-items:center;">
+            <input id="koda-auth-password" type="password" autocomplete="current-password" placeholder="Password" style="${pillInputStyle}padding-right:46px;" />
+            <button type="button" data-action="toggle-auth-password" data-target="koda-auth-password" aria-label="Show password" aria-pressed="false" style="position:absolute;right:10px;background:none;border:none;color:var(--text-muted);cursor:pointer;padding:6px;display:inline-flex;align-items:center;">Show</button>
+          </div>
           <button type="button" data-action="submit-native-login" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
             ${loading ? "Signing in…" : "Continue"}
           </button>
@@ -1703,7 +1706,14 @@ function renderNativeAuthModal(s) {
         <div style="display:flex;flex-direction:column;gap:12px;">
           <input id="koda-auth-name" type="text" autocomplete="name" placeholder="Full name (optional)" style="${pillInputStyle}" />
           <input id="koda-auth-email" type="email" autocomplete="email" value="${esc(emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
-          <input id="koda-auth-password" type="password" autocomplete="new-password" placeholder="Password (8+ characters)" style="${pillInputStyle}" />
+          <div style="position:relative;display:flex;align-items:center;">
+            <input id="koda-auth-password" type="password" autocomplete="new-password" placeholder="Password (8+ characters)" style="${pillInputStyle}padding-right:46px;" />
+            <button type="button" data-action="toggle-auth-password" data-target="koda-auth-password" aria-label="Show password" aria-pressed="false" style="position:absolute;right:10px;background:none;border:none;color:var(--text-muted);cursor:pointer;padding:6px;display:inline-flex;align-items:center;">Show</button>
+          </div>
+          <div style="position:relative;display:flex;align-items:center;">
+            <input id="koda-auth-password-confirm" type="password" autocomplete="new-password" placeholder="Confirm password" style="${pillInputStyle}padding-right:46px;" />
+            <button type="button" data-action="toggle-auth-password" data-target="koda-auth-password-confirm" aria-label="Show password" aria-pressed="false" style="position:absolute;right:10px;background:none;border:none;color:var(--text-muted);cursor:pointer;padding:6px;display:inline-flex;align-items:center;">Show</button>
+          </div>
           <button type="button" data-action="submit-native-register" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
             ${loading ? "Creating account…" : "Create Koda Account"}
           </button>
@@ -2264,7 +2274,7 @@ function _patchComposer(s) {
 function _patchOverlays(s) {
   const el = document.getElementById("koda-overlays");
   if (!el) return;
-  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderNativeAuthModal(s) + renderSnapshotVerifyModal(s) + renderWalletModal(s);
+  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderNativeAuthModal(s) + renderSnapshotVerifyModal(s) + renderAPIKeysModal(s);
 }
 
 function _patchTraceProgress(s) {
@@ -2355,7 +2365,7 @@ function handleClick(e) {
       searchModalOpen: false,
       snapshotVerifyModalOpen: false,
       showAddAccountForm: false,
-      walletModalOpen: false,
+      apiKeysModalOpen: false,
     });
     render();
     return;
@@ -2371,53 +2381,99 @@ function handleClick(e) {
   if (!action) return;
 
   switch (action) {
-    case "open-wallet-modal": {
-      setState({ walletModalOpen: true });
+    case "open-apikeys-modal": {
+      setState({ apiKeysModalOpen: true });
       render();
-      Promise.all([
-        kodaAPI.getWalletSummary ? kodaAPI.getWalletSummary() : Promise.resolve(null),
-        kodaAPI.getWalletUsage ? kodaAPI.getWalletUsage() : Promise.resolve(null),
-        kodaAPI.getWalletTransactions ? kodaAPI.getWalletTransactions() : Promise.resolve(null),
-        kodaAPI.createCheckoutQuote ? kodaAPI.createCheckoutQuote({ packageId: "pkg_builder", provider: "simulated", feeBearerMode: "DEDUCTED_FROM_GROSS" }) : Promise.resolve(null),
-      ]).then(([summary, usage, txs, quote]) => {
+      kodaAPI.listUserAPIKeys?.().then(res => {
+        if (res) {
+          setState({
+            userApiKeys: Array.isArray(res.apiKeys) ? res.apiKeys : [],
+            airouterConfigured: !!res.airouterConfigured,
+            hasConfiguredProviders: !!res.hasConfiguredProviders,
+            executableModels: Array.isArray(res.executableModels) ? res.executableModels : getState().executableModels,
+            apiKeysModalOpen: true,
+          });
+          render();
+        }
+      }).catch(() => render());
+      break;
+    }
+    case "close-apikeys-modal": {
+      setState({ apiKeysModalOpen: false });
+      render();
+      break;
+    }
+    case "preset-airouter-url": {
+      const btn = e.target.closest("[data-action='preset-airouter-url']");
+      const url = btn?.dataset.url || "";
+      const input = document.getElementById("airouter-base-url-input");
+      if (input && url) input.value = url;
+      break;
+    }
+    case "save-user-apikey": {
+      const btn = e.target.closest("[data-action='save-user-apikey']");
+      const provId = btn?.dataset.provider || "airouter";
+      const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+      const baseInput = provId === "airouter" ? document.getElementById("airouter-base-url-input") : null;
+      const apiKey = keyInput?.value?.trim() || "";
+      const baseUrl = baseInput?.value?.trim() || "";
+      if (!apiKey) {
+        showToast("Please enter an API key first", "err", 2500);
+        break;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = "Connecting..."; }
+      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: false }).then(res => {
+        if (keyInput) keyInput.value = "";
         setState({
-          wallet: summary?.wallet || summary || getState().wallet,
-          walletPackages: summary?.packages || quote?.packages || getState().walletPackages || [],
-          walletUsage: usage || getState().walletUsage,
-          walletTransactions: txs?.transactions || summary?.recentTransactions || [],
-          walletQuote: quote || getState().walletQuote,
-          walletModalOpen: true,
+          userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
+          airouterConfigured: !!res?.airouterConfigured,
+          hasConfiguredProviders: !!res?.hasConfiguredProviders,
+          executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
+          userModelPreferences: res?.preferences || getState().userModelPreferences,
         });
+        showToast(`${provId === "airouter" ? "AiRouter" : provId.toUpperCase()} API key connected!`, "ok", 3000);
         render();
-      }).catch(() => {
-        render();
+      }).catch(err => {
+        showToast("Failed to save API key: " + err.message, "err", 4000);
+        if (btn) { btn.disabled = false; btn.textContent = "Connect"; }
       });
       break;
     }
-    case "close-wallet-modal": {
-      setState({ walletModalOpen: false });
-      render();
+    case "validate-user-apikey": {
+      const btn = e.target.closest("[data-action='validate-user-apikey']");
+      const provId = btn?.dataset.provider || "airouter";
+      const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+      const baseInput = provId === "airouter" ? document.getElementById("airouter-base-url-input") : null;
+      const apiKey = keyInput?.value?.trim() || "";
+      const baseUrl = baseInput?.value?.trim() || "";
+      if (btn) { btn.disabled = true; btn.textContent = "Testing..."; }
+      kodaAPI.validateUserAPIKey(provId, apiKey, baseUrl).then(res => {
+        if (res?.valid) {
+          showToast("API key verified with upstream!", "ok", 3000);
+        } else {
+          showToast("Verification failed: " + (res?.error || "Invalid key"), "err", 4000);
+        }
+        if (btn) { btn.disabled = false; btn.textContent = "Test"; }
+      }).catch(err => {
+        showToast("Test error: " + err.message, "err", 3500);
+        if (btn) { btn.disabled = false; btn.textContent = "Test"; }
+      });
       break;
     }
-    case "preview-wallet-quote": {
-      const btn = e.target.closest("[data-action='preview-wallet-quote']");
-      const pkgId = btn?.dataset.pkg || "";
-      const customEl = document.getElementById("wallet-custom-inr");
-      const modeEl = document.getElementById("wallet-fee-mode");
-      const providerEl = document.getElementById("wallet-provider-select");
-      const feeBearerMode = modeEl?.value || "DEDUCTED_FROM_GROSS";
-      const provider = providerEl?.value || "simulated";
-      const payload = pkgId
-        ? { packageId: pkgId, provider, feeBearerMode }
-        : { requestedAmountPaise: inrInputToPaise(customEl?.value || "499"), provider, feeBearerMode };
-      if (!pkgId && (!payload.requestedAmountPaise || payload.requestedAmountPaise <= 0)) {
-        showToast("Enter a valid INR amount (e.g. 499 or 499.00)", "err", 2500);
-        break;
-      }
-      kodaAPI.createCheckoutQuote?.(payload).then(quote => {
-        setState({ walletQuote: quote });
+    case "delete-user-apikey": {
+      const btn = e.target.closest("[data-action='delete-user-apikey']");
+      const provId = btn?.dataset.provider || "";
+      if (!provId) break;
+      kodaAPI.deleteUserAPIKey(provId).then(res => {
+        setState({
+          userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
+          airouterConfigured: !!res?.airouterConfigured,
+          hasConfiguredProviders: !!res?.hasConfiguredProviders,
+          executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
+        });
+        showToast(`Disconnected ${provId}`, "ok", 2000);
         render();
-      }).catch(err => showToast("Quote error: " + err.message, "err", 2500));
+      }).catch(err => showToast("Remove failed: " + err.message, "err", 3000));
       break;
     }
     case "switch-to-manual-mode": {
@@ -2489,43 +2545,6 @@ function handleClick(e) {
         render();
         showToast("Conversation deleted", "ok", 1500);
       }).catch(err => showToast("Delete failed: " + err.message, "err", 2500));
-      break;
-    }
-    case "simulate-topup": {
-      const btn = e.target.closest("[data-action='simulate-topup']");
-      const quoteId = btn?.dataset.quoteId || "";
-      const pkg = btn?.dataset.pkg || "pkg_starter";
-      showToast("Creating order from stored quote (simulation mode)...", "ok", 1500);
-      if (kodaAPI.createPaymentOrder && kodaAPI.simulatePaymentComplete) {
-        const orderPromise = quoteId
-          ? kodaAPI.createPaymentOrder({ quoteId })
-          : kodaAPI.createPaymentOrder({ packageId: pkg, currency: "INR", provider: "simulated" });
-        orderPromise.then(order => {
-          const orderId = order?.order?.id || order?.id || order?.orderId;
-          setState({ lastPaymentStatus: "PENDING_VERIFICATION" });
-          return kodaAPI.simulatePaymentComplete(orderId, "success");
-        }).then(() => {
-          return Promise.all([
-            kodaAPI.getWalletSummary(),
-            kodaAPI.getWalletUsage(),
-            kodaAPI.getWalletTransactions(),
-          ]);
-        }).then(([summary, usage, txs]) => {
-          setState({
-            wallet: summary?.wallet || summary,
-            walletPackages: summary?.packages || getState().walletPackages || [],
-            walletUsage: usage,
-            walletTransactions: txs?.transactions || summary?.recentTransactions || [],
-            walletQuote: null,
-            lastPaymentStatus: "SUCCEEDED",
-          });
-          showToast("Verified simulation complete: INR balance added to wallet.", "ok", 3000);
-          render();
-        }).catch(err => {
-          setState({ lastPaymentStatus: "FAILED" });
-          showToast("Top-up error: " + err.message, "err", 4000);
-        });
-      }
       break;
     }
     case "toggle-theme": {
@@ -2799,6 +2818,19 @@ function handleClick(e) {
       setState({ authModalOpen: false, authModalError: "", authModalNotice: "", authModalLoading: false });
       render();
       break;
+    case "toggle-auth-password": {
+      const btn = e.target.closest("[data-action='toggle-auth-password']");
+      const targetId = btn?.dataset.target;
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (input && btn) {
+        const showing = input.type === "text";
+        input.type = showing ? "password" : "text";
+        btn.setAttribute("aria-pressed", showing ? "false" : "true");
+        btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+        btn.textContent = showing ? "Show" : "Hide";
+      }
+      break;
+    }
     case "switch-auth-mode": {
       const btn = e.target.closest("[data-action='switch-auth-mode']");
       const mode = btn?.dataset.mode || "entry";
@@ -2871,8 +2903,14 @@ function handleClick(e) {
       const displayName = document.getElementById("koda-auth-name")?.value?.trim() || "";
       const email = document.getElementById("koda-auth-email")?.value?.trim() || getState().authModalEmail || "";
       const password = document.getElementById("koda-auth-password")?.value || "";
+      const confirmPassword = document.getElementById("koda-auth-password-confirm")?.value || "";
       if (!email || password.length < 8) {
         setState({ authModalError: "Enter a valid email address and a password of at least 8 characters." });
+        render();
+        break;
+      }
+      if (password !== confirmPassword) {
+        setState({ authModalError: "Passwords do not match." });
         render();
         break;
       }
@@ -3843,7 +3881,7 @@ function handleKeydown(e) {
       targetBtn?.click();
       return;
     }
-    if (eid === "koda-auth-password") {
+    if (eid === "koda-auth-password" || eid === "koda-auth-password-confirm") {
       e.preventDefault();
       const targetBtn = document.querySelector("[data-action='submit-native-register']") || document.querySelector("[data-action='submit-native-login']");
       targetBtn?.click();
@@ -3917,182 +3955,104 @@ export function autoScroll() {
   if (feed) { feed.scrollTop = feed.scrollHeight; }
 }
 
-// ─── Koda Pay Wallet & Cost Pass-Through Modal ───────────────────────────────
-function renderWalletModal(s) {
-  if (!s.walletModalOpen) return "";
-  const w = s.wallet || { availableBalance: 0, reservedBalance: 0, balance: 0, currency: "MICRO_PAISE" };
-  const usage = s.walletUsage || { totalCreditsConsumed: 0, totalProviderCostCredits: 0, byProvider: [], byModel: [], recentRequests: [] };
-  const txs = Array.isArray(s.walletTransactions) ? s.walletTransactions : (s.walletTransactions?.transactions || []);
-  const packages = (Array.isArray(s.walletPackages) && s.walletPackages.length > 0) ? s.walletPackages : [
-    { id: "pkg_starter", name: "₹99 Top-Up", priceMinor: 9900, currency: "INR" },
-    { id: "pkg_builder", name: "₹499 Top-Up", priceMinor: 49900, currency: "INR", popular: true },
-    { id: "pkg_pro", name: "₹999 Top-Up", priceMinor: 99900, currency: "INR" },
+// ─── AiRouter & Provider API Keys Modal ──────────────────────────────────────
+function renderAPIKeysModal(s) {
+  if (!s.apiKeysModalOpen) return "";
+  const keys = Array.isArray(s.userApiKeys) ? s.userApiKeys : [];
+  const keyMap = new Map(keys.map(k => [k.providerId, k]));
+  const aiRouterRec = keyMap.get("airouter");
+  const aiRouterReady = !!s.airouterConfigured || !!aiRouterRec?.configured;
+
+  const directProviders = [
+    { id: "openai", name: "OpenAI (ChatGPT)", placeholder: "sk-..." },
+    { id: "anthropic", name: "Anthropic (Claude)", placeholder: "sk-ant-..." },
+    { id: "gemini", name: "Google Gemini", placeholder: "AIza..." },
+    { id: "deepseek", name: "DeepSeek", placeholder: "sk-..." },
+    { id: "grok", name: "xAI Grok", placeholder: "xai-..." },
+    { id: "mistral", name: "Mistral AI", placeholder: "..." },
+    { id: "perplexity", name: "Perplexity", placeholder: "pplx-..." },
+    { id: "meta", name: "Groq / Llama", placeholder: "gsk_..." },
   ];
-  const quote = s.walletQuote || null;
 
   return `
-  <div class="modal-backdrop" data-action="close-wallet-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.86);backdrop-filter:blur(10px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;">
-    <div class="modal-window" onclick="event.stopPropagation()" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:840px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.92);">
+  <div class="modal-backdrop" data-action="close-apikeys-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.86);backdrop-filter:blur(10px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div class="modal-window" onclick="event.stopPropagation()" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.92);">
 
       <!-- Modal Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:14px;">
         <div>
-          <h2 style="font-size:17px;font-weight:700;margin:0;">Koda Pay &amp; Prepaid Wallet</h2>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Cost pass-through (0% AI usage markup) with separately disclosed fees and immutable transaction ledger.</div>
+          <h2 style="font-size:17px;font-weight:700;margin:0;">AiRouter &amp; API Keys</h2>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Connect your AiRouter API key (or direct provider keys). The backend automatically selects the best model for each task.</div>
         </div>
-        <button type="button" class="btn-icon" data-action="close-wallet-modal" title="Close" aria-label="Close" style="font-size:18px;width:32px;height:32px;">&times;</button>
+        <button type="button" class="btn-icon" data-action="close-apikeys-modal" title="Close" aria-label="Close" style="font-size:18px;width:32px;height:32px;">&times;</button>
       </div>
 
-      <!-- Explicit Simulation / Dispute Notices -->
-      <div style="margin-bottom:18px;padding:10px 14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.16);border-radius:10px;font-size:12px;color:var(--text-muted);">
-        <strong style="color:var(--text);">SIMULATION MODE ONLY:</strong> Real Indian payment rails are not live. Simulated top-ups test Koda Pay quote snapshots, order creation, and ledger accounting only.
-      </div>
-      ${w.disputeFrozen ? `
-      <div style="margin-bottom:18px;padding:10px 14px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:10px;font-size:12px;color:#fca5a5;">
-        <strong>WALLET FROZEN FOR RECONCILIATION:</strong> ${esc(w.disputeReason || "Pending dispute or refund shortfall reconciliation")}
-      </div>` : ""}
+      <!-- Primary Card: AiRouter -->
+      <div style="padding:18px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.14)'};border-radius:12px;margin-bottom:20px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:15px;">AiRouter Unified Key</strong>
+              <span style="font-size:10.5px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : 'rgba(245,158,11,0.15)'};color:${aiRouterReady ? '#10b981' : '#f59e0b'};">
+                ${aiRouterReady ? 'CONNECTED' : 'NOT CONNECTED'}
+              </span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+              One key unlocks Claude, GPT-4o, Gemini, DeepSeek &amp; more with automatic task-based routing.
+            </div>
+          </div>
+          ${aiRouterRec ? `
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);">${esc(aiRouterRec.maskedSecret)}</span>
+              <button type="button" class="btn btn-secondary" data-action="validate-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">Test</button>
+              <button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
+            </div>
+          ` : ""}
+        </div>
 
-      <!-- Balance Stat Cards (INR + exact micro-paise unit) -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:12px;margin-bottom:22px;">
-        <div style="padding:14px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Available Balance</div>
-          <div class="num" style="font-size:24px;font-weight:800;color:var(--text);margin-top:4px;">${s.wallet ? esc(fmtMicroPaiseINR(w.availableBalance, w.availableInr)) : "—"}</div>
-          <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">${(w.availableBalance ?? 0).toLocaleString()} µpaise</div>
-        </div>
-        <div style="padding:14px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Reserved in Flight</div>
-          <div class="num" style="font-size:24px;font-weight:800;color:var(--text);margin-top:4px;">${s.wallet ? esc(fmtMicroPaiseINR(w.reservedBalance, w.reservedInr)) : "—"}</div>
-          <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">${(w.reservedBalance ?? 0).toLocaleString()} µpaise</div>
-        </div>
-        <div style="padding:14px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Pass-Through Usage</div>
-          <div class="num" style="font-size:24px;font-weight:800;color:var(--text);margin-top:4px;">${esc(fmtMicroPaiseINR(usage.totalCreditsConsumed, usage.totalCustomerChargeInr))}</div>
-          <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">0% AI usage markup</div>
-        </div>
-        <div style="padding:14px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Provider Wholesale</div>
-          <div class="num" style="font-size:24px;font-weight:800;color:var(--text-muted);margin-top:4px;">${esc(fmtMicroPaiseINR(usage.totalProviderCostCredits, usage.totalProviderCostInr))}</div>
-          <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px;">Exact cost pass-through</div>
-        </div>
-      </div>
-
-      <!-- Top-Up Presets & Backend Authoritative Quote Checkout -->
-      <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:22px;">
-        <h3 style="font-size:14px;font-weight:700;margin:0 0 6px;">Top-Up INR &amp; Itemized Checkout Quote</h3>
-        <p style="font-size:12px;color:var(--text-muted);margin:0 0 14px;line-height:1.45;">
-          Choose a preset or enter any INR amount. Every fee line is computed server-side into an immutable quote before confirmation.
-        </p>
-
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));gap:10px;margin-bottom:14px;">
-          ${packages.map(pkg => {
-            const inr = ((pkg.priceMinor || 0) / 100).toFixed(2);
-            return `
-            <div style="padding:12px;border:1px solid ${pkg.popular ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.1)'};border-radius:8px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
-              <div>
-                <div style="font-size:13px;font-weight:700;">${esc(pkg.name)}</div>
-                <div class="num" style="font-size:18px;font-weight:800;color:var(--text);margin:4px 0;">₹${esc(inr)} INR</div>
-                <div style="font-size:11px;color:var(--text-muted);">${esc(pkg.description || "1:1 INR wallet allocation")}</div>
+        <div style="display:grid;gap:10px;margin-top:12px;">
+          <div>
+            <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">AiRouter API Key</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="password" id="airouter-api-key-input" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
+              <button type="button" class="btn btn--primary" data-action="save-user-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect</button>
+            </div>
+          </div>
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
+              <label for="airouter-base-url-input" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
+                <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
               </div>
-              <button type="button" class="btn btn-secondary" data-action="preview-wallet-quote" data-pkg="${esc(pkg.id)}" style="font-size:11px;padding:6px 8px;width:100%;">Get Backend Quote</button>
+            </div>
+            <input type="text" id="airouter-base-url-input" value="${esc(aiRouterRec?.baseUrl || 'https://airouter.one/v1')}" placeholder="https://airouter.one/v1" style="width:100%;padding:7px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Direct Provider API Keys -->
+      <div>
+        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Direct Provider API Keys (Optional)</h3>
+        <div style="display:grid;gap:8px;">
+          ${directProviders.map(p => {
+            const rec = keyMap.get(p.id);
+            return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.025);border:1px solid var(--panel-border);border-radius:10px;flex-wrap:wrap;">
+              <div style="min-width:150px;">
+                <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
+                <div style="font-size:11px;font-family:var(--font-mono);color:${rec?.configured ? '#10b981' : 'var(--text-muted)'};">
+                  ${rec?.configured ? 'Connected · ' + esc(rec.maskedSecret) : 'Not configured'}
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end;flex-wrap:wrap;">
+                <input type="password" id="byok-key-${esc(p.id)}" placeholder="${esc(p.placeholder)}" style="width:200px;padding:6px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+                <button type="button" class="btn btn-secondary" data-action="save-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 12px;">Save</button>
+                ${rec?.configured ? `<button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Remove</button>` : ""}
+              </div>
             </div>`;
           }).join("")}
         </div>
-
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-          <input id="wallet-custom-inr" type="text" value="499" aria-label="Custom INR amount" placeholder="INR amount (e.g. 500)" style="width:140px;padding:6px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;" />
-          <select id="wallet-fee-mode" aria-label="Fee bearer mode" style="padding:6px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;">
-            <option value="DEDUCTED_FROM_GROSS" ${!quote || quote.feeBearerMode === "DEDUCTED_FROM_GROSS" ? "selected" : ""}>Fee Deducted from Top-Up</option>
-            <option value="ADDED_ON_TOP" ${quote?.feeBearerMode === "ADDED_ON_TOP" ? "selected" : ""}>Fee Added on Top</option>
-            <option value="ABSORBED_BY_KODA" ${quote?.feeBearerMode === "ABSORBED_BY_KODA" ? "selected" : ""}>Fee Absorbed by Koda</option>
-          </select>
-          <select id="wallet-provider-select" aria-label="Payment rail" style="padding:6px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;">
-            <option value="simulated" selected>Simulated Test Rail (Non-Live)</option>
-          </select>
-          <button type="button" class="btn btn-secondary" data-action="preview-wallet-quote" style="font-size:12px;padding:6px 12px;">Calculate Quote</button>
-        </div>
-
-        ${quote ? `
-        <div style="padding:14px;background:rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.2);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;color:var(--text);margin-bottom:12px;line-height:1.65;">
-          <div style="font-weight:700;margin-bottom:6px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-            <span>QUOTE ${esc(quote.quoteId)} · ${esc(quote.feeBearerMode)}</span>
-            <span style="color:var(--text-muted);">${esc(quote.feeRuleVersion || "unconfigured")}</span>
-          </div>
-          ${!quote.available ? `
-            <div style="color:#fca5a5;margin-bottom:6px;">RAIL UNAVAILABLE: ${esc(quote.unavailableReason || "Payment provider unavailable")}</div>
-          ` : `
-            <div>· AI Usage Wallet Allocation: <strong>₹${esc(quote.aiAllocationInr || "0.00")}</strong> (${(quote.aiAllocationMicroPaise || 0).toLocaleString()} µpaise)</div>
-            <div>· Payment Processing Fee: ₹${esc(quote.pgFeeInr || "0.00")}</div>
-            <div>· Applicable Fee Tax: ₹${esc(quote.pgFeeTaxInr || "0.00")}</div>
-            <div>· FX Conversion Surcharge: ₹${esc(quote.fxConversionCostInr || "0.00")} ${quote.fxSnapshot ? `(FX: ${quote.fxSnapshot.isLiveQuote ? "LIVE" : "NON-LIVE REF"} ${esc(quote.fxSnapshot.rateSource)})` : "(No FX snapshot configured)"}</div>
-            <div>· Koda Service Fee: ₹${esc(quote.kodaServiceFeeInr || "0.00")}</div>
-            ${(quote.absorbedFeePaise || 0) > 0 ? `<div>· Fees Absorbed by Koda: ₹${esc(quote.absorbedFeeInr)}</div>` : ""}
-            <div style="border-top:1px solid rgba(255,255,255,0.12);margin-top:6px;padding-top:6px;font-weight:700;">· Total Payable Before Confirm: ₹${esc(quote.totalPayableInr || "0.00")} INR</div>
-            <div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">Rule: ${esc(quote.disclosedLabel || "")} · Expires: ${esc(new Date(quote.expiresAt).toLocaleTimeString())}</div>
-            <div style="margin-top:10px;">
-              <button type="button" class="btn btn--primary" data-action="simulate-topup" data-quote-id="${esc(quote.quoteId)}" style="font-size:12px;padding:7px 14px;">Confirm Simulated Top-Up (₹${esc(quote.totalPayableInr)})</button>
-            </div>
-          `}
-        </div>` : ""}
-      </div>
-
-      <!-- Per-Provider Usage Analytics -->
-      <div style="margin-bottom:20px;">
-        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Per-Provider Usage Analytics (Pass-Through Wholesale)</h3>
-        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--line);color:var(--text-muted);">
-              <th style="padding:8px 6px;">Provider</th>
-              <th style="padding:8px 6px;text-align:right;">Customer Charge</th>
-              <th style="padding:8px 6px;text-align:right;">Wholesale Cost</th>
-              <th style="padding:8px 6px;text-align:right;">Requests</th>
-              <th style="padding:8px 6px;text-align:right;">Total Tokens</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(usage.byProvider && usage.byProvider.length > 0) ? usage.byProvider.map(p => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:8px 6px;font-weight:600;">${esc(p.displayName || p.provider)}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text);">${esc(fmtMicroPaiseINR(p.creditsUsed || 0))}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${esc(fmtMicroPaiseINR(p.providerCostCredits || 0))}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${fmt(p.requestCount || 0)}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${fmt(p.totalTokens || 0)}</td>
-              </tr>
-            `).join("") : `
-              <tr>
-                <td colspan="5" style="padding:16px;text-align:center;color:var(--text-muted);font-size:12px;">No billable usage recorded yet.</td>
-              </tr>
-            `}
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Recent Wallet Transactions -->
-      <div>
-        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Recent Wallet &amp; Top-Up Ledger</h3>
-        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--line);color:var(--text-muted);">
-              <th style="padding:7px 6px;">Type</th>
-              <th style="padding:7px 6px;">Description</th>
-              <th style="padding:7px 6px;text-align:right;">Amount</th>
-              <th style="padding:7px 6px;text-align:right;">Balance After</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(txs && txs.length > 0) ? txs.slice(0, 12).map(tx => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:7px 6px;font-family:var(--font-mono);font-size:11px;">${esc(tx.transactionType || tx.type || "tx")}</td>
-                <td style="padding:7px 6px;color:var(--text-muted);">${esc(tx.description || tx.referenceId || "")}</td>
-                <td class="num" style="padding:7px 6px;text-align:right;color:var(--text);">${(tx.amount || 0) >= 0 ? "+" : ""}${esc(fmtMicroPaiseINR(tx.amount || 0))}</td>
-                <td class="num" style="padding:7px 6px;text-align:right;color:var(--text-muted);">${esc(fmtMicroPaiseINR(tx.balanceAfter ?? 0))}</td>
-              </tr>
-            `).join("") : `
-              <tr>
-                <td colspan="4" style="padding:14px;text-align:center;color:var(--text-muted);">No wallet transactions recorded yet.</td>
-              </tr>
-            `}
-          </tbody>
-        </table>
       </div>
 
     </div>

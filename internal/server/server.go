@@ -835,6 +835,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/v1/routing/preferences", s.handleUpdateRoutingPreferences)
 	s.mux.HandleFunc("GET /api/v1/user/preferences", s.handleGetUserModelPreferences)
 	s.mux.HandleFunc("PUT /api/v1/user/preferences", s.handleUpdateUserModelPreferences)
+	s.mux.HandleFunc("GET /api/v1/user/api-keys", s.handleListUserAPIKeys)
+	s.mux.HandleFunc("PUT /api/v1/user/api-keys", s.handleUpsertUserAPIKey)
+	s.mux.HandleFunc("POST /api/v1/user/api-keys", s.handleUpsertUserAPIKey)
+	s.mux.HandleFunc("DELETE /api/v1/user/api-keys/{providerId}", s.handleDeleteUserAPIKey)
+	s.mux.HandleFunc("POST /api/v1/user/api-keys/{providerId}/validate", s.handleValidateUserAPIKey)
 
 	// Debate-Consensus Multi-Agent Routing
 	s.mux.HandleFunc("GET /api/v1/debate/targets", s.handleListDebateTargets)
@@ -922,6 +927,9 @@ func (s *Server) registerRoutes() {
 			// Route alias for /app or /workspace to app.html
 			if relPath == "app" || relPath == "workspace" {
 				relPath = "app.html"
+			}
+			if relPath == "login" || relPath == "signup" {
+				relPath = "login.html"
 			}
 			if relPath == "settings" || strings.HasPrefix(relPath, "settings/") {
 				relPath = "settings.html"
@@ -1120,7 +1128,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if prefUserID == "" {
 		prefUserID = "user_primary"
 	}
-	userPrefs := s.store.GetUserModelPreferences(prefUserID, s.defaultEnabledModels())
+	userPrefs := s.store.GetUserModelPreferences(prefUserID, s.defaultEnabledModelsForUser(prefUserID))
 
 	var walletObj any
 	if s.walletService != nil && (activeUserID != "" || s.validateSessionAuth(r)) {
@@ -1194,8 +1202,10 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		},
 		"routingPreferences":     s.store.GetRoutingPreferences(),
 		"userModelPreferences":   userPrefs,
-		"executableModels":       s.getExecutableModels(),
-		"hasConfiguredProviders": s.hasAnyConfiguredCloudProvider(),
+		"executableModels":       s.getExecutableModelsForUser(prefUserID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(prefUserID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(prefUserID),
+		"userApiKeys":            s.store.ListUserAPIKeys(prefUserID),
 		"targetEcosystems":       s.providers.ListTargetEcosystems(),
 		"providers":              s.providers.ListProviders(),
 		"accounts":               accountsOut,
@@ -1895,30 +1905,6 @@ func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("Blocked message generation for provider %q: no active authorized account connected in Vault", provID))
 			writeError(w, http.StatusPreconditionRequired, "ACCOUNT_REQUIRED", fmt.Sprintf("Strict Account Gateway: An active authorized connection for %q is required to query live models. No active credential was found in your Vault. Connect your account in the Account Center to enable live AI responses.", provID))
 			return
-		}
-	}
-
-	// Pre-dispatch affordability validation: ensure user wallet can safely cover reservation
-	if s.walletService != nil && s.walletService.Pricing() != nil {
-		userID, _ := s.resolveUserID(r)
-		if userID != "" {
-			promptTokens := int64(domain.EstimateTokens(cleanContent))
-			for _, m := range conv.Messages {
-				promptTokens += int64(domain.EstimateTokens(m.Content))
-			}
-			maxReservation, resErr := s.walletService.Pricing().CalculateMaxReservationStrict(provID, modelID, promptTokens, nil)
-			if resErr != nil && !errors.Is(resErr, billing.ErrFXSnapshotRequired) {
-				writeError(w, http.StatusServiceUnavailable, "RESERVATION_ESTIMATE_FAILED", resErr.Error())
-				return
-			}
-			if maxReservation > 0 {
-				if wObj, wErr := s.walletService.GetWallet(r.Context(), userID); wErr == nil && wObj != nil {
-					if wObj.AvailableBalance() < maxReservation {
-						writeError(w, http.StatusPaymentRequired, "INSUFFICIENT_BALANCE", "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.")
-						return
-					}
-				}
-			}
 		}
 	}
 

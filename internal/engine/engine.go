@@ -192,6 +192,11 @@ func (e *Engine) ExecuteChatTurn(ctx context.Context, prompt string, history []d
 
 // ExecuteChatTurnStrict executes a conversational turn with optional strict no-sandbox-fallback enforcement.
 func (e *Engine) ExecuteChatTurnStrict(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, noSandboxFallback bool, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
+	return e.ExecuteChatTurnWithAdapter(ctx, prompt, history, mode, manualProvider, manualModel, noSandboxFallback, nil, onDelta)
+}
+
+// ExecuteChatTurnWithAdapter executes a conversational turn using an optional per-request ProviderAdapter override (e.g. user-supplied AiRouter or BYOK key).
+func (e *Engine) ExecuteChatTurnWithAdapter(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, noSandboxFallback bool, adapterOverride provider.ProviderAdapter, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
 	if mode == "" {
 		mode = e.GetSettings().DefaultMode
 	}
@@ -226,6 +231,7 @@ func (e *Engine) ExecuteChatTurnStrict(ctx context.Context, prompt string, histo
 		Messages:          msgs,
 		Stream:            true,
 		NoSandboxFallback: noSandboxFallback,
+		AdapterOverride:   adapterOverride,
 		OnDelta:           onDelta,
 	}
 

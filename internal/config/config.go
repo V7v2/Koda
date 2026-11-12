@@ -31,6 +31,8 @@ type Config struct {
 	MistralBaseURL           string   `json:"-"`
 	MetaAPIKey               string   `json:"-"`
 	MetaBaseURL              string   `json:"-"`
+	AiRouterAPIKey           string   `json:"-"`
+	AiRouterBaseURL          string   `json:"-"`
 	GoogleClientID           string   `json:"-"`
 	GoogleClientSecret       string   `json:"-"`
 	GoogleRedirectURL        string   `json:"-"`
@@ -267,6 +269,8 @@ func Load(workDir string) Config {
 		MistralBaseURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("MISTRAL_BASE_URL")), "/"),
 		MetaAPIKey:              metaKey,
 		MetaBaseURL:             metaBase,
+		AiRouterAPIKey:          strings.TrimSpace(os.Getenv("AIROUTER_API_KEY")),
+		AiRouterBaseURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("AIROUTER_BASE_URL")), "/"),
 		GoogleClientID:          googleClientID,
 		GoogleClientSecret:      googleClientSecret,
 		GoogleRedirectURL:       googleRedirect,
@@ -415,6 +419,7 @@ func (c Config) SafeSummary() SafeRuntimeSummary {
 			"perplexity":   c.PerplexityAPIKey != "",
 			"mistral":      c.MistralAPIKey != "",
 			"meta":         c.MetaAPIKey != "",
+			"airouter":     c.AiRouterAPIKey != "",
 			"koda-sandbox": true,
 		},
 		ProviderEnvVars: map[string]string{
@@ -426,6 +431,7 @@ func (c Config) SafeSummary() SafeRuntimeSummary {
 			"perplexity":   "PERPLEXITY_API_KEY",
 			"mistral":      "MISTRAL_API_KEY",
 			"meta":         "GROQ_API_KEY",
+			"airouter":     "AIROUTER_API_KEY",
 			"koda-sandbox": "(none required — local diagnostic sandbox)",
 		},
 	}

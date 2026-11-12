@@ -127,13 +127,10 @@ let _state = {
   // ── Cooldowns ─────────────────────────────────────────────────────────────
   cooldowns: {},            // accountId → seconds remaining
 
-  // ── Wallet & Credits ──────────────────────────────────────────────────────
-  wallet: null,             // { balance, reservedBalance, availableBalance, currency }
-  walletUsage: null,        // { totalCreditsConsumed, byProvider, byModel, usageOverTime, recentRequests }
-  walletTransactions: [],   // recent ledger entries
-  walletPackages: [],       // predefined simulated credit packages
-  walletQuote: null,        // interactive quote response
-  walletModalOpen: false,   // modal open flag
+  // ── API Keys & AiRouter ───────────────────────────────────────────────────
+  userApiKeys: [],          // [{ providerId, baseUrl, maskedSecret, configured, updatedAt }]
+  airouterConfigured: false,
+  apiKeysModalOpen: false,  // modal open flag
   routingMode: "auto",      // "auto" | "manual"
   executableModels: [],     // backend-known models with configured/executable flags
   userModelPreferences: { routingMode: "auto", preferredManualModel: "", enabledModels: [] },

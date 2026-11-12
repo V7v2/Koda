@@ -214,7 +214,7 @@ export const SECTIONS_METADATA = [
   { id: "workspace", title: "Projects & Workspace", desc: "Default directories, task templates, context snapshots, and team roles.", icon: "folder" },
   { id: "memory", title: "Memory & Context", desc: "Persistent project memory ledger, context token bounds, and isolation policies.", icon: "brain" },
   { id: "developer", title: "Developer Settings", desc: "Backend runtime connection, live health probes, server provider status, and diagnostics.", icon: "code" },
-  { id: "usage", title: "Usage, Limits & Billing", desc: "Real token statistics, wallet balance, top-up quotes, and per-provider analytics.", icon: "chart" },
+  { id: "usage", title: "AiRouter & API Keys", desc: "Connect your AiRouter API key or direct provider keys for task-based model routing.", icon: "chart" },
   { id: "help", title: "Help, About & Support", desc: "Version ledger, open-source licenses, system diagnostic audits, and updates.", icon: "help" },
 ];
 
@@ -350,7 +350,8 @@ function renderAccountSection(s) {
           ${nativeUi.error ? `<div role="alert" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(nativeUi.error)}</div>` : ""}
           <input id="settings-auth-name" type="text" placeholder="Full name (optional)" style="${pillInputStyle}" />
           <input id="settings-auth-email" type="email" value="${esc(nativeUi.email || "")}" placeholder="Email address" style="${pillInputStyle}" />
-          <input id="settings-auth-password" type="password" placeholder="Password (8+ characters)" style="${pillInputStyle}" />
+          <input id="settings-auth-password" type="password" autocomplete="new-password" placeholder="Password (8+ characters)" style="${pillInputStyle}" />
+          <input id="settings-auth-password-confirm" type="password" autocomplete="new-password" placeholder="Confirm password" style="${pillInputStyle}" />
           <button type="button" data-action="settings-submit-register" ${nativeUi.loading ? "disabled" : ""} style="${primaryPillBtn}">${nativeUi.loading ? "Creating account…" : "Create Koda Account"}</button>
           <div style="display:flex;justify-content:space-between;">
             <button type="button" data-action="settings-native-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
@@ -1614,221 +1615,89 @@ function renderDeveloperSection(s) {
   </div>`;
 }
 
-// ── Section 11: Usage, Limits & Billing
-function fmtSettingsINR(microPaise, preformatted) {
-  if (preformatted) return `₹${preformatted}`;
-  if (microPaise == null) return "—";
-  const sign = microPaise < 0 ? "-" : "";
-  const abs = Math.abs(Math.trunc(Number(microPaise) || 0));
-  const paise = Math.floor(abs / 1000);
-  const rupees = Math.floor(paise / 100);
-  const rem = paise % 100;
-  return `${sign}₹${rupees.toLocaleString("en-IN")}.${String(rem).padStart(2, "0")}`;
-}
-
+// ── Section 11: AiRouter & Provider API Keys
 function renderUsageSection(s) {
-  const hasWallet = !!s.wallet;
-  const w = s.wallet || { availableBalance: 0, reservedBalance: 0, balance: 0, currency: "MICRO_PAISE" };
-  const usage = s.walletUsage || { totalCreditsConsumed: 0, totalProviderCostCredits: 0, totalRequests: 0, byProvider: [], byModel: [], usageOverTime: [], recentRequests: [] };
-  const txs = Array.isArray(s.walletTransactions) ? s.walletTransactions : [];
-  const packages = (Array.isArray(s.walletPackages) && s.walletPackages.length > 0) ? s.walletPackages : [
-    { id: "pkg_starter", name: "₹99 Top-Up", priceMinor: 9900 },
-    { id: "pkg_builder", name: "₹499 Top-Up", priceMinor: 49900, popular: true },
-    { id: "pkg_pro", name: "₹999 Top-Up", priceMinor: 99900 },
-    { id: "pkg_enterprise", name: "₹4,999 Top-Up", priceMinor: 499900 },
-  ];
-  const quote = s.walletQuote || null;
+  const keys = Array.isArray(s.userApiKeys) ? s.userApiKeys : [];
+  const keyMap = new Map(keys.map(k => [k.providerId, k]));
+  const aiRouterRec = keyMap.get("airouter");
+  const aiRouterReady = !!s.airouterConfigured || !!aiRouterRec?.configured;
 
-  const byProv = Array.isArray(usage.byProvider) ? usage.byProvider : [];
-  const byModel = Array.isArray(usage.byModel) ? usage.byModel : [];
-  const overTime = Array.isArray(usage.usageOverTime) ? usage.usageOverTime : [];
-  const recentReqs = Array.isArray(usage.recentRequests) ? usage.recentRequests : [];
+  const directProviders = [
+    { id: "openai", name: "OpenAI (ChatGPT)", placeholder: "sk-..." },
+    { id: "anthropic", name: "Anthropic (Claude)", placeholder: "sk-ant-..." },
+    { id: "gemini", name: "Google Gemini", placeholder: "AIza..." },
+    { id: "deepseek", name: "DeepSeek", placeholder: "sk-..." },
+    { id: "grok", name: "xAI Grok", placeholder: "xai-..." },
+    { id: "mistral", name: "Mistral AI", placeholder: "..." },
+    { id: "perplexity", name: "Perplexity", placeholder: "pplx-..." },
+    { id: "meta", name: "Groq / Llama", placeholder: "gsk_..." },
+  ];
 
   return `
   <div class="settings-group">
-    <!-- Explicit Simulation Banner -->
-    <div style="margin-bottom:16px;padding:10px 14px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:10px;font-size:12px;color:#fbbf24;">
-      <strong>SIMULATED BILLING &amp; TOP-UPS ONLY:</strong> Live payment gateway collection is disabled. All top-ups here simulate non-live test credit grants.
-    </div>
+    <div style="padding:20px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : 'var(--panel-border)'};border-radius:12px;margin-bottom:22px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <strong style="font-size:15px;color:var(--text);">AiRouter Unified API Key</strong>
+            <span style="font-size:11px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : 'rgba(245,158,11,0.15)'};color:${aiRouterReady ? '#10b981' : '#f59e0b'};">
+              ${aiRouterReady ? 'CONNECTED' : 'NOT CONNECTED'}
+            </span>
+          </div>
+          <p style="font-size:12px;color:var(--text-muted);margin:4px 0 0;">
+            Enter your AiRouter API key once to unlock all cloud models. Koda's backend automatically chooses the best model based on the task.
+          </p>
+        </div>
+        ${aiRouterRec ? `
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);">${esc(aiRouterRec.maskedSecret)}</span>
+            <button type="button" class="btn btn-secondary" data-action="validate-settings-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">Test</button>
+            <button type="button" class="btn btn-secondary" data-action="delete-settings-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
+          </div>
+        ` : ""}
+      </div>
 
-    <!-- Koda Pay Live Balances -->
-    <div style="padding:20px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:22px;">
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:14px;">
+      <div style="display:grid;gap:10px;margin-top:12px;">
         <div>
-          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Available Balance</span>
-          <div style="font-size:26px;font-weight:800;color:var(--text);font-family:var(--font-mono);">${hasWallet ? esc(fmtSettingsINR(w.availableBalance, w.availableInr)) : "—"}</div>
+          <label for="settings-airouter-key" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">AiRouter API Key</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input type="password" id="settings-airouter-key" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
+            <button type="button" class="btn btn-primary" data-action="save-settings-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect AiRouter</button>
+          </div>
         </div>
         <div>
-          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Reserved in Flight</span>
-          <div style="font-size:26px;font-weight:800;color:var(--text);font-family:var(--font-mono);">${hasWallet ? esc(fmtSettingsINR(w.reservedBalance, w.reservedInr)) : "—"}</div>
-        </div>
-        <div>
-          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Pass-Through Charge</span>
-          <div style="font-size:26px;font-weight:800;color:var(--text);font-family:var(--font-mono);">${esc(fmtSettingsINR(usage.totalCreditsConsumed, usage.totalCustomerChargeInr))}</div>
-        </div>
-        <div>
-          <span style="font-size:11px;font-family:var(--font-mono);text-transform:uppercase;color:var(--text-muted);display:block;margin-bottom:4px;">Provider Wholesale</span>
-          <div style="font-size:26px;font-weight:800;color:var(--text-muted);font-family:var(--font-mono);">${esc(fmtSettingsINR(usage.totalProviderCostCredits, usage.totalProviderCostInr))}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
+            <label for="settings-airouter-baseurl" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-secondary" data-action="preset-settings-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
+              <button type="button" class="btn btn-secondary" data-action="preset-settings-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
+            </div>
+          </div>
+          <input type="text" id="settings-airouter-baseurl" value="${esc(aiRouterRec?.baseUrl || 'https://airouter.one/v1')}" placeholder="https://airouter.one/v1" style="width:100%;padding:7px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
         </div>
       </div>
     </div>
 
-    <!-- Authoritative Backend Top-Up Presets & Quote -->
-    <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:22px;">
-      <h4 style="font-size:14px;color:var(--text);margin:0 0 8px;">Koda Pay Top-Up &amp; Authoritative Checkout Quote (Simulated)</h4>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));gap:10px;margin-bottom:14px;">
-        ${packages.map(pkg => {
-          const inr = ((pkg.priceMinor || 0) / 100).toFixed(2);
+    <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;">
+      <h4 style="font-size:14px;color:var(--text);margin:0 0 12px;">Direct Provider API Keys (Optional)</h4>
+      <div style="display:grid;gap:8px;">
+        ${directProviders.map(p => {
+          const rec = keyMap.get(p.id);
           return `
-          <div style="padding:12px;background:rgba(255,255,255,0.02);border:1px solid ${pkg.popular ? 'rgba(255,255,255,0.35)' : 'var(--panel-border)'};border-radius:10px;">
-            <div style="font-weight:700;font-size:13px;color:var(--text);">${esc(pkg.name)}</div>
-            <div style="font-size:18px;font-weight:800;color:var(--text);margin:4px 0;">₹${inr} INR</div>
-            <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;">1:1 INR allocation · 0% AI markup</div>
-            <button type="button" class="btn btn-secondary" data-action="preview-settings-quote" data-pkg="${esc(pkg.id)}" style="font-size:11px;padding:6px 8px;width:100%;">Get Quote</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.025);border:1px solid var(--panel-border);border-radius:10px;flex-wrap:wrap;">
+            <div style="min-width:150px;">
+              <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
+              <div style="font-size:11px;font-family:var(--font-mono);color:${rec?.configured ? '#10b981' : 'var(--text-muted)'};">
+                ${rec?.configured ? 'Connected · ' + esc(rec.maskedSecret) : 'Not configured'}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end;flex-wrap:wrap;">
+              <input type="password" id="settings-byok-${esc(p.id)}" placeholder="${esc(p.placeholder)}" style="width:200px;padding:6px 10px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+              <button type="button" class="btn btn-secondary" data-action="save-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 12px;">Save</button>
+              ${rec?.configured ? `<button type="button" class="btn btn-secondary" data-action="delete-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Remove</button>` : ""}
+            </div>
           </div>`;
         }).join("")}
-      </div>
-
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-        <input id="settings-custom-inr" type="text" value="499" aria-label="Custom INR quote amount" style="width:130px;padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;" />
-        <select id="settings-fee-mode" aria-label="Fee bearer mode" style="padding:6px 10px;background:rgba(0,0,0,0.4);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;">
-          <option value="DEDUCTED_FROM_GROSS" ${!quote || quote.feeBearerMode === "DEDUCTED_FROM_GROSS" ? "selected" : ""}>Fee Deducted from Top-Up</option>
-          <option value="ADDED_ON_TOP" ${quote?.feeBearerMode === "ADDED_ON_TOP" ? "selected" : ""}>Fee Added on Top</option>
-          <option value="ABSORBED_BY_KODA" ${quote?.feeBearerMode === "ABSORBED_BY_KODA" ? "selected" : ""}>Fee Absorbed by Koda</option>
-        </select>
-        <button type="button" class="btn btn-secondary" data-action="preview-settings-quote" style="font-size:12px;padding:6px 12px;">Calculate Backend Quote</button>
-      </div>
-
-      ${quote ? `
-      <div style="padding:12px;background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.2);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;margin-bottom:12px;line-height:1.6;">
-        <div style="font-weight:700;">QUOTE ${esc(quote.quoteId)} (${esc(quote.feeBearerMode)}) · ${esc(quote.feeRuleVersion || "unconfigured")}</div>
-        ${!quote.available ? `<div style="color:#fca5a5;">UNAVAILABLE: ${esc(quote.unavailableReason || "Provider unavailable")}</div>` : `
-          <div>AI Allocation: <strong>₹${esc(quote.aiAllocationInr || "0.00")}</strong> · PG Fee: ₹${esc(quote.pgFeeInr || "0.00")} · Tax: ₹${esc(quote.pgFeeTaxInr || "0.00")} · FX Fee: ₹${esc(quote.fxConversionCostInr || "0.00")} · Koda Fee: ₹${esc(quote.kodaServiceFeeInr || "0.00")} · <strong>Total Payable: ₹${esc(quote.totalPayableInr || "0.00")}</strong></div>
-          <div style="margin-top:8px;">
-            <button type="button" class="btn btn-primary" data-action="simulate-settings-topup" data-quote-id="${esc(quote.quoteId)}" style="font-size:11.5px;padding:6px 12px;">Confirm Simulated Top-Up (₹${esc(quote.totalPayableInr)})</button>
-          </div>
-        `}
-      </div>` : ""}
-    </div>
-
-    <!-- Per-Provider Usage Analytics -->
-    <div style="margin-bottom:22px;">
-      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Per-Provider Usage Analytics</h4>
-      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;">
-        <table style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:11px;text-transform:uppercase;">
-              <th style="padding:10px 12px;">Provider</th>
-              <th style="padding:10px 12px;text-align:right;">Requests</th>
-              <th style="padding:10px 12px;text-align:right;">Total Tokens</th>
-              <th style="padding:10px 12px;text-align:right;">Wholesale Cost</th>
-              <th style="padding:10px 12px;text-align:right;">Customer Charge</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${byProv.length > 0 ? byProv.map(p => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:9px 12px;font-weight:600;color:var(--text);">${esc(p.displayName || p.provider)}</td>
-                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);">${(p.requestCount || 0).toLocaleString()}</td>
-                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);">${(p.totalTokens || 0).toLocaleString()}</td>
-                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(p.providerCostCredits || 0).toLocaleString()}</td>
-                <td style="padding:9px 12px;text-align:right;font-family:var(--font-mono);color:#10b981;font-weight:700;">${(p.creditsUsed || 0).toLocaleString()}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="5" style="padding:16px;text-align:center;color:var(--text-muted);">No provider usage recorded yet.</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Model Breakdown -->
-    <div style="margin-bottom:22px;">
-      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Model Breakdown</h4>
-      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;">
-        <table style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:11px;text-transform:uppercase;">
-              <th style="padding:9px 12px;">Model</th>
-              <th style="padding:9px 12px;">Provider</th>
-              <th style="padding:9px 12px;text-align:right;">Requests</th>
-              <th style="padding:9px 12px;text-align:right;">Wholesale Cost</th>
-              <th style="padding:9px 12px;text-align:right;">Customer Charge</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${byModel.length > 0 ? byModel.map(m => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:8px 12px;font-family:var(--font-mono);">${esc(m.model)}</td>
-                <td style="padding:8px 12px;color:var(--text-muted);">${esc(m.displayProvider || m.provider)}</td>
-                <td style="padding:8px 12px;text-align:right;font-family:var(--font-mono);">${(m.requestCount || 0).toLocaleString()}</td>
-                <td style="padding:8px 12px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(m.providerCostCredits || 0).toLocaleString()}</td>
-                <td style="padding:8px 12px;text-align:right;font-family:var(--font-mono);color:#10b981;">${(m.creditsUsed || 0).toLocaleString()}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="5" style="padding:14px;text-align:center;color:var(--text-muted);">No per-model usage recorded yet.</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- Usage Over Time + Individual Request History -->
-    <div style="margin-bottom:22px;">
-      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Usage Over Time &amp; Request History</h4>
-      ${overTime.length > 0 ? `
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-          ${overTime.map(d => `
-            <div style="padding:8px 12px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:8px;font-size:11.5px;">
-              <div style="color:var(--text-muted);font-family:var(--font-mono);">${esc(d.date)}</div>
-              <div style="font-weight:700;color:#10b981;">${(d.creditsUsed || 0).toLocaleString()} cr · ${d.requestCount || 0} req</div>
-            </div>
-          `).join("")}
-        </div>
-      ` : ""}
-      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;margin-bottom:18px;">
-        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;">
-              <th style="padding:8px 10px;">Time</th>
-              <th style="padding:8px 10px;">Provider / Model</th>
-              <th style="padding:8px 10px;text-align:right;">Tokens</th>
-              <th style="padding:8px 10px;text-align:right;">Wholesale Cost</th>
-              <th style="padding:8px 10px;text-align:right;">Wallet Deducted</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${recentReqs.length > 0 ? recentReqs.slice(0, 25).map(r => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:8px 10px;color:var(--text-muted);">${esc(new Date(r.createdAt).toLocaleString())}</td>
-                <td style="padding:8px 10px;"><strong>${esc(r.displayProvider || r.provider)}</strong> · <span style="font-family:var(--font-mono);font-size:11px;">${esc(r.model)}</span></td>
-                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);">${(r.totalTokens || 0).toLocaleString()}</td>
-                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(r.providerCostCredits || 0).toLocaleString()}</td>
-                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:#10b981;">${(r.walletCreditsDeducted ?? r.creditsCharged ?? 0).toLocaleString()}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="5" style="padding:14px;text-align:center;color:var(--text-muted);">No individual billed requests yet.</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-
-      <h4 style="font-size:13.5px;color:var(--text);margin:0 0 10px;">Wallet Transaction &amp; Top-Up History</h4>
-      <div style="overflow-x:auto;border:1px solid var(--panel-border);border-radius:10px;">
-        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--panel-border);background:rgba(255,255,255,0.02);color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;text-transform:uppercase;">
-              <th style="padding:8px 10px;">Type</th>
-              <th style="padding:8px 10px;">Description</th>
-              <th style="padding:8px 10px;text-align:right;">Amount</th>
-              <th style="padding:8px 10px;text-align:right;">Balance After</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${txs.length > 0 ? txs.slice(0, 20).map(tx => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:8px 10px;font-family:var(--font-mono);">${esc(tx.transactionType || tx.type || "tx")}</td>
-                <td style="padding:8px 10px;color:var(--text-muted);">${esc(tx.description || tx.referenceId || "")}</td>
-                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:${(tx.amount || 0) >= 0 ? '#10b981' : '#f59e0b'};">${(tx.amount || 0) >= 0 ? "+" : ""}${(tx.amount || 0).toLocaleString()}</td>
-                <td style="padding:8px 10px;text-align:right;font-family:var(--font-mono);color:var(--text-muted);">${(tx.balanceAfter ?? 0).toLocaleString()}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="4" style="padding:14px;text-align:center;color:var(--text-muted);">No wallet transactions recorded yet.</td></tr>`}
-          </tbody>
-        </table>
       </div>
     </div>
   </div>`;
