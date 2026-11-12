@@ -219,5 +219,115 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (action === "detect-key") {
+    if (req.method !== "POST") {
+      res.status(405).json({ ok: false, error: "POST required" });
+      return;
+    }
+    if (configured) {
+      const cookies = parseCookies(req);
+      const session = verifySignedCookie(cookies[SESSION_COOKIE]);
+      if (!session || !session.email) {
+        res.status(401).json({ ok: false, code: "UNAUTHORIZED", error: "Sign in with Google first." });
+        return;
+      }
+    }
+    const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    const apiKey = String(body.apiKey || "").trim();
+    const customBase = String(body.baseUrl || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "").replace(/\/+$/, "");
+    if (!apiKey) {
+      res.status(400).json({ ok: false, error: "API key cannot be empty." });
+      return;
+    }
+
+    async function probeOpenAI(baseUrl, providerId, label) {
+      try {
+        const r = await fetch(`${baseUrl}/models`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (r.ok) return { ok: true, providerId, baseUrl, label };
+        return { ok: false, status: r.status };
+      } catch {
+        return { ok: false, status: 0 };
+      }
+    }
+
+    if (customBase) {
+      const result = await probeOpenAI(customBase, "airouter", `Custom (${new URL(customBase).host})`);
+      if (result.ok) {
+        res.status(200).json(result);
+        return;
+      }
+      res.status(400).json({ ok: false, error: `Key was rejected by ${customBase} (HTTP ${result.status || "unreachable"}).` });
+      return;
+    }
+
+    if (apiKey.startsWith("sk-or-")) {
+      const r = await probeOpenAI("https://openrouter.ai/api/v1", "airouter", "OpenRouter");
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json({ ok: false, error: "OpenRouter rejected this API key." });
+      return;
+    }
+    if (apiKey.startsWith("sk-ant-")) {
+      try {
+        const r = await fetch("https://api.anthropic.com/v1/models", {
+          headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (r.ok) { res.status(200).json({ ok: true, providerId: "anthropic", baseUrl: "https://api.anthropic.com/v1", label: "Anthropic Claude" }); return; }
+      } catch {}
+      res.status(400).json({ ok: false, error: "Anthropic rejected this API key." });
+      return;
+    }
+    if (apiKey.startsWith("AIza")) {
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+          signal: AbortSignal.timeout(4000),
+        });
+        if (r.ok) { res.status(200).json({ ok: true, providerId: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", label: "Google Gemini" }); return; }
+      } catch {}
+      res.status(400).json({ ok: false, error: "Google Gemini rejected this API key." });
+      return;
+    }
+    if (apiKey.startsWith("gsk_")) {
+      const r = await probeOpenAI("https://api.groq.com/openai/v1", "meta", "Groq (Llama)");
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json({ ok: false, error: "Groq rejected this API key." });
+      return;
+    }
+    if (apiKey.startsWith("xai-")) {
+      const r = await probeOpenAI("https://api.x.ai/v1", "grok", "xAI Grok");
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json({ ok: false, error: "xAI Grok rejected this API key." });
+      return;
+    }
+    if (apiKey.startsWith("pplx-")) {
+      res.status(200).json({ ok: true, providerId: "perplexity", baseUrl: "https://api.perplexity.ai", label: "Perplexity" });
+      return;
+    }
+
+    // Generic sk-... key: probe AiRouter, OpenRouter, OpenAI, and DeepSeek in parallel
+    const candidates = [
+      ["https://airouter.one/v1", "airouter", "AiRouter (airouter.one)"],
+      ["https://api.airouter.io/v1", "airouter", "AiRouter (api.airouter.io)"],
+      ["https://openrouter.ai/api/v1", "airouter", "OpenRouter"],
+      ["https://api.openai.com/v1", "openai", "OpenAI"],
+      ["https://api.deepseek.com/v1", "deepseek", "DeepSeek"],
+    ];
+    const results = await Promise.all(candidates.map(([u, p, l]) => probeOpenAI(u, p, l)));
+    const hit = results.find(r => r.ok);
+    if (hit) {
+      res.status(200).json(hit);
+      return;
+    }
+    res.status(400).json({
+      ok: false,
+      error: "Invalid API key: rejected by AiRouter, OpenRouter, OpenAI, and DeepSeek. Check your key or expand Advanced Base URL.",
+    });
+    return;
+  }
+
   res.status(404).json({ error: "Unknown auth action" });
 }

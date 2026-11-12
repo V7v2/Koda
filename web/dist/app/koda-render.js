@@ -2458,7 +2458,7 @@ function handleClick(e) {
           executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
           userModelPreferences: res?.preferences || getState().userModelPreferences,
         });
-        showToast(`${provId === "airouter" ? "AiRouter" : provId.toUpperCase()} API key connected!`, "ok", 3000);
+        showToast(`${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} connected!`, "ok", 3000);
         render();
       }).catch(err => {
         showToast("Failed to save API key: " + err.message, "err", 4000);
@@ -4039,22 +4039,25 @@ function renderAPIKeysModal(s) {
 
         <div style="display:grid;gap:10px;margin-top:12px;">
           <div>
-            <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">AiRouter API Key</label>
+            <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Paste your API Key (AiRouter, OpenRouter, OpenAI, Claude, Gemini, DeepSeek, Groq)</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <input type="password" id="airouter-api-key-input" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
               <button type="button" class="btn btn--primary" data-action="save-user-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect</button>
             </div>
           </div>
-          <div>
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
-              <label for="airouter-base-url-input" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
-              <div style="display:flex;gap:6px;">
-                <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
-                <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
+          <details style="margin-top:2px;">
+            <summary style="font-size:11.5px;color:var(--text-muted);cursor:pointer;user-select:none;">Advanced: Custom Router Base URL (optional &mdash; auto-detected by default)</summary>
+            <div style="margin-top:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
+                <label for="airouter-base-url-input" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
+                  <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
+                </div>
               </div>
+              <input type="text" id="airouter-base-url-input" value="" placeholder="Leave blank to auto-detect (recommended)" style="width:100%;padding:7px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
             </div>
-            <input type="text" id="airouter-base-url-input" value="${esc(aiRouterRec?.baseUrl || 'https://airouter.one/v1')}" placeholder="https://airouter.one/v1" style="width:100%;padding:7px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
-          </div>
+          </details>
         </div>
       </div>
 

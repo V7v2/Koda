@@ -45,7 +45,7 @@ function analyzeIntent(goal, contextCount = 0) {
   return { intent: "general", complexity: lower.split(/\s+/).filter(Boolean).length < 15 ? "low" : "medium" };
 }
 
-function selectModel(intent, complexity, mode, manualProvider, manualModel) {
+function selectModel(intent, complexity, mode, manualProvider, manualModel, isAllowed) {
   if (mode === "manual" && manualProvider && manualModel) {
     return {
       selectedProvider: manualProvider,
@@ -55,9 +55,10 @@ function selectModel(intent, complexity, mode, manualProvider, manualModel) {
       complexity,
     };
   }
-  let best = MODELS[0];
+  let best = null;
   let bestScore = -Infinity;
   for (const m of MODELS) {
+    if (isAllowed && !isAllowed(m)) continue;
     let fit = 0;
     switch (intent) {
       case "coding": fit = m.coding * 3 + m.reasoning * 2; break;
@@ -79,6 +80,7 @@ function selectModel(intent, complexity, mode, manualProvider, manualModel) {
       best = m;
     }
   }
+  if (!best) best = MODELS[0];
   return {
     selectedProvider: best.providerId,
     selectedModel: best.modelId,
@@ -141,26 +143,33 @@ export default async function handler(req, res) {
   const routerKey = String(aiRouterRec.apiKey || process.env.AIROUTER_API_KEY || "").trim();
   const routerBaseUrl = normalizeBaseUrl(aiRouterRec.baseUrl || process.env.AIROUTER_BASE_URL || "");
 
+  const canon = (p) => (p === "chatgpt" ? "openai" : p === "claude" ? "anthropic" : p);
   const history = Array.isArray(body.messages) ? body.messages : [];
   const { intent, complexity } = analyzeIntent(prompt, history.length);
   const mode = String(body.mode || "auto").toLowerCase() === "manual" ? "manual" : "auto";
-  const decision = selectModel(intent, complexity, mode, body.provider, body.model);
+  const decision = selectModel(intent, complexity, mode, body.provider, body.model, (m) => {
+    if (routerKey) return true;
+    return !!apiKeys[canon(m.providerId)]?.apiKey;
+  });
 
   // Determine which key/endpoint to use
-  const canonProv = decision.selectedProvider === "chatgpt" ? "openai"
-    : decision.selectedProvider === "claude" ? "anthropic"
-    : decision.selectedProvider;
+  const canonProv = canon(decision.selectedProvider);
 
-  let activeKey = routerKey;
-  let activeBaseUrl = routerBaseUrl;
-  if (!activeKey && apiKeys[canonProv]?.apiKey) {
+  let activeKey = "";
+  let activeBaseUrl = "";
+  if (apiKeys[canonProv]?.apiKey) {
     activeKey = String(apiKeys[canonProv].apiKey).trim();
     if (canonProv === "openai") activeBaseUrl = "https://api.openai.com/v1";
+    else if (canonProv === "gemini") activeBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
     else if (canonProv === "deepseek") activeBaseUrl = "https://api.deepseek.com/v1";
     else if (canonProv === "grok") activeBaseUrl = "https://api.x.ai/v1";
     else if (canonProv === "mistral") activeBaseUrl = "https://api.mistral.ai/v1";
     else if (canonProv === "perplexity") activeBaseUrl = "https://api.perplexity.ai";
     else if (canonProv === "meta") activeBaseUrl = "https://api.groq.com/openai/v1";
+  }
+  if (!activeKey && routerKey) {
+    activeKey = routerKey;
+    activeBaseUrl = routerBaseUrl;
   }
 
   if (!activeKey) {

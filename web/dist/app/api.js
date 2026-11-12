@@ -54,6 +54,7 @@ function buildStandaloneKeySummary() {
   const apiKeys = Object.entries(map).map(([providerId, rec]) => ({
     providerId,
     baseUrl: rec.baseUrl || "",
+    label: rec.label || providerId,
     maskedSecret: maskStandaloneSecret(rec.apiKey),
     enabled: true,
     configured: !!rec.apiKey,
@@ -1439,14 +1440,34 @@ export const kodaAPI = {
   async saveUserAPIKey(payload) {
     if (_isWebDemo) {
       if (!_standaloneUser) throw new Error("Sign in with Google to save API keys.");
-      const provId = String(payload?.providerId || "airouter").trim().toLowerCase();
       const apiKey = String(payload?.apiKey || "").trim();
-      const baseUrl = String(payload?.baseUrl || (provId === "airouter" ? "https://airouter.one/v1" : "")).trim();
+      const customBaseUrl = String(payload?.baseUrl || "").trim();
       if (!apiKey) throw new Error("API key cannot be empty");
+
+      let provId = String(payload?.providerId || "airouter").trim().toLowerCase();
+      let baseUrl = customBaseUrl;
+      let label = provId;
+
+      if (provId === "airouter" || provId === "auto") {
+        const detResp = await fetch(resolveURL("/api/auth?action=detect-key"), {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey, baseUrl: customBaseUrl }),
+        });
+        const detData = await detResp.json().catch(() => ({}));
+        if (!detResp.ok || !detData.ok) {
+          throw new Error(detData.error || `API key rejected (HTTP ${detResp.status})`);
+        }
+        provId = detData.providerId || "airouter";
+        baseUrl = detData.baseUrl || customBaseUrl;
+        label = detData.label || provId;
+      }
+
       const map = loadStandaloneAPIKeys();
-      map[provId] = { apiKey, baseUrl, updatedAt: new Date().toISOString() };
+      map[provId] = { apiKey, baseUrl, label, updatedAt: new Date().toISOString() };
       saveStandaloneAPIKeys(map);
-      return buildStandaloneKeySummary();
+      return { ...buildStandaloneKeySummary(), detectedLabel: label };
     }
     return requestJSON("/api/v1/user/api-keys", {
       method: "PUT",
