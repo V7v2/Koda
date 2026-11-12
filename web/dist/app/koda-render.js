@@ -2419,6 +2419,9 @@ function handleClick(e) {
       break;
     }
     case "close-apikeys-modal": {
+      if (e.target.closest(".modal-window") && !e.target.closest("button[data-action='close-apikeys-modal']")) {
+        break;
+      }
       setState({ apiKeysModalOpen: false });
       render();
       break;
@@ -4000,7 +4003,7 @@ function renderAPIKeysModal(s) {
 
   return `
   <div class="modal-backdrop" data-action="close-apikeys-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.86);backdrop-filter:blur(10px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;">
-    <div class="modal-window" onclick="event.stopPropagation()" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.92);">
+    <div class="modal-window" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.92);">
 
       <!-- Modal Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:14px;">
