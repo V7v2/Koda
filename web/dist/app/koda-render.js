@@ -78,6 +78,54 @@ export function renderMarkdownSafe(text) {
   s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--text-muted);">$1</em>');
   s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--text-muted);">$1</em>');
 
+  // 7b. Format and humanize LaTeX math expressions into clean readable typography
+  s = s.replace(/\\approx/g, "≈");
+  s = s.replace(/\\times/g, "×");
+  s = s.replace(/\\cdot/g, "·");
+  s = s.replace(/\\pm/g, "±");
+  s = s.replace(/\\le(?:q)?\b/g, "≤");
+  s = s.replace(/\\ge(?:q)?\b/g, "≥");
+  s = s.replace(/\\neq\b/g, "≠");
+  s = s.replace(/\\infty\b/g, "∞");
+  s = s.replace(/\\gamma\b/g, "γ");
+  s = s.replace(/\\mu\b/g, "μ");
+  s = s.replace(/\\pi\b/g, "π");
+  s = s.replace(/\\alpha\b/g, "α");
+  s = s.replace(/\\beta\b/g, "β");
+  s = s.replace(/\\theta\b/g, "θ");
+  s = s.replace(/\\lambda\b/g, "λ");
+  s = s.replace(/\\omega\b/g, "ω");
+  s = s.replace(/\\Omega\b/g, "Ω");
+  s = s.replace(/\\Delta\b/g, "Δ");
+  s = s.replace(/\\Sigma\b/g, "Σ");
+  s = s.replace(/\\oplus\b/g, "⊕ (Earth)");
+  s = s.replace(/\\odot\b/g, "⊙ (Sun)");
+  s = s.replace(/\\quad\b/g, " ");
+  s = s.replace(/\\qquad\b/g, "  ");
+  s = s.replace(/\\rm\b/g, "");
+
+  // Fractions: \frac{a}{b} -> (a / b)
+  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1 / $2)");
+  // Square roots: \sqrt{x} -> √(x)
+  s = s.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+  // Boxed highlights: \boxed{x} -> [ x ]
+  s = s.replace(/\\boxed\{([^{}]+)\}/g, '<span style="display:inline-block;padding:2px 8px;border-radius:5px;background:rgba(96,165,250,0.15);border:1px solid rgba(96,165,250,0.4);color:#93c5fd;font-weight:600;font-family:var(--font-mono);margin:2px 0;">[ $1 ]</span>');
+  // Text and mathrm: \text{...} or \mathrm{...}
+  s = s.replace(/\\(?:text|mathrm)\{([^{}]+)\}/g, "$1");
+
+  // Display math blocks: \[ ... \] or $$ ... $$
+  s = s.replace(/\\\[([\s\S]*?)\\\]/g, (_, formula) => {
+    return `<div class="math-block" style="margin:12px 0;padding:12px 16px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-left:3px solid #60a5fa;border-radius:6px;font-family:var(--font-mono);font-size:13.5px;color:#e2e8f0;overflow-x:auto;line-height:1.6;">${formula.trim()}</div>`;
+  });
+  s = s.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
+    return `<div class="math-block" style="margin:12px 0;padding:12px 16px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-left:3px solid #60a5fa;border-radius:6px;font-family:var(--font-mono);font-size:13.5px;color:#e2e8f0;overflow-x:auto;line-height:1.6;">${formula.trim()}</div>`;
+  });
+
+  // Inline math spans: \( ... \)
+  s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_, formula) => {
+    return `<code style="font-family:var(--font-mono);font-size:13px;color:#93c5fd;background:rgba(255,255,255,0.04);padding:1px 5px;border-radius:3px;">${formula.trim()}</code>`;
+  });
+
   // 8. Numbered lists (1. item) & Bullet points (- item or * item)
   s = s.replace(/^\s*(\d+)\.\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);font-weight:600;flex-shrink:0;min-width:18px;">$1.</span><span>$2</span></div>');
   s = s.replace(/^\s*[\*\-]\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
@@ -93,11 +141,21 @@ export function renderMarkdownSafe(text) {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:inherit;background:transparent;padding:0 2px;">${inlineCodes[idx]}</code>`;
   });
 
-  // 10. Restore code blocks
+  // 10. Restore code blocks with header and dedicated Copy button
   s = s.replace(/@@KODA_CODE_BLOCK_(\d+)@@/g, (_, idx) => {
     const item = codeBlocks[idx];
-    const langTag = item.lang ? `<div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);margin-bottom:6px;text-transform:uppercase;">${item.lang}</div>` : "";
-    return `<div class="code-wrapper" style="margin:12px 0;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);border-radius:8px;padding:14px;overflow-x:auto;">${langTag}<pre style="margin:0;font-family:var(--font-mono);font-size:12.5px;color:var(--text);line-height:1.55;"><code>${item.code}</code></pre></div>`;
+    const lang = (item.lang || "code").toLowerCase();
+    return `
+    <div class="code-wrapper" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.3);">
+      <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);">
+        <span style="font-size:11px;font-family:var(--font-mono);font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">${esc(lang)}</span>
+        <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          <span>Copy code</span>
+        </button>
+      </div>
+      <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;"><code>${item.code}</code></pre>
+    </div>`;
   });
 
   return s;
@@ -2719,6 +2777,26 @@ function handleClick(e) {
       if (m?.content) {
         navigator.clipboard?.writeText(m.content).catch(() => {});
         showToast("Copied to clipboard", "ok", 1500);
+      }
+      break;
+    }
+    case "copy-code": {
+      const btn = e.target.closest("[data-action='copy-code']");
+      const wrapper = btn?.closest(".code-wrapper");
+      const codeEl = wrapper?.querySelector("code");
+      const text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+      if (text) {
+        navigator.clipboard?.writeText(text).catch(() => {});
+        const origHTML = btn.innerHTML;
+        btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#48c78e" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg><span style="color:#48c78e;margin-left:4px;font-weight:600;">Copied!</span>`;
+        btn.style.borderColor = "rgba(72,199,142,0.4)";
+        showToast("Code copied to clipboard", "ok", 2000);
+        setTimeout(() => {
+          if (btn) {
+            btn.innerHTML = origHTML;
+            btn.style.borderColor = "";
+          }
+        }, 2200);
       }
       break;
     }

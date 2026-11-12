@@ -2076,6 +2076,25 @@ optgroup {
   opacity: 1;
 }
 
+/* Code block box and copy button styling */
+.code-wrapper {
+  position: relative;
+  transition: border-color 0.15s ease;
+}
+.code-wrapper:hover {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+.btn-copy-code:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: var(--text) !important;
+}
+.math-block {
+  transition: border-color 0.15s ease;
+}
+.math-block:hover {
+  border-left-color: #93c5fd !important;
+}
+
 /* Account Center Modal & Form Components */
 .account-nav-tabs {
   display: flex;
