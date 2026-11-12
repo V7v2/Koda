@@ -1441,6 +1441,20 @@ button, input, select, textarea {
   max-width: 900px;
   width: 100%;
   margin: 0 auto;
+  transition: margin-bottom 0.35s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease;
+}
+
+.app.is-empty-chat .feed {
+  justify-content: flex-end;
+}
+
+.app.is-empty-chat .home-hero {
+  margin: auto 0 10px 0;
+}
+
+.app.is-empty-chat .comp {
+  margin-bottom: clamp(120px, 28vh, 280px);
+  border-top-color: transparent;
 }
 
 .composer-bar {

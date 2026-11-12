@@ -2022,10 +2022,13 @@ export function render() {
     return;
   }
 
+  const activeConv = (s.conversations || []).find(c => c.id === s.activeConversationId);
+  const isEmptyChat = (!activeConv || !activeConv.messages || activeConv.messages.length === 0) && !(s.rounds && s.rounds.length > 0);
+
   // First render: build the full shell
   if (!app.dataset.rendered) {
     app.dataset.rendered = "1";
-    app.className = s.sidebarExpanded ? "app is-sidebar-expanded" : "app";
+    app.className = (s.sidebarExpanded ? "app is-sidebar-expanded" : "app") + (isEmptyChat ? " is-empty-chat" : "");
     app.dataset.vault = s.vaultCollapsed ? "collapsed" : "open";
     app.innerHTML = `
       ${renderRail(s)}
@@ -2055,6 +2058,7 @@ export function render() {
   } else {
     app.classList.remove("is-sidebar-expanded");
   }
+  app.classList.toggle("is-empty-chat", isEmptyChat);
 }
 
 // ─── Patch helpers ────────────────────────────────────────────────────────────
