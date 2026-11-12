@@ -250,12 +250,25 @@ function attachGlobalHandlers() {
     if (!prompt?.trim()) return;
 
     const s = getState();
+    // Guard: strictly single active stream at any time
+    if (s.conn === "live" || s.composer?.state === "sending") {
+      console.warn("[Koda] Blocked concurrent message send while stream is active");
+      return;
+    }
+
     const activeAccounts = (s.accounts || []).filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
     const requestedProv = e.detail?.providerId || s.selectedProviderId || "auto";
 
     // Clear draft from textarea
     const ta = document.getElementById("koda-textarea");
-    if (ta) { ta.value = ""; ta.style.height = "auto"; }
+    if (ta) {
+      ta.value = "";
+      ta.style.height = "auto";
+      ta.disabled = true;
+      ta.placeholder = "Koda is answering…";
+      ta.style.opacity = "0.6";
+      ta.style.cursor = "not-allowed";
+    }
 
     setState({ composer: { ...getState().composer, draft: "", state: "sending" } });
 
@@ -442,6 +455,14 @@ function attachGlobalHandlers() {
               composer: { ...getState().composer, state: "ready" }
             });
             render();
+            const ta = document.getElementById("koda-textarea");
+            if (ta) {
+              ta.disabled = false;
+              ta.placeholder = "Ask Koda";
+              ta.style.opacity = "1";
+              ta.style.cursor = "text";
+              ta.focus();
+            }
 
             // Refresh sidebar conversation titles (including async AI title updates)
             if (!kodaAPI.isDemoMode()) {
@@ -474,9 +495,17 @@ function attachGlobalHandlers() {
             setState({
               conn: "closed",
               closeStream: null,
-              composer: { ...getState().composer, state: "error" }
+              composer: { ...getState().composer, state: "ready" }
             });
             render();
+            const ta = document.getElementById("koda-textarea");
+            if (ta) {
+              ta.disabled = false;
+              ta.placeholder = "Ask Koda";
+              ta.style.opacity = "1";
+              ta.style.cursor = "text";
+              ta.focus();
+            }
           }
         },
         abortCtrl.signal

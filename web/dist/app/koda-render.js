@@ -1413,10 +1413,11 @@ function renderComposer(s) {
         id="koda-textarea"
         name="koda-textarea"
         class="composer-textarea"
-        placeholder="Ask Koda"
+        placeholder="${isSending ? 'Koda is answering…' : 'Ask Koda'}"
         rows="1"
         aria-label="Message input"
-        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;"
+        ${isSending ? 'disabled' : ''}
+        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;${isSending ? 'opacity:0.6;cursor:not-allowed;' : ''}"
       >${esc(c.draft || "")}</textarea>
 
       <button
@@ -2454,8 +2455,16 @@ function _patchComposer(s) {
   const oldSelect = existing.querySelector("#model-select");
   const isFocused = document.activeElement === oldTa;
   const isSelectFocused = document.activeElement === oldSelect;
-  const isSending = s.composer?.state === "sending";
+  const isSending = s.conn === "live" || s.composer?.state === "sending";
   const taVal = oldTa ? oldTa.value : (s.composer?.draft || "");
+
+  // Update textarea disabled state & placeholder during active streaming
+  if (oldTa) {
+    oldTa.disabled = isSending;
+    oldTa.placeholder = isSending ? "Koda is answering…" : "Ask Koda";
+    oldTa.style.opacity = isSending ? "0.6" : "1";
+    oldTa.style.cursor = isSending ? "not-allowed" : "text";
+  }
 
   // Update send button state without recreating the DOM
   const sendBtn = existing.querySelector("#koda-send");
@@ -2995,6 +3004,11 @@ function handleClick(e) {
       break;
     }
     case "quick-prompt": {
+      const s = getState();
+      if (s.conn === "live" || s.composer?.state === "sending") {
+        showToast("Please wait for Koda to finish responding.", "warn", 2500);
+        break;
+      }
       const btn = e.target.closest("[data-action='quick-prompt']");
       const promptText = btn?.dataset.prompt || "";
       if (promptText) {
@@ -3004,7 +3018,6 @@ function handleClick(e) {
           ta.focus();
           ta.setSelectionRange(promptText.length, promptText.length);
         }
-        const s = getState();
         if (s.composer) {
           s.composer.draft = promptText;
           s.composer.state = "ready";
@@ -4167,6 +4180,10 @@ function handleKeydown(e) {
   if (e.target === textarea) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      const s = getState();
+      if (s.conn === "live" || s.composer?.state === "sending") {
+        return;
+      }
       handleSend();
       return;
     }
@@ -4219,25 +4236,60 @@ function handleMouseup(e) {
 }
 
 function handleSend() {
-  const ta = document.getElementById("koda-textarea");
-  const draft = (ta ? ta.value : getState().composer.draft)?.trim();
-  if (!draft) return;
   const s = getState();
+  // Strictly prevent sending if a response is already streaming or sending
+  if (s.conn === "live" || s.composer?.state === "sending") {
+    showToast("Please wait for Koda to finish responding before sending another message.", "warn", 3000);
+    return;
+  }
+
+  const ta = document.getElementById("koda-textarea");
+  const draft = (ta ? ta.value : s.composer?.draft)?.trim();
+  if (!draft) return;
   if (s.composer) {
     s.composer.draft = "";
+    s.composer.state = "sending";
   }
   if (ta) {
     ta.value = "";
     ta.style.height = "auto";
+    ta.disabled = true;
+    ta.placeholder = "Koda is answering…";
+    ta.style.opacity = "0.6";
+    ta.style.cursor = "not-allowed";
   }
   const sendBtn = document.getElementById("koda-send");
-  if (sendBtn) sendBtn.disabled = true;
+  if (sendBtn) {
+    sendBtn.dataset.action = "stop-stream";
+    sendBtn.title = "Stop stream";
+    sendBtn.setAttribute("aria-label", "Stop stream");
+    sendBtn.disabled = false;
+    sendBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
+  }
   // Dispatch to the application-level send handler (set by main.js)
   document.dispatchEvent(new CustomEvent("koda:send", { detail: { prompt: draft } }));
 }
 
 function handleStopStream() {
   document.dispatchEvent(new CustomEvent("koda:stop-stream"));
+  const s = getState();
+  if (typeof s.closeStream === "function") {
+    try { s.closeStream(); } catch (_) {}
+  }
+  setState({
+    conn: "closed",
+    closeStream: null,
+    composer: { ...getState().composer, state: "ready" }
+  });
+  render();
+  const ta = document.getElementById("koda-textarea");
+  if (ta) {
+    ta.disabled = false;
+    ta.placeholder = "Ask Koda";
+    ta.style.opacity = "1";
+    ta.style.cursor = "text";
+    ta.focus();
+  }
 }
 
 function triggerReveal(accountId) {
