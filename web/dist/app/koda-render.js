@@ -78,8 +78,15 @@ export function renderMarkdownSafe(text) {
   s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--text-muted);">$1</em>');
   s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--text-muted);">$1</em>');
 
-  // 8. Bullet points (- item or * item)
-  s = s.replace(/^[\*\-] (.*$)/gim, '<div style="display:flex;gap:8px;margin:4px 0;padding-left:4px;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
+  // 8. Numbered lists (1. item) & Bullet points (- item or * item)
+  s = s.replace(/^\s*(\d+)\.\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);font-weight:600;flex-shrink:0;min-width:18px;">$1.</span><span>$2</span></div>');
+  s = s.replace(/^\s*[\*\-]\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
+
+  // 8b. Preserve paragraph breaks and line breaks outside block elements
+  s = s.replace(/\n{2,}/g, '<div style="height:10px;"></div>');
+  s = s.replace(/\n/g, '<br>');
+  s = s.replace(/(<\/(?:div|h[2-4]|blockquote)>)\s*<br>/gi, '$1');
+  s = s.replace(/<br>\s*(<(?:div|h[2-4]|blockquote)\b)/gi, '$1');
 
   // 9. Restore inline code (plain mono text, NOT boxed or orange)
   s = s.replace(/@@KODA_INLINE_CODE_(\d+)@@/g, (_, idx) => {

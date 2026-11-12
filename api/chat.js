@@ -189,7 +189,7 @@ export default async function handler(req, res) {
   }
 
   const msgs = [
-    { role: "system", content: `You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: ${intent}. Model Selected: ${decision.selectedModel}.` },
+    { role: "system", content: `You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: ${intent}. Model Selected: ${decision.selectedModel}. Format lists using proper Markdown bullet points or numbered lists on separate lines.` },
     ...history.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") })),
     { role: "user", content: prompt },
   ];
