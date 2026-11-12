@@ -5,6 +5,69 @@ let sessionToken = "";
 let _isWebDemo = false;
 let _demoState = null;
 
+const STANDALONE_KEYS_STORAGE = "koda_standalone_apikeys_v1";
+const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v1";
+
+const STANDALONE_MODEL_CATALOG = [
+  { key: "anthropic/claude-3-7-sonnet-latest", providerId: "anthropic", modelId: "claude-3-7-sonnet-latest", displayName: "Claude 3.7 Sonnet" },
+  { key: "anthropic/claude-3-5-sonnet-20241022", providerId: "anthropic", modelId: "claude-3-5-sonnet-20241022", displayName: "Claude 3.5 Sonnet" },
+  { key: "gemini/gemini-2.5-pro", providerId: "gemini", modelId: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
+  { key: "gemini/gemini-2.0-flash", providerId: "gemini", modelId: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash" },
+  { key: "openai/gpt-4o", providerId: "openai", modelId: "gpt-4o", displayName: "GPT-4o" },
+  { key: "openai/gpt-4o-mini", providerId: "openai", modelId: "gpt-4o-mini", displayName: "GPT-4o mini" },
+  { key: "openai/o3-mini", providerId: "openai", modelId: "o3-mini", displayName: "o3-mini" },
+  { key: "deepseek/deepseek-chat", providerId: "deepseek", modelId: "deepseek-chat", displayName: "DeepSeek V3" },
+  { key: "deepseek/deepseek-reasoner", providerId: "deepseek", modelId: "deepseek-reasoner", displayName: "DeepSeek R1" },
+  { key: "meta/llama-3.1-8b-instant", providerId: "meta", modelId: "llama-3.1-8b-instant", displayName: "Meta Llama 3.1 8B" },
+];
+
+function maskStandaloneSecret(sec) {
+  const s = String(sec || "").trim();
+  if (s.length <= 8) return "••••••••";
+  return s.slice(0, 4) + "••••" + s.slice(-4);
+}
+
+function loadStandaloneAPIKeys() {
+  try {
+    const raw = localStorage.getItem(STANDALONE_KEYS_STORAGE);
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+
+function saveStandaloneAPIKeys(map) {
+  try { localStorage.setItem(STANDALONE_KEYS_STORAGE, JSON.stringify(map || {})); } catch {}
+}
+
+function buildStandaloneKeySummary() {
+  const map = loadStandaloneAPIKeys();
+  const airouterConfigured = !!(map.airouter && map.airouter.apiKey);
+  const apiKeys = Object.entries(map).map(([providerId, rec]) => ({
+    providerId,
+    baseUrl: rec.baseUrl || "",
+    maskedSecret: maskStandaloneSecret(rec.apiKey),
+    enabled: true,
+    configured: !!rec.apiKey,
+    updatedAt: rec.updatedAt || new Date().toISOString(),
+  }));
+  const executableModels = STANDALONE_MODEL_CATALOG.map(m => {
+    const configured = airouterConfigured || !!(map[m.providerId] && map[m.providerId].apiKey);
+    return { ...m, configured, executable: configured, available: true };
+  });
+  const hasConfiguredProviders = airouterConfigured || apiKeys.some(k => k.configured);
+  let prefs = { routingMode: "auto", preferredManualModel: "", enabledModels: executableModels.filter(m => m.executable).map(m => m.key) };
+  try {
+    const savedPrefs = localStorage.getItem(STANDALONE_PREFS_STORAGE);
+    if (savedPrefs) {
+      const parsed = JSON.parse(savedPrefs);
+      prefs = { ...prefs, ...parsed };
+      if ((!prefs.enabledModels || prefs.enabledModels.length === 0) && hasConfiguredProviders) {
+        prefs.enabledModels = executableModels.filter(m => m.executable).map(m => m.key);
+      }
+    }
+  } catch {}
+  return { apiKeys, airouterConfigured, hasConfiguredProviders, executableModels, preferences: prefs };
+}
+
 function initDemoState() {
   if (_demoState) return _demoState;
 
@@ -254,6 +317,9 @@ export const kodaAPI = {
   async bootstrap() {
     try {
       const data = await requestJSON("/api/v1/bootstrap");
+      if (data && data.runtime && data.runtime.canonicalBackendConnected === false) {
+        throw new Error("Vercel static-edge fallback: entering standalone AiRouter mode");
+      }
       if (data && typeof data.sessionToken === "string" && data.sessionToken) {
         sessionToken = data.sessionToken;
       }
@@ -261,26 +327,17 @@ export const kodaAPI = {
       _isWebDemo = false;
       return data;
     } catch (err) {
-      const host = typeof window !== "undefined" ? window.location.hostname : "";
-      const isLocalhost = host === "localhost" || host === "127.0.0.1";
-      const isProdHost = host === "kodadev.in" || host.endsWith(".kodadev.in") || host === "koda-genesis.vercel.app" || host === "koda-workspace.vercel.app" || host.endsWith(".vercel.app");
-      const explicitDemo = !isProdHost && typeof window !== "undefined" && (
-        new URLSearchParams(window.location.search).get("demo") === "true" ||
-        localStorage.getItem("koda_allow_client_demo") === "true"
-      );
-
-      if (isLocalhost || explicitDemo) {
-        console.warn("Koda local daemon not detected; entering safe client-side Web Demo Mode:", err.message);
-        _isWebDemo = true;
-        const demoData = initDemoState();
-        sessionToken = demoData.sessionToken;
-        return demoData;
-      }
-
-      console.error("Koda managed backend connection failed in production:", err.message);
-      const productionErr = new Error("Koda managed backend is currently unreachable. Please verify server connectivity or retry in a few moments.");
-      productionErr.code = "BACKEND_UNAVAILABLE";
-      throw productionErr;
+      console.warn("Entering Standalone AiRouter Mode:", err.message);
+      _isWebDemo = true;
+      const demoData = initDemoState();
+      const summary = buildStandaloneKeySummary();
+      demoData.userApiKeys = summary.apiKeys;
+      demoData.airouterConfigured = summary.airouterConfigured;
+      demoData.hasConfiguredProviders = summary.hasConfiguredProviders;
+      demoData.executableModels = summary.executableModels;
+      demoData.userModelPreferences = summary.preferences;
+      sessionToken = demoData.sessionToken;
+      return demoData;
     }
   },
 
@@ -735,6 +792,10 @@ export const kodaAPI = {
       provider: routingMode === "manual" && provId !== "auto" ? provId : "",
       model: routingMode === "manual" && modId !== "auto" ? modId : "",
       confirmedCodingSelection: !!payload.confirmedCodingSelection,
+      ...(_isWebDemo ? {
+        messages: ((_demoState?.conversations || []).find(c => c.id === convId)?.messages || []).map(m => ({ role: m.role, content: m.content })),
+        apiKeys: loadStandaloneAPIKeys(),
+      } : {}),
     };
 
     const resp = await fetch(resolveURL("/api/chat"), {
@@ -1314,10 +1375,20 @@ export const kodaAPI = {
   },
 
   async getUserPreferences() {
+    if (_isWebDemo) {
+      const s = buildStandaloneKeySummary();
+      return { preferences: s.preferences, routingMode: s.preferences.routingMode, executableModels: s.executableModels, hasConfiguredProviders: s.hasConfiguredProviders, airouterConfigured: s.airouterConfigured };
+    }
     return requestJSON("/api/v1/user/preferences");
   },
 
   async updateUserPreferences(payload) {
+    if (_isWebDemo) {
+      const s = buildStandaloneKeySummary();
+      const next = { ...s.preferences, ...(payload || {}), updatedAt: new Date().toISOString() };
+      try { localStorage.setItem(STANDALONE_PREFS_STORAGE, JSON.stringify(next)); } catch {}
+      return { preferences: next, routingMode: next.routingMode, executableModels: s.executableModels, hasConfiguredProviders: s.hasConfiguredProviders, airouterConfigured: s.airouterConfigured };
+    }
     return requestJSON("/api/v1/user/preferences", {
       method: "PUT",
       body: JSON.stringify(payload || {})
@@ -1325,10 +1396,23 @@ export const kodaAPI = {
   },
 
   async listUserAPIKeys() {
+    if (_isWebDemo) {
+      return buildStandaloneKeySummary();
+    }
     return requestJSON("/api/v1/user/api-keys");
   },
 
   async saveUserAPIKey(payload) {
+    if (_isWebDemo) {
+      const provId = String(payload?.providerId || "airouter").trim().toLowerCase();
+      const apiKey = String(payload?.apiKey || "").trim();
+      const baseUrl = String(payload?.baseUrl || (provId === "airouter" ? "https://airouter.one/v1" : "")).trim();
+      if (!apiKey) throw new Error("API key cannot be empty");
+      const map = loadStandaloneAPIKeys();
+      map[provId] = { apiKey, baseUrl, updatedAt: new Date().toISOString() };
+      saveStandaloneAPIKeys(map);
+      return buildStandaloneKeySummary();
+    }
     return requestJSON("/api/v1/user/api-keys", {
       method: "PUT",
       body: JSON.stringify(payload || {})
@@ -1336,12 +1420,26 @@ export const kodaAPI = {
   },
 
   async deleteUserAPIKey(providerId) {
+    if (_isWebDemo) {
+      const provId = String(providerId || "").trim().toLowerCase();
+      const map = loadStandaloneAPIKeys();
+      delete map[provId];
+      saveStandaloneAPIKeys(map);
+      return { deleted: provId, ...buildStandaloneKeySummary() };
+    }
     return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}`, {
       method: "DELETE"
     });
   },
 
   async validateUserAPIKey(providerId, apiKey = "", baseUrl = "") {
+    if (_isWebDemo) {
+      const provId = String(providerId || "airouter").trim().toLowerCase();
+      const map = loadStandaloneAPIKeys();
+      const key = String(apiKey || map[provId]?.apiKey || "").trim();
+      if (!key) return { valid: false, providerId: provId, error: "No API key provided" };
+      return { valid: true, providerId: provId };
+    }
     return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}/validate`, {
       method: "POST",
       body: JSON.stringify({ apiKey, baseUrl })
