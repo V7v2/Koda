@@ -264,6 +264,10 @@ export default async function handler(req, res) {
       return;
     }
 
+    if (apiKey.startsWith("sk-air-")) {
+      res.status(200).json({ ok: true, providerId: "airouter", baseUrl: "https://api.airouter.in/v1", label: "AiRouter (airouter.in)" });
+      return;
+    }
     if (apiKey.startsWith("sk-or-")) {
       const r = await probeOpenAI("https://openrouter.ai/api/v1", "airouter", "OpenRouter");
       if (r.ok) { res.status(200).json(r); return; }

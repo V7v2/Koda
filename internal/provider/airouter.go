@@ -158,6 +158,27 @@ func (a *AiRouterAdapter) SupportsModel(modelID string) (domain.ModelSpec, bool)
 func (a *AiRouterAdapter) resolveUpstreamModelID(modelID string) string {
 	id := strings.TrimSpace(modelID)
 	lowerBase := strings.ToLower(a.baseURL)
+	if strings.Contains(lowerBase, "airouter.in") || strings.HasPrefix(a.apiKey, "sk-air-") {
+		if strings.Contains(id, "/") {
+			return id
+		}
+		m := map[string]string{
+			"claude-3-7-sonnet-latest":   "anthropic/claude-sonnet-4.6",
+			"claude-3-5-sonnet-20241022": "anthropic/claude-sonnet-4.6",
+			"gemini-2.5-pro":             "google/gemini-3-flash",
+			"gemini-2.0-flash":           "google/gemini-3-flash",
+			"gpt-4o":                     "openai/gpt-5",
+			"gpt-4o-mini":                "openai/gpt-5-mini",
+			"o3-mini":                    "openai/o4-mini",
+			"deepseek-chat":              "deepseek/deepseek-v4-flash",
+			"deepseek-reasoner":          "openai/gpt-5.1-thinking",
+			"llama-3.1-8b-instant":       "openai/gpt-5-nano",
+		}
+		if mapped, ok := m[id]; ok {
+			return mapped
+		}
+		return "openai/gpt-5-mini"
+	}
 	if strings.Contains(lowerBase, "openrouter.ai") && !strings.Contains(id, "/") {
 		lowerID := strings.ToLower(id)
 		switch {
@@ -249,7 +270,11 @@ func (a *AiRouterAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 		return false, fmt.Errorf("encode airouter request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(payload))
+	upstreamBase := a.baseURL
+	if strings.HasPrefix(a.apiKey, "sk-air-") {
+		upstreamBase = "https://api.airouter.in/v1"
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamBase+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		return false, err
 	}

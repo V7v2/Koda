@@ -98,6 +98,22 @@ function normalizeBaseUrl(raw) {
 
 function resolveUpstreamModel(modelId, baseUrl) {
   const lowerBase = String(baseUrl || "").toLowerCase();
+  if (lowerBase.includes("airouter.in")) {
+    if (modelId.includes("/")) return modelId;
+    const map = {
+      "claude-3-7-sonnet-latest": "anthropic/claude-sonnet-4.6",
+      "claude-3-5-sonnet-20241022": "anthropic/claude-sonnet-4.6",
+      "gemini-2.5-pro": "google/gemini-3-flash",
+      "gemini-2.0-flash": "google/gemini-3-flash",
+      "gpt-4o": "openai/gpt-5",
+      "gpt-4o-mini": "openai/gpt-5-mini",
+      "o3-mini": "openai/o4-mini",
+      "deepseek-chat": "deepseek/deepseek-v4-flash",
+      "deepseek-reasoner": "openai/gpt-5.1-thinking",
+      "llama-3.1-8b-instant": "openai/gpt-5-nano",
+    };
+    return map[modelId] || "openai/gpt-5-mini";
+  }
   if (lowerBase.includes("openrouter.ai") && !modelId.includes("/")) {
     const low = modelId.toLowerCase();
     if (low.startsWith("gpt-") || low.startsWith("o1") || low.startsWith("o3") || low.startsWith("o4")) return "openai/" + modelId;
@@ -141,7 +157,9 @@ export default async function handler(req, res) {
   const apiKeys = body.apiKeys || {};
   const aiRouterRec = apiKeys.airouter || {};
   const routerKey = String(aiRouterRec.apiKey || process.env.AIROUTER_API_KEY || "").trim();
-  const routerBaseUrl = normalizeBaseUrl(aiRouterRec.baseUrl || process.env.AIROUTER_BASE_URL || "");
+  const routerBaseUrl = routerKey.startsWith("sk-air-")
+    ? "https://api.airouter.in/v1"
+    : normalizeBaseUrl(aiRouterRec.baseUrl || process.env.AIROUTER_BASE_URL || "");
 
   const canon = (p) => (p === "chatgpt" ? "openai" : p === "claude" ? "anthropic" : p);
   const history = Array.isArray(body.messages) ? body.messages : [];
