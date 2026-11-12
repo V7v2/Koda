@@ -242,6 +242,49 @@ async function bootstrap() {
   attachGlobalHandlers();
 }
 
+// ─── Smart Conversation Title Generator ─────────────────────────────────────
+export function generateSmartTitle(rawPrompt) {
+  if (!rawPrompt || typeof rawPrompt !== "string") return "Workspace Session";
+  const cleaned = rawPrompt.trim().replace(/\s+/g, " ");
+  const lower = cleaned.toLowerCase();
+
+  // 1. Common greetings & conversational openers
+  if (/^(yo|wsp|wassup|what'?s up|sup|hello|hi|hey|hai|heya|howdy|good morning|good evening|good afternoon)(\s+(koda|bro|twin|dude|there|man))?[!?.]*$/i.test(lower)) {
+    return "Casual Chat";
+  }
+  if (/^(how are you|how'?s life|how is it going|how are things|what are you doing)[!?.]*$/i.test(lower)) {
+    return "Catching Up";
+  }
+  if (lower.startsWith("wait so how much do you know") || lower.startsWith("what do you know about me")) {
+    return "Memory & Preferences";
+  }
+
+  // 2. Remove filler prompt prefixes
+  let core = cleaned
+    .replace(/^(can you (please )?|could you (please )?|please |i want (you )?to |help me (with )?|i need (you )?to |write (me )?a |create a |generate a |give me a |tell me about |what (is|are) |how (do i|to|can i) |look up |search for )/i, "")
+    .trim();
+
+  // Strip trailing punctuation
+  core = core.replace(/[?.!,:;]+$/, "").trim();
+
+  if (!core) return "Workspace Session";
+
+  // Split into words & capitalize
+  const words = core.split(" ");
+  const titleWords = words.slice(0, 5);
+  const lowerWords = new Set(["a", "an", "the", "and", "but", "or", "for", "nor", "on", "at", "to", "from", "by", "with", "in", "of"]);
+  const capitalized = titleWords.map((w, idx) => {
+    const wLower = w.toLowerCase();
+    if (idx > 0 && lowerWords.has(wLower)) return wLower;
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }).join(" ");
+
+  if (capitalized.length > 36) {
+    return capitalized.slice(0, 33).trim() + "…";
+  }
+  return capitalized;
+}
+
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 function attachGlobalHandlers() {
   let _isSendingMessage = false;
@@ -372,13 +415,15 @@ function attachGlobalHandlers() {
     }
 
     let activeConv = getActiveConversation();
+    const smartTitle = generateSmartTitle(prompt);
+
     // Ownerless legacy seed conversations cannot be billed/executed on /api/chat -> create a user-owned conversation automatically
     if (!activeConv || (!activeConv.userId && !kodaAPI.isDemoMode())) {
       const projId = (s.projects && s.projects[0]?.id) || "proj_genesis01";
       try {
         activeConv = await kodaAPI.createConversation({
           projectId: projId,
-          title: "Workspace Session",
+          title: smartTitle,
           providerId: activeMode === "manual" ? provId : "",
           modelId: activeMode === "manual" ? modId : "",
         });
@@ -392,6 +437,8 @@ function attachGlobalHandlers() {
         setState({ composer: { ...getState().composer, state: "error" } });
         return;
       }
+    } else if (!activeConv.title || ["Workspace Session", "New Workspace", "New Conversation", "New Thread"].includes(activeConv.title)) {
+      updateConversationTitle(activeConv.id, smartTitle);
     }
 
     const userMsgId = "msg_user_" + Date.now();
@@ -498,7 +545,7 @@ function attachGlobalHandlers() {
                 kodaAPI.bootstrap().then(b => {
                   if (b && Array.isArray(b.conversations)) {
                     const updated = b.conversations.find(c => c.id === activeConv.id);
-                    if (updated && updated.title) {
+                    if (updated && updated.title && !["Workspace Session", "New Workspace", "New Conversation"].includes(updated.title)) {
                       updateConversationTitle(activeConv.id, updated.title);
                       render();
                     }

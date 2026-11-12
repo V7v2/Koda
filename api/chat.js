@@ -7,6 +7,7 @@ import {
   checkSpendingCap,
   checkIdempotency,
   fetchWithTimeout,
+  generateSmartTitle,
 } from "./enterprise.js";
 
 const MODELS = [
@@ -468,11 +469,15 @@ CRITICAL FORMATTING GUIDELINES:
     latencyMs: Date.now() - reqStartTime,
   });
 
+  const isFirstTurn = history.length === 0;
+  const autoConversationTitle = isFirstTurn ? generateSmartTitle(prompt) : undefined;
+
   res.write(`event: done\ndata: ${JSON.stringify({
     decision,
     model: decision.selectedModel,
     provider: decision.selectedProvider,
     routingMode: mode,
+    conversationTitle: autoConversationTitle,
     assistantMessage: { content: fullContent },
     usage: { InputTokens: 0, OutputTokens: 0, TotalTokens: 0, Reconciled: true },
   })}\n\n`);
