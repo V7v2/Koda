@@ -61,7 +61,10 @@ export async function reloadBootstrap(silent = true) {
 
   const conversations = data.conversations || [];
   const projects = data.projects || [];
-  const initialConv = conversations.length > 0 ? conversations[0] : null;
+  // Opening Koda or refreshing a tab defaults directly to a fresh new chat unless explicitly deep-linked with ?thread=id
+  const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  const requestedThread = urlParams?.get("thread");
+  const initialConv = requestedThread ? (conversations.find(c => c.id === requestedThread) || null) : null;
 
   setState({
     bootstrapped: true,

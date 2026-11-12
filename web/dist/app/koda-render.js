@@ -259,7 +259,7 @@ function renderRail(s) {
   const isExpanded = !!s.sidebarExpanded;
   const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
   const convs = s.conversations || [];
-  const activeConvId = s.activeConversationId || (convs[0] && convs[0].id) || "";
+  const activeConvId = s.activeConversationId || "";
 
   return `
   <nav class="rail ${isExpanded ? 'is-expanded' : ''}" aria-label="Navigation">
@@ -818,7 +818,7 @@ function renderFeed(s) {
   }
 
   // Standard Conversation Thread Feed
-  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
+  const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
   const messages = conv?.messages || [];
   const realMessages = messages.filter(m => m.role === "user" || (m.role === "assistant" && m.providerId !== "koda" && m.modelId !== "koda-system" && m.id !== "msg_welcome01" && m.id !== "msg_demo_1"));
 
@@ -2252,8 +2252,9 @@ function _patchFeed(s) {
     return;
   }
 
-  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
-  if (!conv || feed.dataset.convId !== (conv?.id || "")) {
+  const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
+  const targetConvId = conv?.id || "";
+  if (feed.dataset.convId !== targetConvId) {
     _rebuildFeedInner(s);
     return;
   }
@@ -2380,7 +2381,7 @@ function _rebuildFeedInner(s) {
   const feed = document.getElementById("koda-feed");
   if (!feed) return;
 
-  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
+  const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
   feed.dataset.convId = conv?.id || "";
 
   const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 40;
@@ -2922,37 +2923,16 @@ function handleClick(e) {
       break;
     }
     case "new-conversation": {
-      const s = getState();
-      const projId = (s.projects && s.projects[0]?.id) || "proj_genesis01";
-      let targetProv = s.selectedProviderId;
-      let targetMod = s.selectedModelId;
-      if (!targetProv) {
-        const readyProv = (s.providers || []).find(p => (p.authConfigured || p.connectionState === "connected" || p.connectionState === "connected_validated") && p.id !== "koda-sandbox");
-        if (readyProv) {
-          targetProv = readyProv.id;
-          targetMod = (readyProv.models && readyProv.models[0]?.id) || "";
-        } else {
-          targetProv = "koda-sandbox";
-          targetMod = "koda-diagnostic-v1";
-        }
-      }
-      kodaAPI.createConversation({
-        projectId: projId,
-        title: "New Workspace Thread",
-        providerId: targetProv,
-        modelId: targetMod,
-      }).then(newConv => {
-        setState({
-          conversations: [newConv, ...(s.conversations || [])],
-          activeConversationId: newConv.id,
-          selectedProviderId: targetProv,
-          selectedModelId: targetMod,
-        });
-        showToast("Started new workspace thread", "ok", 2000);
-        render();
-      }).catch(err => {
-        showToast("Failed to create thread: " + err.message, "err");
+      setState({
+        activeConversationId: null,
+        composer: { ...getState().composer, draft: "", state: "empty" },
       });
+      const ta = document.getElementById("koda-textarea");
+      if (ta) {
+        ta.value = "";
+        ta.focus();
+      }
+      render();
       break;
     }
     case "select-diagnostic-sandbox": {
