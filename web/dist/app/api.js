@@ -259,7 +259,7 @@ function initDemoState() {
       { id: "workspace.pin_memory_note", name: "Pin Contextual Memory Note", description: "Writes a new persistent memory note into the project's shared context window. Requires explicit operator approval.", requiresApproval: true, riskLevel: "workspace_write" },
       { id: "workspace.snapshot_audit_summary", name: "Write Security Audit Digest to Project", description: "Compiles recent workspace security audit events and writes a pinned digest into the project context. Requires explicit operator approval.", requiresApproval: true, riskLevel: "workspace_write" }
     ],
-    accounts: savedAccounts,
+    accounts: [],
     approvals: [],
     toolApprovals: [],
     targetEcosystems: ["google_gemini", "anthropic_claude", "openai_chatgpt", "deepseek", "perplexity", "groq", "openrouter", "ollama_local", "mcp_server", "windows_desktop", "android_mobile", "postgresql", "vercel_cloud"]
