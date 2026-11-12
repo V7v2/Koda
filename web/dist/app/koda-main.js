@@ -244,6 +244,27 @@ async function bootstrap() {
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 function attachGlobalHandlers() {
+  let _isSendingMessage = false;
+
+  const resetComposerUI = () => {
+    _isSendingMessage = false;
+    const ta = document.getElementById("koda-textarea");
+    if (ta) {
+      ta.disabled = false;
+      ta.placeholder = "Ask Koda";
+      ta.style.opacity = "1";
+      ta.style.cursor = "text";
+    }
+    const sendBtn = document.getElementById("koda-send");
+    if (sendBtn) {
+      sendBtn.dataset.action = "send";
+      sendBtn.title = "Send message (Enter)";
+      sendBtn.setAttribute("aria-label", "Send message");
+      sendBtn.disabled = !ta?.value?.trim();
+      sendBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
+    }
+  };
+
   // Composer send
   document.addEventListener("koda:send", async (e) => {
     const { prompt } = e.detail;
@@ -251,15 +272,16 @@ function attachGlobalHandlers() {
 
     const s = getState();
     // Guard: strictly single active stream at any time
-    if (s.conn === "live" || s.composer?.state === "sending") {
+    if (s.conn === "live" || _isSendingMessage) {
       console.warn("[Koda] Blocked concurrent message send while stream is active");
       return;
     }
+    _isSendingMessage = true;
 
     const activeAccounts = (s.accounts || []).filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
     const requestedProv = e.detail?.providerId || s.selectedProviderId || "auto";
 
-    // Clear draft from textarea
+    // Clear draft from textarea & visually show locking
     const ta = document.getElementById("koda-textarea");
     if (ta) {
       ta.value = "";
@@ -268,6 +290,14 @@ function attachGlobalHandlers() {
       ta.placeholder = "Koda is answering…";
       ta.style.opacity = "0.6";
       ta.style.cursor = "not-allowed";
+    }
+    const sendBtn = document.getElementById("koda-send");
+    if (sendBtn) {
+      sendBtn.dataset.action = "stop-stream";
+      sendBtn.title = "Stop stream";
+      sendBtn.setAttribute("aria-label", "Stop stream");
+      sendBtn.disabled = false;
+      sendBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
     }
 
     setState({ composer: { ...getState().composer, draft: "", state: "sending" } });
@@ -358,6 +388,7 @@ function attachGlobalHandlers() {
         });
       } catch (err) {
         showToast("Failed to start conversation: " + err.message, "err");
+        resetComposerUI();
         setState({ composer: { ...getState().composer, state: "error" } });
         return;
       }
@@ -449,6 +480,7 @@ function attachGlobalHandlers() {
               latencyMs: doneData.latencyMs,
               simulated: finalMsg.simulated ?? false,
             });
+            resetComposerUI();
             setState({
               conn: "closed",
               closeStream: null,
@@ -457,10 +489,6 @@ function attachGlobalHandlers() {
             render();
             const ta = document.getElementById("koda-textarea");
             if (ta) {
-              ta.disabled = false;
-              ta.placeholder = "Ask Koda";
-              ta.style.opacity = "1";
-              ta.style.cursor = "text";
               ta.focus();
             }
 
@@ -492,6 +520,7 @@ function attachGlobalHandlers() {
               insufficientBalance: isInsufficientBalance,
             });
             showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
+            resetComposerUI();
             setState({
               conn: "closed",
               closeStream: null,
@@ -500,10 +529,6 @@ function attachGlobalHandlers() {
             render();
             const ta = document.getElementById("koda-textarea");
             if (ta) {
-              ta.disabled = false;
-              ta.placeholder = "Ask Koda";
-              ta.style.opacity = "1";
-              ta.style.cursor = "text";
               ta.focus();
             }
           }
@@ -547,6 +572,7 @@ function attachGlobalHandlers() {
         });
         showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
       }
+      resetComposerUI();
       setState({
         conn: "closed",
         closeStream: null,
@@ -558,6 +584,7 @@ function attachGlobalHandlers() {
 
   // Stop stream
   document.addEventListener("koda:stop-stream", () => {
+    resetComposerUI();
     const s = getState();
     if (typeof s.closeStream === "function") {
       s.closeStream();

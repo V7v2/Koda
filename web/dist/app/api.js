@@ -645,48 +645,24 @@ export const kodaAPI = {
     });
   },
 
-  async createConversation(payload) {
-    if (_isWebDemo) {
-      const conv = {
-        id: "conv_" + Math.random().toString(36).slice(2, 10),
-        projectId: payload.projectId || "proj_genesis01",
-        userId: _standaloneUser?.id || "user_web_demo",
-        title: payload.title || "New Conversation",
-        providerId: payload.providerId || "auto",
-        modelId: payload.modelId || "auto",
-        messages: [],
-        createdAt: new Date().toISOString(),
-      };
-      _demoState.conversations.push(conv);
-      try {
-        const userEmail = _standaloneUser?.email || "guest";
-        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
-      } catch (_) {}
-      return conv;
-    }
+  async createConversation(payload = {}) {
+    const userEmail = _standaloneUser?.email || "guest";
+    const conv = {
+      id: "conv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+      projectId: payload.projectId || "proj_genesis01",
+      userId: _standaloneUser?.id || "user_koda",
+      title: payload.title || "Workspace Session",
+      providerId: payload.providerId || "auto",
+      modelId: payload.modelId || "auto",
+      messages: [],
+      createdAt: new Date().toISOString(),
+    };
+    if (!_demoState.conversations) _demoState.conversations = [];
+    _demoState.conversations.unshift(conv);
     try {
-      return await requestJSON("/api/v1/conversations", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-    } catch (_) {
-      const conv = {
-        id: "conv_" + Math.random().toString(36).slice(2, 10),
-        projectId: payload.projectId || "proj_genesis01",
-        userId: _standaloneUser?.id || "user_web_demo",
-        title: payload.title || "New Conversation",
-        providerId: payload.providerId || "auto",
-        modelId: payload.modelId || "auto",
-        messages: [],
-        createdAt: new Date().toISOString(),
-      };
-      _demoState.conversations.push(conv);
-      try {
-        const userEmail = _standaloneUser?.email || "guest";
-        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
-      } catch (_) {}
-      return conv;
-    }
+      localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+    } catch (_) {}
+    return conv;
   },
 
   updateConversation(convId, payload) {

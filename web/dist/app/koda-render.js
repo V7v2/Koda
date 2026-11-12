@@ -2455,7 +2455,7 @@ function _patchComposer(s) {
   const oldSelect = existing.querySelector("#model-select");
   const isFocused = document.activeElement === oldTa;
   const isSelectFocused = document.activeElement === oldSelect;
-  const isSending = s.conn === "live" || s.composer?.state === "sending";
+  const isSending = s.conn === "live";
   const taVal = oldTa ? oldTa.value : (s.composer?.draft || "");
 
   // Update textarea disabled state & placeholder during active streaming
@@ -4181,7 +4181,7 @@ function handleKeydown(e) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       const s = getState();
-      if (s.conn === "live" || s.composer?.state === "sending") {
+      if (s.conn === "live") {
         return;
       }
       handleSend();
@@ -4237,8 +4237,8 @@ function handleMouseup(e) {
 
 function handleSend() {
   const s = getState();
-  // Strictly prevent sending if a response is already streaming or sending
-  if (s.conn === "live" || s.composer?.state === "sending") {
+  // Strictly prevent sending if a response is already streaming
+  if (s.conn === "live") {
     showToast("Please wait for Koda to finish responding before sending another message.", "warn", 3000);
     return;
   }
@@ -4246,26 +4246,7 @@ function handleSend() {
   const ta = document.getElementById("koda-textarea");
   const draft = (ta ? ta.value : s.composer?.draft)?.trim();
   if (!draft) return;
-  if (s.composer) {
-    s.composer.draft = "";
-    s.composer.state = "sending";
-  }
-  if (ta) {
-    ta.value = "";
-    ta.style.height = "auto";
-    ta.disabled = true;
-    ta.placeholder = "Koda is answering…";
-    ta.style.opacity = "0.6";
-    ta.style.cursor = "not-allowed";
-  }
-  const sendBtn = document.getElementById("koda-send");
-  if (sendBtn) {
-    sendBtn.dataset.action = "stop-stream";
-    sendBtn.title = "Stop stream";
-    sendBtn.setAttribute("aria-label", "Stop stream");
-    sendBtn.disabled = false;
-    sendBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
-  }
+
   // Dispatch to the application-level send handler (set by main.js)
   document.dispatchEvent(new CustomEvent("koda:send", { detail: { prompt: draft } }));
 }
