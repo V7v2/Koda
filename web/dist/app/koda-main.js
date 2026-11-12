@@ -226,7 +226,6 @@ async function bootstrap() {
   // Wire re-render on every state change
   subscribe(() => {
     render();
-    autoScroll();
   });
 
   // Dev: check if we're on the mock stream path
@@ -385,7 +384,8 @@ function attachGlobalHandlers() {
       composer: { ...getState().composer, state: "sending" }
     });
     render();
-    autoScroll();
+    const feed = document.getElementById("koda-feed");
+    if (feed) feed.scrollTop = feed.scrollHeight;
 
     const abortCtrl = new AbortController();
     setState({
@@ -439,7 +439,6 @@ function attachGlobalHandlers() {
               composer: { ...getState().composer, state: "ready" }
             });
             render();
-            autoScroll();
 
             // Refresh sidebar conversation titles (including async AI title updates)
             if (!kodaAPI.isDemoMode()) {

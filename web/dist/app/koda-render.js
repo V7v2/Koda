@@ -609,7 +609,7 @@ function renderConversationMessage(m) {
   if (m.role === "user") {
     const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
     return `
-    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}">
+    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}" data-rendered-ver="${esc(`user_done_${(m.content || '').length}`)}">
       <div class="message-card__head">
         <span style="font-weight:600;color:var(--text);">You</span>
         ${timeStr ? `<span class="type-data">${esc(timeStr)}</span>` : ""}
@@ -779,8 +779,9 @@ function renderConversationMessage(m) {
 
   const headHTML = renderAssistantHeader(m);
 
+  const renderedVer = `${m.role}_${m.isStreaming ? 'stream' : 'done'}_${(m.content || '').length}_${m.modelId || ''}_${m.error_code || ''}`;
   return `
-  <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
+  <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" data-rendered-ver="${esc(renderedVer)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
     ${headHTML}
     ${errHTML}
     ${orchestrationHTML}
@@ -1507,13 +1508,30 @@ function renderToast(s) {
 }
 
 // ─── Scroll pill ──────────────────────────────────────────────────────────────
-function renderScrollPill(s) {
-  if (s.scrollAtBottom) return "";
-  const isStreaming = s.conn === "live";
-  if (isStreaming) {
-    return `<button class="scroll-pill is-streaming" data-action="scroll-to-bottom" aria-label="New output"><span class="pill-dot"></span><span>↓ New output</span></button>`;
+export function updateScrollPill(atBottom, isStreaming) {
+  const wrap = document.getElementById("koda-scroll-pill-wrap");
+  if (!wrap) return;
+  if (atBottom) {
+    wrap.innerHTML = "";
+    return;
   }
-  return `<button class="scroll-pill is-idle" data-action="scroll-to-bottom" title="Scroll to bottom" aria-label="Scroll to bottom"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
+  if (isStreaming) {
+    wrap.innerHTML = `<button class="scroll-pill is-streaming" data-action="scroll-to-bottom" aria-label="New output"><span class="pill-dot"></span><span>↓ New output</span></button>`;
+  } else {
+    wrap.innerHTML = `<button class="scroll-pill is-idle" data-action="scroll-to-bottom" title="Scroll to bottom" aria-label="Scroll to bottom"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
+  }
+}
+
+function renderScrollPill(s) {
+  let inner = "";
+  if (!s.scrollAtBottom) {
+    if (s.conn === "live") {
+      inner = `<button class="scroll-pill is-streaming" data-action="scroll-to-bottom" aria-label="New output"><span class="pill-dot"></span><span>↓ New output</span></button>`;
+    } else {
+      inner = `<button class="scroll-pill is-idle" data-action="scroll-to-bottom" title="Scroll to bottom" aria-label="Scroll to bottom"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
+    }
+  }
+  return `<div id="koda-scroll-pill-wrap">${inner}</div>`;
 }
 
 // ─── Scrim ────────────────────────────────────────────────────────────────────
@@ -2266,7 +2284,7 @@ function _patchFeed(s) {
 
   // Smooth append for new messages without touching prior nodes or scrolling to top
   if (existingCards.length < realMessages.length) {
-    const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
+    const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 40;
     const newMessages = realMessages.slice(existingCards.length);
     for (const m of newMessages) {
       const tmp = document.createElement("div");
@@ -2275,7 +2293,7 @@ function _patchFeed(s) {
         inner.appendChild(tmp.firstElementChild);
       }
     }
-    if (wasAtBottom || s.scrollAtBottom) {
+    if (wasAtBottom && s.conn === "live") {
       feed.scrollTop = feed.scrollHeight;
     }
     return;
@@ -2294,7 +2312,14 @@ function _patchFeed(s) {
       _rebuildFeedInner(s);
       return;
     }
+    const renderedVer = `${m.role}_${m.isStreaming ? 'stream' : 'done'}_${(m.content || '').length}_${m.modelId || ''}_${m.error_code || ''}`;
+    if (existing.dataset.renderedVer === renderedVer) {
+      // Node is identical, do not touch DOM
+      continue;
+    }
+
     if (m.isStreaming) {
+      existing.dataset.renderedVer = renderedVer;
       const body = existing.querySelector(".message-card__body") || existing.querySelector(".turn-card__body");
       if (body) {
         body.innerHTML = renderMarkdownSafe(m.content || "") + `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>`;
@@ -2304,7 +2329,8 @@ function _patchFeed(s) {
       const tmp = document.createElement("div");
       tmp.innerHTML = newHTML;
       const newCard = tmp.firstElementChild;
-      if (newCard && existing.outerHTML !== newCard.outerHTML) {
+      if (newCard) {
+        newCard.dataset.renderedVer = renderedVer;
         existing.replaceWith(newCard);
       }
     }
@@ -2357,9 +2383,7 @@ function _rebuildFeedInner(s) {
   const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
   feed.dataset.convId = conv?.id || "";
 
-  const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
-  const prevScrollTop = feed.scrollTop;
-  const prevScrollHeight = feed.scrollHeight;
+  const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 40;
 
   const temp = document.createElement("div");
   temp.innerHTML = renderFeed(s);
@@ -2375,10 +2399,8 @@ function _rebuildFeedInner(s) {
     feed.innerHTML = newFeed.innerHTML;
   }
 
-  if (wasAtBottom || s.scrollAtBottom) {
+  if (wasAtBottom && s.conn === "live") {
     feed.scrollTop = feed.scrollHeight;
-  } else {
-    feed.scrollTop = Math.max(0, prevScrollTop + (feed.scrollHeight - prevScrollHeight));
   }
 }
 
@@ -2504,24 +2526,58 @@ export function attachEventListeners(root, initialState) {
     }
   });
 
-  // Scroll monitoring (debounced state update, passive & captured)
-  const onFeedScroll = (targetFeed) => {
-    if (!targetFeed) return;
-    const atBottom = targetFeed.scrollHeight - targetFeed.scrollTop - targetFeed.clientHeight < 80;
-    if (getState().scrollAtBottom !== atBottom) {
-      setState({ scrollAtBottom: atBottom });
-    }
-  };
-
+  // Scroll monitoring: buttery-smooth passive listener, zero full re-renders
   const feed = root.querySelector("#koda-feed");
   if (feed) {
-    feed.addEventListener("scroll", () => onFeedScroll(feed), { passive: true });
+    let scrollTicking = false;
+    const checkScrollState = () => {
+      const distFromBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+      const atBottom = distFromBottom <= 32;
+      const s = getState();
+      if (s.scrollAtBottom !== atBottom) {
+        s.scrollAtBottom = atBottom;
+        updateScrollPill(atBottom, s.conn === "live");
+      }
+    };
+
+    feed.addEventListener("scroll", () => {
+      if (!scrollTicking) {
+        scrollTicking = true;
+        requestAnimationFrame(() => {
+          scrollTicking = false;
+          checkScrollState();
+        });
+      }
+    }, { passive: true });
+
+    // User gesture detection: scrolling or wheeling up immediately unpins from bottom
+    feed.addEventListener("wheel", (e) => {
+      if (e.deltaY < 0) {
+        const s = getState();
+        if (s.scrollAtBottom) {
+          s.scrollAtBottom = false;
+          updateScrollPill(false, s.conn === "live");
+        }
+      }
+    }, { passive: true });
+
+    let touchStartY = 0;
+    feed.addEventListener("touchstart", (e) => {
+      if (e.touches?.[0]) touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+    feed.addEventListener("touchmove", (e) => {
+      if (e.touches?.[0]) {
+        const currentY = e.touches[0].clientY;
+        if (currentY > touchStartY + 8) {
+          const s = getState();
+          if (s.scrollAtBottom) {
+            s.scrollAtBottom = false;
+            updateScrollPill(false, s.conn === "live");
+          }
+        }
+      }
+    }, { passive: true });
   }
-  root.addEventListener("scroll", (e) => {
-    if (e.target && e.target.id === "koda-feed") {
-      onFeedScroll(e.target);
-    }
-  }, { capture: true, passive: true });
 
   // Composer auto-grow
   root.addEventListener("input", (e) => {
@@ -2968,7 +3024,12 @@ function handleClick(e) {
     }
     case "scroll-to-bottom": {
       const feed = document.getElementById("koda-feed");
-      if (feed) { feed.scrollTop = feed.scrollHeight; setState({ scrollAtBottom: true }); }
+      if (feed) {
+        feed.scrollTop = feed.scrollHeight;
+        const s = getState();
+        s.scrollAtBottom = true;
+        updateScrollPill(true, s.conn === "live");
+      }
       break;
     }
     case "close-sheets":
@@ -4195,9 +4256,13 @@ function triggerReveal(accountId) {
 
 // ─── Auto-scroll on streaming ─────────────────────────────────────────────────
 export function autoScroll() {
-  if (!getState().scrollAtBottom) return;
+  const s = getState();
+  // Only autoscroll if active streaming is happening AND user hasn't scrolled up
+  if (s.conn !== "live" || !s.scrollAtBottom) return;
   const feed = document.getElementById("koda-feed");
-  if (feed) { feed.scrollTop = feed.scrollHeight; }
+  if (feed) {
+    feed.scrollTop = feed.scrollHeight;
+  }
 }
 
 // ─── AiRouter & Provider API Keys Modal ──────────────────────────────────────

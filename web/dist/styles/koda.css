@@ -1237,7 +1237,10 @@ button, input, select, textarea {
 .feed {
   grid-area: feed;
   overflow-y: auto;
-  overflow-anchor: auto;
+  overflow-anchor: none;
+  scroll-behavior: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   padding: var(--space-4) var(--space-6);
   display: flex;
   flex-direction: column;
