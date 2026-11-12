@@ -476,6 +476,49 @@ function renderExecutionBadge(m) {
   return "";
 }
 
+function renderAssistantHeader(m) {
+  const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
+  const prov = (m.providerId || "").toLowerCase();
+  const mod = (m.modelId || "").toLowerCase();
+
+  let badgeColor = "#3b82f6";
+  let badgeLabel = "Koda";
+
+  if (prov === "perplexity" || mod.includes("sonar")) {
+    badgeColor = "#22d3ee";
+    badgeLabel = "Perplexity · Sonar Pro";
+  } else if (prov === "claude" || mod.includes("claude") || mod.includes("haiku")) {
+    badgeColor = "#f97316";
+    badgeLabel = "Claude · Haiku 5.5";
+  } else if (prov === "chatgpt" || prov === "openai" || mod.includes("gpt")) {
+    badgeColor = "#10b981";
+    badgeLabel = "ChatGPT · GPT-4.1";
+  } else if (prov === "gemini" || mod.includes("gemini")) {
+    badgeColor = "#60a5fa";
+    badgeLabel = "Gemini · 3.5 Flash";
+  } else if (prov === "deepseek" || mod.includes("deepseek")) {
+    badgeColor = "#a855f7";
+    badgeLabel = "DeepSeek · V4.1 Flash";
+  } else if (m.providerId) {
+    badgeLabel = m.providerId.toUpperCase();
+  }
+
+  const isAuto = (m.routingMode || "").toLowerCase() === "auto" || !m.routingMode;
+
+  return `
+  <div class="message-card__head" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span style="font-weight:700;font-size:13px;color:var(--text);letter-spacing:0.01em;">Koda</span>
+      <span class="chip type-data" style="font-size:11px;font-weight:600;color:${badgeColor};border:1px solid ${badgeColor}40;background:${badgeColor}18;padding:2px 8px;border-radius:4px;display:inline-flex;align-items:center;gap:5px;">
+        <span style="width:6px;height:6px;border-radius:50%;background:${badgeColor};box-shadow:0 0 6px ${badgeColor};display:inline-block;"></span>
+        ${esc(badgeLabel)}
+      </span>
+      ${isAuto ? `<span style="font-size:10px;color:var(--text-muted);opacity:0.8;text-transform:uppercase;letter-spacing:0.04em;">Auto Routed</span>` : ""}
+    </div>
+    ${timeStr ? `<span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(timeStr)}</span>` : ""}
+  </div>`;
+}
+
 function renderConversationMessage(m) {
   if (m.role === "user") {
     const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
@@ -648,8 +691,11 @@ function renderConversationMessage(m) {
       </button>
     </div>` : "";
 
+  const headHTML = renderAssistantHeader(m);
+
   return `
   <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
+    ${headHTML}
     ${errHTML}
     ${orchestrationHTML}
     ${bodyHTML}

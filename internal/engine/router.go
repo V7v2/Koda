@@ -512,26 +512,40 @@ func (ar *AutonomousRouter) SelectModelWithFilter(ctx context.Context, intent Ta
 		if isAllowed != nil && !isAllowed(m.ProviderID, m.ModelID) {
 			continue
 		}
-		// Calculate fit score for this intent
+		// Calculate fit score for this intent with specialist model prioritization
 		var fit int
 		switch intent {
 		case IntentCoding:
 			fit = m.CodingScore*3 + m.ReasoningScore*2
+			if m.ProviderID == "chatgpt" {
+				fit += 150
+			}
 		case IntentResearch:
 			fit = m.ResearchScore*3 + m.ReasoningScore
+			if m.ProviderID == "perplexity" {
+				fit += 150
+			}
 		case IntentDesign:
 			fit = m.DesignScore*3 + m.CodingScore*2
+			if m.ProviderID == "claude" {
+				fit += 150
+			}
 		case IntentMathLogic:
 			fit = m.ReasoningScore*3 + m.CodingScore
+			if m.ProviderID == "deepseek" {
+				fit += 150
+			}
 		case IntentAnalysis:
 			fit = m.ReasoningScore*2 + m.ResearchScore*2
 		case IntentComplexProject:
 			fit = m.CodingScore*2 + m.ReasoningScore*2 + m.DesignScore
 		default: // IntentGeneral
-			// For low-complexity general queries, prioritize speed, reliability, and cost-efficiency
 			if complexity == ComplexityLow {
 				costPenalty := int(m.InputCostPerM / 100)
 				fit = 100 - costPenalty + int(m.ReliabilityScore*20)
+				if m.ProviderID == "gemini" {
+					fit += 50
+				}
 			} else {
 				fit = m.ReasoningScore*2 + m.CodingScore
 			}

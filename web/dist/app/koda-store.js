@@ -142,6 +142,12 @@ export function getState() { return _state; }
 
 export function setState(patch) {
   _state = deepMerge(_state, patch);
+  if (patch.conversations && typeof window !== "undefined") {
+    try {
+      const email = _state.googleAuth?.user?.email || _state.profile?.email || "guest";
+      localStorage.setItem(`koda_conversations_v2_${email}`, JSON.stringify(_state.conversations));
+    } catch (_) {}
+  }
   _subs.forEach(fn => fn(_state));
 }
 

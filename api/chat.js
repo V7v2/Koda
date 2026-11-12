@@ -12,31 +12,71 @@ const MODELS = [
 
 function analyzeIntent(goal, contextCount = 0) {
   const lower = String(goal || "").trim().toLowerCase();
-  if ((lower.includes("build") && (lower.includes("website") || lower.includes("app") || lower.includes("system"))) ||
-      lower.includes("research and build") || lower.includes("audit and fix") || lower.includes("full stack") || lower.includes("end-to-end")) {
-    return { intent: "complex_project", complexity: "high" };
+
+  // 1. Image and Video Generation / Visual Media -> Gemini
+  if (
+    lower.includes("image") || lower.includes("picture") || lower.includes("photo") ||
+    lower.includes("video") || lower.includes("animation") || lower.includes("render") ||
+    lower.includes("illustration") || lower.includes("drawing") || lower.includes("clip") ||
+    lower.includes("footage") || lower.includes("storyboard") || lower.includes("visual") ||
+    lower.includes("generate an image") || lower.includes("generate a video") ||
+    lower.includes("midjourney") || lower.includes("dall-e") || lower.includes("dalle")
+  ) {
+    return { intent: "media_gen", complexity: "medium" };
   }
-  if (lower.includes("code") || lower.includes("refactor") || lower.includes("debug") || lower.includes("function") ||
-      lower.includes("golang") || lower.includes("python") || lower.includes("typescript") || lower.includes("javascript") ||
-      lower.includes("sql") || lower.includes("api") || lower.includes("endpoint") || lower.includes("git") ||
-      lower.includes("architecture") || lower.includes("react") || lower.includes("html") || lower.includes("css")) {
-    const comp = (lower.includes("architecture") || lower.includes("distributed") || lower.includes("concurrency")) ? "high" : "medium";
-    return { intent: "coding", complexity: comp };
-  }
-  if (lower.includes("search") || lower.includes("latest") || lower.includes("who is") || lower.includes("news") ||
-      lower.includes("find information") || lower.includes("research") || lower.includes("today")) {
-    return { intent: "research", complexity: "medium" };
-  }
-  if ((lower.includes("design") && (lower.includes("ui") || lower.includes("ux") || lower.includes("frontend") || lower.includes("layout"))) ||
-      lower.includes("wireframe") || lower.includes("color scheme") || lower.includes("figma")) {
+
+  // 2. Design / UI / UX / Layout / Aesthetics -> Claude
+  if (
+    lower.includes("design") || lower.includes("ui") || lower.includes("ux") ||
+    lower.includes("wireframe") || lower.includes("mockup") || lower.includes("color scheme") ||
+    lower.includes("palette") || lower.includes("typography") || lower.includes("layout") ||
+    lower.includes("aesthetic") || lower.includes("landing page design") || lower.includes("figma") ||
+    lower.includes("styling") || lower.includes("frontend design") || lower.includes("theme") ||
+    lower.includes("css styling") || lower.includes("branding")
+  ) {
     return { intent: "design", complexity: "medium" };
   }
-  if (lower.includes("calculate") || lower.includes("proof") || lower.includes("math") || lower.includes("formula") || lower.includes("equation")) {
+
+  // 3. Coding / Programming / Development / Debugging -> ChatGPT
+  if (
+    lower.includes("code") || lower.includes("function") || lower.includes("script") ||
+    lower.includes("debug") || lower.includes("bug") || lower.includes("refactor") ||
+    lower.includes("python") || lower.includes("javascript") || lower.includes("typescript") ||
+    lower.includes("golang") || lower.includes("sql") || lower.includes("api") ||
+    lower.includes("endpoint") || lower.includes("git") || lower.includes("algorithm") ||
+    lower.includes("class") || lower.includes("async") || lower.includes("program") ||
+    lower.includes("regex") || lower.includes("backend") || lower.includes("html") ||
+    lower.includes("react") || lower.includes("vue") || lower.includes("build an app") ||
+    lower.includes("write a function") || lower.includes("implement")
+  ) {
+    return { intent: "coding", complexity: "medium" };
+  }
+
+  // 4. Research / Look up / Information / Current facts -> Perplexity
+  if (
+    lower.includes("look up") || lower.includes("lookup") || lower.includes("search") ||
+    lower.includes("who is") || lower.includes("who was") || lower.includes("what is") ||
+    lower.includes("what are") || lower.includes("where is") || lower.includes("when did") ||
+    lower.includes("how did") || lower.includes("find info") || lower.includes("information about") ||
+    lower.includes("news") || lower.includes("latest") || lower.includes("today") ||
+    lower.includes("research") || lower.includes("source") || lower.includes("history of") ||
+    lower.includes("browse") || lower.includes("tell me about") || lower.includes("explain what") ||
+    lower.includes("background on") || lower.includes("citations")
+  ) {
+    return { intent: "research", complexity: "medium" };
+  }
+
+  // 5. Math / Rigorous Logic / Calculus / Proofs -> DeepSeek
+  if (
+    lower.includes("calculate") || lower.includes("proof") || lower.includes("math") ||
+    lower.includes("formula") || lower.includes("equation") || lower.includes("solve") ||
+    lower.includes("calculus") || lower.includes("algebra") || lower.includes("probability") ||
+    lower.includes("logic puzzle") || lower.includes("theorem") || lower.includes("statistics")
+  ) {
     return { intent: "math_logic", complexity: "high" };
   }
-  if (lower.includes("compare") || lower.includes("analyze") || lower.includes("evaluate") || lower.includes("pros and cons") || contextCount > 5) {
-    return { intent: "analysis", complexity: "medium" };
-  }
+
+  // 6. General / Conversational dialogue -> Gemini 3.5 Flash
   return { intent: "general", complexity: lower.split(/\s+/).filter(Boolean).length < 15 ? "low" : "medium" };
 }
 
@@ -50,36 +90,60 @@ function selectModel(intent, complexity, mode, manualProvider, manualModel, isAl
       complexity,
     };
   }
-  let best = null;
-  let bestScore = -Infinity;
-  for (const m of MODELS) {
-    if (isAllowed && !isAllowed(m)) continue;
-    let fit = 0;
-    switch (intent) {
-      case "coding": fit = m.coding * 3 + m.reasoning * 2; break;
-      case "research": fit = m.research * 3 + m.reasoning; break;
-      case "design": fit = m.design * 3 + m.coding * 2; break;
-      case "math_logic": fit = m.reasoning * 3 + m.coding; break;
-      case "analysis": fit = m.reasoning * 2 + m.research * 2; break;
-      case "complex_project": fit = m.coding * 2 + m.reasoning * 2 + m.design; break;
-      default:
-        if (complexity === "low") {
-          fit = 100 - Math.floor(m.inputCost / 100) + Math.floor(m.reliability * 20);
-        } else {
-          fit = m.reasoning * 2 + m.coding;
-        }
-    }
-    if (complexity === "high" && m.context >= 200000) fit += 25;
-    if (fit > bestScore) {
-      bestScore = fit;
-      best = m;
-    }
+
+  // Exact task-to-model routing requested by user:
+  // - Research / Lookup / Info -> Perplexity (sonar-pro)
+  // - Design -> Claude (claude-haiku-5.5)
+  // - Image / Video generation -> Gemini (gemini-3.5-flash)
+  // - Coding -> ChatGPT (gpt-4.1)
+  // - Math / Logic -> DeepSeek (deepseek-v4.1-flash-1017)
+  // - General conversation -> Gemini (gemini-3.5-flash)
+  let targetModelId = "gemini-3.5-flash";
+  let targetProviderId = "gemini";
+  let reason = "";
+
+  if (intent === "research") {
+    targetProviderId = "perplexity";
+    targetModelId = "sonar-pro";
+    reason = "Koda selected Perplexity Sonar Pro for web-grounded research, live facts & deep lookup.";
+  } else if (intent === "design") {
+    targetProviderId = "claude";
+    targetModelId = "claude-haiku-5.5";
+    reason = "Koda selected Claude Haiku 5.5 for UI/UX design, aesthetic direction & creative styling.";
+  } else if (intent === "media_gen") {
+    targetProviderId = "gemini";
+    targetModelId = "gemini-3.5-flash";
+    reason = "Koda selected Gemini 3.5 Flash for multimodal visual synthesis & image/video generation.";
+  } else if (intent === "coding") {
+    targetProviderId = "chatgpt";
+    targetModelId = "gpt-4.1";
+    reason = "Koda selected OpenAI GPT-4.1 for precision coding, software engineering & debugging.";
+  } else if (intent === "math_logic") {
+    targetProviderId = "deepseek";
+    targetModelId = "deepseek-v4.1-flash-1017";
+    reason = "Koda selected DeepSeek V4.1 Flash for mathematical proofs, logic & rigorous reasoning.";
+  } else {
+    targetProviderId = "gemini";
+    targetModelId = "gemini-3.5-flash";
+    reason = "Koda selected Gemini 3.5 Flash for fast conversational dialogue.";
   }
-  if (!best) best = MODELS[0];
+
+  const candidate = MODELS.find(m => m.modelId === targetModelId && m.providerId === targetProviderId) || MODELS[0];
+  if (isAllowed && !isAllowed(candidate)) {
+    const fallback = MODELS.find(m => isAllowed(m)) || candidate;
+    return {
+      selectedProvider: fallback.providerId,
+      selectedModel: fallback.modelId,
+      reason: `Routed to ${fallback.displayName} (fallback for ${intent}).`,
+      taskIntent: intent,
+      complexity,
+    };
+  }
+
   return {
-    selectedProvider: best.providerId,
-    selectedModel: best.modelId,
-    reason: `Autonomous Engine matched ${best.displayName} based on ${intent.toUpperCase()} intent (score ${bestScore}/100).`,
+    selectedProvider: targetProviderId,
+    selectedModel: targetModelId,
+    reason,
     taskIntent: intent,
     complexity,
   };
@@ -189,7 +253,10 @@ export default async function handler(req, res) {
   }
 
   const msgs = [
-    { role: "system", content: `You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: ${intent}. Model Selected: ${decision.selectedModel}. Format lists using proper Markdown bullet points or numbered lists on separate lines.` },
+    {
+      role: "system",
+      content: `You are Koda, an advanced autonomous workspace AI. You possess unified persistent memory across all turns. Different models in Koda handle different domains (Perplexity for research, Claude for design, Gemini for media and multimodal tasks, ChatGPT for coding, DeepSeek for reasoning). You have full awareness of the entire conversation transcript above. Answer the user directly with precision. Always format lists using proper markdown bullet points or numbered lists on separate lines.`
+    },
     ...history.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") })),
     { role: "user", content: prompt },
   ];
@@ -236,6 +303,15 @@ export default async function handler(req, res) {
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
+
+  // Send metadata immediately so the UI displays the chosen model badge
+  res.write(`event: meta\ndata: ${JSON.stringify({
+    providerId: decision.selectedProvider,
+    modelId: decision.selectedModel,
+    routingMode: mode,
+    reason: decision.reason,
+    taskIntent: decision.taskIntent,
+  })}\n\n`);
 
   const reader = upstreamResp.body.getReader();
   const decoder = new TextDecoder();

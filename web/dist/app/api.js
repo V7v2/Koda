@@ -360,6 +360,19 @@ export const kodaAPI = {
         authStatus: "google_oauth",
       } : null;
 
+      // Restore user-scoped conversation history
+      try {
+        const userEmail = _standaloneUser?.email || "guest";
+        const saved = localStorage.getItem(`koda_conversations_v2_${userEmail}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            demoData.conversations = parsed;
+            _demoState.conversations = parsed;
+          }
+        }
+      } catch (_) {}
+
       const summary = buildStandaloneKeySummary();
       demoData.userApiKeys = summary.apiKeys;
       demoData.airouterConfigured = summary.airouterConfigured;
@@ -639,12 +652,16 @@ export const kodaAPI = {
         projectId: payload.projectId || "proj_genesis01",
         userId: _standaloneUser?.id || "user_web_demo",
         title: payload.title || "New Conversation",
-        providerId: payload.providerId || "koda-sandbox",
-        modelId: payload.modelId || "koda-diagnostic-v1",
+        providerId: payload.providerId || "auto",
+        modelId: payload.modelId || "auto",
         messages: [],
         createdAt: new Date().toISOString(),
       };
       _demoState.conversations.push(conv);
+      try {
+        const userEmail = _standaloneUser?.email || "guest";
+        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+      } catch (_) {}
       return Promise.resolve(conv);
     }
     return requestJSON("/api/v1/conversations", {
@@ -660,6 +677,10 @@ export const kodaAPI = {
         if (payload.title) conv.title = payload.title;
         if (payload.modelId) conv.modelId = payload.modelId;
       }
+      try {
+        const userEmail = _standaloneUser?.email || "guest";
+        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+      } catch (_) {}
       return Promise.resolve(conv || {});
     }
     return requestJSON(`/api/v1/conversations/${encodeURIComponent(convId)}`, {
@@ -671,6 +692,10 @@ export const kodaAPI = {
   deleteConversation(convId) {
     if (_isWebDemo) {
       _demoState.conversations = _demoState.conversations.filter(x => x.id !== convId);
+      try {
+        const userEmail = _standaloneUser?.email || "guest";
+        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+      } catch (_) {}
       return Promise.resolve({ deleted: convId });
     }
     return requestJSON(`/api/v1/conversations/${encodeURIComponent(convId)}`, {
