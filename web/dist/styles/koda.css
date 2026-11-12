@@ -1446,14 +1446,15 @@ button, input, select, textarea {
 
 .app.is-empty-chat .feed {
   justify-content: flex-end;
+  padding-bottom: 0;
 }
 
 .app.is-empty-chat .home-hero {
-  margin: auto 0 10px 0;
+  margin: 0 0 18px 0;
 }
 
 .app.is-empty-chat .comp {
-  margin-bottom: clamp(120px, 28vh, 280px);
+  margin-bottom: calc(42vh - 40px);
   border-top-color: transparent;
 }
 
