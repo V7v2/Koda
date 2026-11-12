@@ -1449,12 +1449,17 @@ button, input, select, textarea {
   padding-bottom: 0;
 }
 
+.app.is-empty-chat .feed__inner {
+  justify-content: flex-end;
+}
+
 .app.is-empty-chat .home-hero {
-  margin: 0 0 18px 0;
+  margin: 0 0 8px 0;
+  padding-bottom: 8px;
 }
 
 .app.is-empty-chat .comp {
-  margin-bottom: calc(42vh - 40px);
+  margin-bottom: calc(36vh - 40px);
   border-top-color: transparent;
 }
 

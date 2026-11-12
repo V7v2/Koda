@@ -705,7 +705,7 @@ function renderFeed(s) {
     contentHTML = `
     <div class="home-hero">
       <h1 class="home-hero__title">Where should we begin?</h1>
-      <p class="home-hero__sub">Managed AI Workspace · Automatic Intelligent Routing · Credit Ledger</p>
+      <p class="home-hero__sub">Automatic Task-Based Model Routing · AiRouter &amp; Multi-Model Workspace</p>
       <div class="home-suggestions">
         <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="What can you do?">
           <div class="home-suggestion-card__title">
