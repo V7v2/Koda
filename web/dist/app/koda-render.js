@@ -218,7 +218,7 @@ function renderRail(s) {
       `).join("")}
     </div>
 
-    <div class="rail__wallet-pill" data-action="open-apikeys-modal" title="Connect AiRouter or Provider API Keys" style="margin: 0 10px 8px; padding: 7px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
+    <div class="rail__wallet-pill" data-action="open-apikeys-modal" title="Connect AiRouter or Provider API Keys" style="margin: 0 10px 8px; padding: 7px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; align-items: center; justify-content: space-between; font-size: 11px;">
       <span style="color: var(--text-muted); font-weight: 500;">AiRouter</span>
       <span class="num" style="color: ${s.airouterConfigured || s.hasConfiguredProviders ? '#10b981' : '#f59e0b'}; font-weight: 700;">${s.airouterConfigured ? "Connected" : (s.hasConfiguredProviders ? "Key Ready" : "Add Key")}</span>
     </div>

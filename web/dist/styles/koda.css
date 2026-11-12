@@ -1118,6 +1118,14 @@ button, input, select, textarea {
   display: block;
 }
 
+.rail__wallet-pill {
+  display: none;
+}
+
+.app.is-sidebar-expanded .rail__wallet-pill {
+  display: flex;
+}
+
 .rail__threads {
   display: none;
   flex-direction: column;
