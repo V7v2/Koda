@@ -186,23 +186,31 @@ export default async function handler(req, res) {
     { role: "user", content: prompt },
   ];
 
-  const upstreamModel = resolveUpstreamModel(decision.selectedModel, activeBaseUrl);
-
-  let upstreamResp;
-  try {
-    upstreamResp = await fetch(`${activeBaseUrl}/chat/completions`, {
+  async function callUpstream(baseUrl) {
+    const model = resolveUpstreamModel(decision.selectedModel, baseUrl);
+    return fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${activeKey}`,
         "Content-Type": "application/json",
         "Accept": "text/event-stream",
       },
-      body: JSON.stringify({
-        model: upstreamModel,
-        messages: msgs,
-        stream: true,
-      }),
+      body: JSON.stringify({ model, messages: msgs, stream: true }),
     });
+  }
+
+  let upstreamResp;
+  try {
+    upstreamResp = await callUpstream(activeBaseUrl);
+    if (upstreamResp.status === 401 && activeBaseUrl === "https://airouter.one/v1") {
+      for (const alt of ["https://api.airouter.io/v1", "https://openrouter.ai/api/v1"]) {
+        const retryResp = await callUpstream(alt);
+        if (retryResp.ok) {
+          upstreamResp = retryResp;
+          break;
+        }
+      }
+    }
   } catch (err) {
     res.status(502).json({ code: "PROVIDER_EXECUTION_FAILED", error: `AiRouter connection error: ${err.message}` });
     return;
