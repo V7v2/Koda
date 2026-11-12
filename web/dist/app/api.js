@@ -7,7 +7,7 @@ let _demoState = null;
 let _standaloneUser = null;
 
 const STANDALONE_KEYS_STORAGE = "koda_standalone_apikeys_v1";
-const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v1";
+const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v2";
 
 function standaloneKeysStorageKey() {
   if (!_standaloneUser || !_standaloneUser.id) return "";
@@ -15,16 +15,11 @@ function standaloneKeysStorageKey() {
 }
 
 const STANDALONE_MODEL_CATALOG = [
-  { key: "anthropic/claude-3-7-sonnet-latest", providerId: "anthropic", modelId: "claude-3-7-sonnet-latest", displayName: "Claude 3.7 Sonnet" },
-  { key: "anthropic/claude-3-5-sonnet-20241022", providerId: "anthropic", modelId: "claude-3-5-sonnet-20241022", displayName: "Claude 3.5 Sonnet" },
-  { key: "gemini/gemini-2.5-pro", providerId: "gemini", modelId: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
-  { key: "gemini/gemini-2.0-flash", providerId: "gemini", modelId: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash" },
-  { key: "openai/gpt-4o", providerId: "openai", modelId: "gpt-4o", displayName: "GPT-4o" },
-  { key: "openai/gpt-4o-mini", providerId: "openai", modelId: "gpt-4o-mini", displayName: "GPT-4o mini" },
-  { key: "openai/o3-mini", providerId: "openai", modelId: "o3-mini", displayName: "o3-mini" },
-  { key: "deepseek/deepseek-chat", providerId: "deepseek", modelId: "deepseek-chat", displayName: "DeepSeek V3" },
-  { key: "deepseek/deepseek-reasoner", providerId: "deepseek", modelId: "deepseek-reasoner", displayName: "DeepSeek R1" },
-  { key: "meta/llama-3.1-8b-instant", providerId: "meta", modelId: "llama-3.1-8b-instant", displayName: "Meta Llama 3.1 8B" },
+  { key: "gemini/gemini-3.5-flash", providerId: "gemini", modelId: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash" },
+  { key: "anthropic/claude-haiku-5.5", providerId: "anthropic", modelId: "claude-haiku-5.5", displayName: "Claude Haiku 5.5" },
+  { key: "openai/gpt-4.1", providerId: "openai", modelId: "gpt-4.1", displayName: "GPT-4.1" },
+  { key: "deepseek/deepseek-v4.1-flash-1017", providerId: "deepseek", modelId: "deepseek-v4.1-flash-1017", displayName: "DeepSeek V4.1 Flash" },
+  { key: "perplexity/sonar-pro", providerId: "perplexity", modelId: "sonar-pro", displayName: "Sonar Pro" },
 ];
 
 function maskStandaloneSecret(sec) {

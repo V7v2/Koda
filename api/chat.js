@@ -3,16 +3,11 @@
 import { parseCookies, verifySignedCookie } from "./auth.js";
 
 const MODELS = [
-  { providerId: "claude", modelId: "claude-3-7-sonnet-latest", displayName: "Claude 3.7 Sonnet", coding: 98, research: 88, reasoning: 95, design: 96, inputCost: 3000, reliability: 0.99, context: 200000 },
-  { providerId: "claude", modelId: "claude-3-5-sonnet-20241022", displayName: "Claude 3.5 Sonnet", coding: 95, research: 85, reasoning: 92, design: 94, inputCost: 3000, reliability: 0.99, context: 200000 },
-  { providerId: "gemini", modelId: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash", coding: 86, research: 90, reasoning: 87, design: 84, inputCost: 100, reliability: 0.99, context: 1048576 },
-  { providerId: "gemini", modelId: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", coding: 94, research: 94, reasoning: 96, design: 90, inputCost: 1250, reliability: 0.98, context: 2097152 },
-  { providerId: "chatgpt", modelId: "gpt-4o", displayName: "GPT-4o", coding: 92, research: 88, reasoning: 91, design: 88, inputCost: 2500, reliability: 0.98, context: 128000 },
-  { providerId: "chatgpt", modelId: "gpt-4o-mini", displayName: "GPT-4o mini", coding: 82, research: 80, reasoning: 82, design: 78, inputCost: 150, reliability: 0.99, context: 128000 },
-  { providerId: "chatgpt", modelId: "o3-mini", displayName: "o3-mini", coding: 91, research: 82, reasoning: 97, design: 75, inputCost: 1100, reliability: 0.98, context: 200000 },
-  { providerId: "deepseek", modelId: "deepseek-chat", displayName: "DeepSeek V3", coding: 91, research: 85, reasoning: 89, design: 80, inputCost: 270, reliability: 0.97, context: 64000 },
-  { providerId: "deepseek", modelId: "deepseek-reasoner", displayName: "DeepSeek R1", coding: 93, research: 86, reasoning: 96, design: 78, inputCost: 550, reliability: 0.96, context: 64000 },
-  { providerId: "meta", modelId: "llama-3.1-8b-instant", displayName: "Meta Llama 3.1 8B", coding: 72, research: 70, reasoning: 72, design: 68, inputCost: 50, reliability: 0.99, context: 131072 },
+  { providerId: "gemini", modelId: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", coding: 88, research: 88, reasoning: 89, design: 86, inputCost: 100, reliability: 0.99, context: 1048576 },
+  { providerId: "claude", modelId: "claude-haiku-5.5", displayName: "Claude Haiku 5.5", coding: 97, research: 86, reasoning: 92, design: 96, inputCost: 800, reliability: 0.99, context: 200000 },
+  { providerId: "chatgpt", modelId: "gpt-4.1", displayName: "GPT-4.1", coding: 94, research: 90, reasoning: 95, design: 90, inputCost: 2000, reliability: 0.99, context: 1047576 },
+  { providerId: "deepseek", modelId: "deepseek-v4.1-flash-1017", displayName: "DeepSeek V4.1 Flash", coding: 92, research: 85, reasoning: 98, design: 80, inputCost: 200, reliability: 0.98, context: 128000 },
+  { providerId: "perplexity", modelId: "sonar-pro", displayName: "Sonar Pro", coding: 78, research: 99, reasoning: 86, design: 75, inputCost: 1000, reliability: 0.98, context: 128000 },
 ];
 
 function analyzeIntent(goal, contextCount = 0) {
@@ -101,18 +96,13 @@ function resolveUpstreamModel(modelId, baseUrl) {
   if (lowerBase.includes("airouter.in")) {
     if (modelId.includes("/")) return modelId;
     const map = {
-      "claude-3-7-sonnet-latest": "anthropic/claude-sonnet-4.6",
-      "claude-3-5-sonnet-20241022": "anthropic/claude-sonnet-4.6",
-      "gemini-2.5-pro": "google/gemini-3-flash",
-      "gemini-2.0-flash": "google/gemini-3-flash",
-      "gpt-4o": "openai/gpt-5",
-      "gpt-4o-mini": "openai/gpt-5-mini",
-      "o3-mini": "openai/o4-mini",
-      "deepseek-chat": "deepseek/deepseek-v4-flash",
-      "deepseek-reasoner": "openai/gpt-5.1-thinking",
-      "llama-3.1-8b-instant": "openai/gpt-5-nano",
+      "gemini-3.5-flash": "google/gemini-3.5-flash",
+      "claude-haiku-5.5": "anthropic/claude-haiku-5.5",
+      "gpt-4.1": "openai/gpt-4.1",
+      "deepseek-v4.1-flash-1017": "deepseek/deepseek-v4.1-flash-1017",
+      "sonar-pro": "perplexity/sonar",
     };
-    return map[modelId] || "openai/gpt-5-mini";
+    return map[modelId] || "google/gemini-3.5-flash";
   }
   if (lowerBase.includes("openrouter.ai") && !modelId.includes("/")) {
     const low = modelId.toLowerCase();
@@ -285,6 +275,7 @@ export default async function handler(req, res) {
     model: decision.selectedModel,
     provider: decision.selectedProvider,
     routingMode: mode,
+    assistantMessage: { content: fullContent },
     usage: { InputTokens: 0, OutputTokens: 0, TotalTokens: 0, Reconciled: true },
   })}\n\n`);
   res.end();

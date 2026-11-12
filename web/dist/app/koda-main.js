@@ -423,7 +423,7 @@ function attachGlobalHandlers() {
               isStreaming: false,
               providerId: doneData.provider || undefined,
               modelId: doneData.model || undefined,
-              content: finalMsg.content || undefined,
+              ...(finalMsg.content ? { content: finalMsg.content } : {}),
               tokens: doneData.usage?.TotalTokens || finalMsg.tokenEstimate || doneData.tokens,
               latencyMs: doneData.latencyMs,
               simulated: finalMsg.simulated ?? false,

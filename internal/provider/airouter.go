@@ -163,16 +163,20 @@ func (a *AiRouterAdapter) resolveUpstreamModelID(modelID string) string {
 			return id
 		}
 		m := map[string]string{
-			"claude-3-7-sonnet-latest":   "anthropic/claude-sonnet-4.6",
-			"claude-3-5-sonnet-20241022": "anthropic/claude-sonnet-4.6",
-			"gemini-2.5-pro":             "google/gemini-3-flash",
-			"gemini-2.0-flash":           "google/gemini-3-flash",
-			"gpt-4o":                     "openai/gpt-5",
-			"gpt-4o-mini":                "openai/gpt-5-mini",
-			"o3-mini":                    "openai/o4-mini",
-			"deepseek-chat":              "deepseek/deepseek-v4-flash",
-			"deepseek-reasoner":          "openai/gpt-5.1-thinking",
-			"llama-3.1-8b-instant":       "openai/gpt-5-nano",
+			"gemini-3.5-flash":           "google/gemini-3.5-flash",
+			"claude-haiku-5.5":           "anthropic/claude-haiku-5.5",
+			"gpt-4.1":                    "openai/gpt-4.1",
+			"deepseek-v4.1-flash-1017":   "deepseek/deepseek-v4.1-flash-1017",
+			"sonar-pro":                  "perplexity/sonar",
+			"claude-3-7-sonnet-latest":   "anthropic/claude-haiku-5.5",
+			"claude-3-5-sonnet-20241022": "anthropic/claude-haiku-5.5",
+			"gemini-2.5-pro":             "google/gemini-3.5-flash",
+			"gemini-2.0-flash":           "google/gemini-3.5-flash",
+			"gpt-4o":                     "openai/gpt-4.1",
+			"gpt-4o-mini":                "openai/gpt-4.1",
+			"o3-mini":                    "openai/gpt-4.1",
+			"deepseek-chat":              "deepseek/deepseek-v4.1-flash-1017",
+			"deepseek-reasoner":          "deepseek/deepseek-v4.1-flash-1017",
 		}
 		if mapped, ok := m[id]; ok {
 			return mapped

@@ -131,6 +131,7 @@ let _state = {
   userApiKeys: [],          // [{ providerId, baseUrl, maskedSecret, configured, updatedAt }]
   airouterConfigured: false,
   apiKeysModalOpen: false,  // modal open flag
+  modelMenuOpen: false,     // custom manual model picker popover
   routingMode: "auto",      // "auto" | "manual"
   executableModels: [],     // backend-known models with configured/executable flags
   userModelPreferences: { routingMode: "auto", preferredManualModel: "", enabledModels: [] },

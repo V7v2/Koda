@@ -1232,16 +1232,42 @@ function renderComposer(s) {
           <span style="width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block;"></span>
           Auto: Koda chooses
         </button>
-      ` : `
-        <div class="composer-manual-wrap" style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
-          <select id="model-select" name="model-select" class="model-select" data-action="select-model" title="Select Model" aria-label="Select Model" style="font-size:12px;padding:6px 10px;background:rgba(255,255,255,0.05);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);">
-            ${getModelOptionsHTML(s)}
-          </select>
+      ` : (() => {
+        const execs = (s.executableModels || []).filter(m => m.executable);
+        const activeProv = (s.selectedProviderId || "").toLowerCase();
+        const activeMod = (s.selectedModelId || "").trim();
+        const current = execs.find(m => m.providerId === activeProv && m.modelId === activeMod) || execs[0];
+        const provLabels = { gemini: "Gemini", anthropic: "Claude", claude: "Claude", openai: "ChatGPT", chatgpt: "ChatGPT", deepseek: "DeepSeek", perplexity: "Perplexity" };
+        const currentLabel = current ? `${provLabels[current.providerId] || current.providerId} · ${current.displayName || current.modelId}` : "Select Model";
+        return `
+        <div class="composer-manual-wrap" style="position:relative;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+          <button type="button" data-action="toggle-model-menu" style="display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;padding:6px 11px;background:rgba(255,255,255,0.06);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);cursor:pointer;">
+            <span style="width:6px;height:6px;border-radius:50%;background:#3b82f6;display:inline-block;"></span>
+            <span>${esc(currentLabel)}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.7;"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
           <button type="button" class="btn-icon" data-action="switch-to-auto-mode" title="Switch back to Auto Mode" aria-label="Switch back to Auto Mode" style="font-size:11px;padding:4px 8px;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);color:var(--text-muted);border-radius:6px;cursor:pointer;">
             Auto ↺
           </button>
-        </div>
-      `}
+          ${s.modelMenuOpen ? `
+            <div style="position:absolute;bottom:calc(100% + 8px);left:0;min-width:260px;background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:6px;box-shadow:0 16px 40px rgba(0,0,0,0.88);z-index:5000;display:flex;flex-direction:column;gap:2px;">
+              <div style="padding:5px 9px;font-size:10px;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);">Select Cloud Model</div>
+              ${execs.length > 0 ? execs.map(m => {
+                const isSel = current && m.key === current.key;
+                const pName = provLabels[(m.providerId || "").toLowerCase()] || m.providerId;
+                return `
+                <button type="button" data-action="pick-manual-model" data-provider="${esc(m.providerId)}" data-model="${esc(m.modelId)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px 10px;border-radius:8px;border:none;background:${isSel ? 'rgba(255,255,255,0.09)' : 'transparent'};color:var(--text);font-size:12.5px;text-align:left;cursor:pointer;">
+                  <span style="display:flex;align-items:center;gap:8px;">
+                    <span style="font-size:10.5px;font-family:var(--font-mono);padding:2px 6px;border-radius:5px;background:rgba(255,255,255,0.06);color:var(--text-muted);min-width:68px;text-align:center;">${esc(pName)}</span>
+                    <span style="font-weight:${isSel ? '700' : '500'};">${esc(m.displayName || m.modelId)}</span>
+                  </span>
+                  ${isSel ? `<span style="color:#10b981;font-size:12px;">✓</span>` : ""}
+                </button>`;
+              }).join("") : `<div style="padding:10px;font-size:12px;color:var(--text-muted);">Connect an API key first.</div>`}
+            </div>
+          ` : ""}
+        </div>`;
+      })()}
 
       <textarea
         id="koda-textarea"
@@ -2501,6 +2527,31 @@ function handleClick(e) {
         showToast(`Disconnected ${provId}`, "ok", 2000);
         render();
       }).catch(err => showToast("Remove failed: " + err.message, "err", 3000));
+      break;
+    }
+    case "toggle-model-menu": {
+      setState({ modelMenuOpen: !getState().modelMenuOpen });
+      render();
+      break;
+    }
+    case "pick-manual-model": {
+      const btn = e.target.closest("[data-action='pick-manual-model']");
+      const prov = btn?.dataset.provider || "";
+      const mod = btn?.dataset.model || "";
+      if (!prov || !mod) break;
+      const s = getState();
+      const prefs = s.userModelPreferences || { routingMode: "manual", preferredManualModel: "", enabledModels: [] };
+      const nextKey = `${prov}/${mod}`;
+      setState({
+        routingMode: "manual",
+        selectedProviderId: prov,
+        selectedModelId: mod,
+        modelMenuOpen: false,
+        userModelPreferences: { ...prefs, routingMode: "manual", preferredManualModel: nextKey },
+        router: { ...(s.router || {}), mode: "manual" }
+      });
+      kodaAPI.updateUserPreferences?.({ routingMode: "manual", preferredManualModel: nextKey }).catch(() => {});
+      render();
       break;
     }
     case "switch-to-manual-mode": {
