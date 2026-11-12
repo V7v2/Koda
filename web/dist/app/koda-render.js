@@ -2000,7 +2000,7 @@ function renderClaudeAuthModal(s) {
       </div>
 
       <p style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin:0 0 16px;">
-        Sign into your Claude account to use Claude directly in Koda — zero API keys required.
+        Sign into your Claude account to use Claude directly in Koda (zero API keys required).
       </p>
 
       <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:20px;">
@@ -2048,7 +2048,7 @@ function renderChatGPTAuthModal(s) {
       </div>
 
       <p style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin:0 0 16px;">
-        Sign into your ChatGPT account to use GPT-4o directly in Koda — zero API keys required.
+        Sign into your ChatGPT account to use GPT-4o directly in Koda (zero API keys required).
       </p>
 
       <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:20px;">
@@ -4108,12 +4108,13 @@ function downloadFile(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
+let _searchDebounceTimer = null;
+
 function handleInput(e) {
   if (e.target.id === "workspace-search-input") {
     const q = e.target.value;
-    const s = getState();
-    const projId = s.activeProjectId || (s.projects && s.projects[0]?.id) || "proj_genesis01";
     setState({ searchQuery: q });
+    clearTimeout(_searchDebounceTimer);
     if (!q.trim()) {
       setState({ searchResults: [] });
       render();
@@ -4124,15 +4125,19 @@ function handleInput(e) {
       }
       return;
     }
-    kodaAPI.searchProject(projId, q.trim()).then(res => {
-      setState({ searchResults: res.results || [] });
-      render();
-      const inp = document.getElementById("workspace-search-input");
-      if (inp) {
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
-      }
-    }).catch(() => {});
+    _searchDebounceTimer = setTimeout(() => {
+      const s = getState();
+      const projId = s.activeProjectId || (s.projects && s.projects[0]?.id) || "proj_genesis01";
+      kodaAPI.searchProject(projId, q.trim()).then(res => {
+        setState({ searchResults: res.results || [] });
+        render();
+        const inp = document.getElementById("workspace-search-input");
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+        }
+      }).catch(() => {});
+    }, 180);
     return;
   }
 
@@ -4354,7 +4359,7 @@ function renderAPIKeysModal(s) {
             </div>
           </div>
           <details style="margin-top:2px;">
-            <summary style="font-size:11.5px;color:var(--text-muted);cursor:pointer;user-select:none;">Advanced: Custom Router Base URL (optional &mdash; auto-detected by default)</summary>
+            <summary style="font-size:11.5px;color:var(--text-muted);cursor:pointer;user-select:none;">Advanced: Custom Router Base URL (auto-detected by default)</summary>
             <div style="margin-top:8px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
                 <label for="airouter-base-url-input" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
