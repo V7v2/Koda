@@ -328,7 +328,7 @@ function attachGlobalHandlers() {
 
     let activeConv = getActiveConversation();
     // Ownerless legacy seed conversations cannot be billed/executed on /api/chat -> create a user-owned conversation automatically
-    if (!activeConv || !activeConv.userId) {
+    if (!activeConv || (!activeConv.userId && !kodaAPI.isDemoMode())) {
       const projId = (s.projects && s.projects[0]?.id) || "proj_genesis01";
       try {
         activeConv = await kodaAPI.createConversation({
@@ -373,6 +373,10 @@ function attachGlobalHandlers() {
       createdAt: new Date().toISOString(),
     };
 
+    const priorMessages = (activeConv.messages || [])
+      .filter(m => !m.isError && m.content)
+      .map(m => ({ role: m.role, content: m.content }));
+
     appendMessageToActive(userMsg);
     appendMessageToActive(assistantMsg);
     setState({
@@ -397,6 +401,7 @@ function attachGlobalHandlers() {
           providerId: provId,
           modelId: modId,
           confirmedCodingSelection: !!e.detail?.confirmedCodingSelection,
+          messages: priorMessages,
         },
         {
           onMeta: (meta) => {
@@ -437,17 +442,19 @@ function attachGlobalHandlers() {
             autoScroll();
 
             // Refresh sidebar conversation titles (including async AI title updates)
-            setTimeout(() => {
-              kodaAPI.bootstrap().then(b => {
-                if (b && Array.isArray(b.conversations)) {
-                  const updated = b.conversations.find(c => c.id === activeConv.id);
-                  if (updated && updated.title) {
-                    updateConversationTitle(activeConv.id, updated.title);
-                    render();
+            if (!kodaAPI.isDemoMode()) {
+              setTimeout(() => {
+                kodaAPI.bootstrap().then(b => {
+                  if (b && Array.isArray(b.conversations)) {
+                    const updated = b.conversations.find(c => c.id === activeConv.id);
+                    if (updated && updated.title) {
+                      updateConversationTitle(activeConv.id, updated.title);
+                      render();
+                    }
                   }
-                }
-              }).catch(() => {});
-            }, 2500);
+                }).catch(() => {});
+              }, 2500);
+            }
           },
           onError: (errData) => {
             const isInsufficientBalance = errData.code === "INSUFFICIENT_BALANCE" || (errData.error && errData.error.toLowerCase().includes("insufficient"));

@@ -637,6 +637,7 @@ export const kodaAPI = {
       const conv = {
         id: "conv_" + Math.random().toString(36).slice(2, 10),
         projectId: payload.projectId || "proj_genesis01",
+        userId: _standaloneUser?.id || "user_web_demo",
         title: payload.title || "New Conversation",
         providerId: payload.providerId || "koda-sandbox",
         modelId: payload.modelId || "koda-diagnostic-v1",
@@ -823,7 +824,9 @@ export const kodaAPI = {
       model: routingMode === "manual" && modId !== "auto" ? modId : "",
       confirmedCodingSelection: !!payload.confirmedCodingSelection,
       ...(_isWebDemo ? {
-        messages: ((_demoState?.conversations || []).find(c => c.id === convId)?.messages || []).map(m => ({ role: m.role, content: m.content })),
+        messages: Array.isArray(payload.messages)
+          ? payload.messages
+          : ((_demoState?.conversations || []).find(c => c.id === convId)?.messages || []).map(m => ({ role: m.role, content: m.content })),
         apiKeys: loadStandaloneAPIKeys(),
       } : {}),
     };
