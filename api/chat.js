@@ -1,5 +1,6 @@
 // Vercel Serverless Function: POST /api/chat
 // Performs backend task-based model selection and streams completions via AiRouter / OpenAI-compatible gateways.
+import { parseCookies, verifySignedCookie } from "./auth.js";
 
 const MODELS = [
   { providerId: "claude", modelId: "claude-3-7-sonnet-latest", displayName: "Claude 3.7 Sonnet", coding: 98, research: 88, reasoning: 95, design: 96, inputCost: 3000, reliability: 0.99, context: 200000 },
@@ -116,6 +117,16 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.status(405).json({ code: "METHOD_NOT_ALLOWED", error: "POST required" });
     return;
+  }
+
+  // Enforce Google OAuth session when Google OAuth is configured on Vercel
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    const cookies = parseCookies(req);
+    const session = verifySignedCookie(cookies.koda_google_session);
+    if (!session || !session.email) {
+      res.status(401).json({ code: "UNAUTHORIZED", error: "Sign in with Google to use Koda." });
+      return;
+    }
   }
 
   const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});

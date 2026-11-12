@@ -4,9 +4,15 @@ import { KodaOrchestrator } from "./orchestrator.js";
 let sessionToken = "";
 let _isWebDemo = false;
 let _demoState = null;
+let _standaloneUser = null;
 
 const STANDALONE_KEYS_STORAGE = "koda_standalone_apikeys_v1";
 const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v1";
+
+function standaloneKeysStorageKey() {
+  if (!_standaloneUser || !_standaloneUser.id) return "";
+  return `${STANDALONE_KEYS_STORAGE}:${_standaloneUser.id}`;
+}
 
 const STANDALONE_MODEL_CATALOG = [
   { key: "anthropic/claude-3-7-sonnet-latest", providerId: "anthropic", modelId: "claude-3-7-sonnet-latest", displayName: "Claude 3.7 Sonnet" },
@@ -28,14 +34,18 @@ function maskStandaloneSecret(sec) {
 }
 
 function loadStandaloneAPIKeys() {
+  const k = standaloneKeysStorageKey();
+  if (!k) return {};
   try {
-    const raw = localStorage.getItem(STANDALONE_KEYS_STORAGE);
+    const raw = localStorage.getItem(k);
     return raw ? JSON.parse(raw) : {};
   } catch { return {}; }
 }
 
 function saveStandaloneAPIKeys(map) {
-  try { localStorage.setItem(STANDALONE_KEYS_STORAGE, JSON.stringify(map || {})); } catch {}
+  const k = standaloneKeysStorageKey();
+  if (!k) return;
+  try { localStorage.setItem(k, JSON.stringify(map || {})); } catch {}
 }
 
 function buildStandaloneKeySummary() {
@@ -329,7 +339,31 @@ export const kodaAPI = {
     } catch (err) {
       console.warn("Entering Standalone AiRouter Mode:", err.message);
       _isWebDemo = true;
+      _standaloneUser = null;
+      let googleAuth = { configured: true, authenticated: false, user: null };
+      try {
+        const authResp = await fetch(resolveURL("/api/v1/auth/status"), { credentials: "include" });
+        if (authResp.ok) {
+          const authData = await authResp.json();
+          if (authData && authData.authenticated && authData.user) {
+            _standaloneUser = authData.user;
+            googleAuth = { configured: true, authenticated: true, user: authData.user };
+          } else if (authData) {
+            googleAuth = { configured: !!authData.configured, authenticated: false, user: null };
+          }
+        }
+      } catch (_) {}
+
       const demoData = initDemoState();
+      demoData.googleAuth = googleAuth;
+      demoData.profile = _standaloneUser ? {
+        id: _standaloneUser.id,
+        email: _standaloneUser.email,
+        name: _standaloneUser.name,
+        picture: _standaloneUser.picture || "",
+        authStatus: "google_oauth",
+      } : null;
+
       const summary = buildStandaloneKeySummary();
       demoData.userApiKeys = summary.apiKeys;
       demoData.airouterConfigured = summary.airouterConfigured;
@@ -1404,6 +1438,7 @@ export const kodaAPI = {
 
   async saveUserAPIKey(payload) {
     if (_isWebDemo) {
+      if (!_standaloneUser) throw new Error("Sign in with Google to save API keys.");
       const provId = String(payload?.providerId || "airouter").trim().toLowerCase();
       const apiKey = String(payload?.apiKey || "").trim();
       const baseUrl = String(payload?.baseUrl || (provId === "airouter" ? "https://airouter.one/v1" : "")).trim();
@@ -1421,6 +1456,7 @@ export const kodaAPI = {
 
   async deleteUserAPIKey(providerId) {
     if (_isWebDemo) {
+      if (!_standaloneUser) throw new Error("Sign in with Google to manage API keys.");
       const provId = String(providerId || "").trim().toLowerCase();
       const map = loadStandaloneAPIKeys();
       delete map[provId];

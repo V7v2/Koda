@@ -143,24 +143,16 @@ function renderTopbar(s) {
           : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
       </button>
       ${!isAuthed ? `
-        <button type="button" class="btn btn-primary" data-action="open-native-auth" data-mode="entry" style="font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:9999px;cursor:pointer;" title="Log in to your Koda account">
-          Log in
-        </button>
-        <button type="button" class="btn btn-secondary" data-action="open-native-auth" data-mode="entry" style="font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:9999px;cursor:pointer;" title="Sign up for a free Koda account">
-          Sign up for free
-        </button>
+        <a href="/auth/google/login?return_to=/app" class="btn btn-primary" style="font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:9999px;text-decoration:none;display:inline-flex;align-items:center;gap:6px;" title="Sign in with Google">
+          Sign in with Google
+        </a>
       ` : `
-        ${isNativeAuthed && !isEmailVerified ? `
-          <button type="button" class="chip" data-action="open-native-auth" data-mode="verify" style="font-size:11px;font-family:var(--font-mono);padding:3px 9px;border-radius:9999px;border:1px solid var(--line);background:transparent;color:var(--text-muted);cursor:pointer;" title="Verify your email address">
-            Unverified
-          </button>
-        ` : ``}
-        <button type="button" class="btn btn-secondary" data-action="open-native-auth" data-mode="${isNativeAuthed ? "verify" : "signin"}" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" title="${esc(activeEmail)}">
-          ${esc(activeEmail || "Account")}
-        </button>
-        <button type="button" class="btn btn-secondary" data-action="koda-sign-out" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;color:#ef4444;border-color:rgba(239,68,68,0.3);cursor:pointer;" title="Log out of account">
+        <span style="font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:9999px;border:1px solid var(--panel-border);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(activeEmail)}">
+          ${esc(activeEmail || "Google Account")}
+        </span>
+        <a href="/logout" class="btn btn-secondary" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;color:#ef4444;border-color:rgba(239,68,68,0.3);text-decoration:none;" title="Sign out">
           Log Out
-        </button>
+        </a>
       `}
       <a href="/settings" class="btn-icon" title="${isAuthed ? 'Account: ' + esc(activeEmail) : 'Settings'}" aria-label="Settings">
         ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}
@@ -1973,6 +1965,30 @@ export function render() {
   const app = document.getElementById("koda-app");
   if (!app) return;
 
+  // Enforce Google OAuth gate: user must be signed in with Google to access Koda Chat or API Keys
+  if (s.bootstrapped && !s.googleAuth?.authenticated) {
+    app.dataset.rendered = "";
+    app.className = "app-auth-gate";
+    app.innerHTML = `
+      <div style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#050608);color:var(--text,#f5f7fa);">
+        <div style="max-width:420px;width:100%;padding:32px;border-radius:16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.65);text-align:center;">
+          <div style="display:inline-flex;align-items:center;gap:8px;margin-bottom:14px;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,0.06);font-size:11px;font-family:var(--font-mono);letter-spacing:0.06em;color:var(--text-muted);">
+            KODA WORKSPACE
+          </div>
+          <h1 style="font-size:22px;font-weight:700;margin:0 0 8px;">Sign in with Google</h1>
+          <p style="font-size:13.5px;color:var(--text-muted);line-height:1.55;margin:0 0 24px;">
+            Sign in with your Google account to access Koda Chat, connect your AiRouter API key, and use task-based model routing.
+          </p>
+          <a href="/auth/google/login?return_to=/app" class="btn btn--primary" style="display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:12px 18px;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none;">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+            <span>Continue with Google</span>
+          </a>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   // First render: build the full shell
   if (!app.dataset.rendered) {
     app.dataset.rendered = "1";
@@ -2382,6 +2398,10 @@ function handleClick(e) {
 
   switch (action) {
     case "open-apikeys-modal": {
+      if (!getState().googleAuth?.authenticated) {
+        showToast("Sign in with Google first", "err", 2500);
+        break;
+      }
       setState({ apiKeysModalOpen: true });
       render();
       kodaAPI.listUserAPIKeys?.().then(res => {
@@ -2411,6 +2431,10 @@ function handleClick(e) {
       break;
     }
     case "save-user-apikey": {
+      if (!getState().googleAuth?.authenticated) {
+        showToast("Sign in with Google first", "err", 2500);
+        break;
+      }
       const btn = e.target.closest("[data-action='save-user-apikey']");
       const provId = btn?.dataset.provider || "airouter";
       const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
