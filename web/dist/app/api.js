@@ -836,6 +836,7 @@ export const kodaAPI = {
     const modId = (payload.modelId || "").trim();
     const routingMode = (payload.mode || (provId && provId !== "auto" ? "manual" : "auto")).toLowerCase();
 
+    const idempotencyKey = "idem_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
     const streamPayload = {
       prompt: payload.content || "",
       conversationId: convId,
@@ -843,6 +844,7 @@ export const kodaAPI = {
       provider: routingMode === "manual" && provId !== "auto" ? provId : "",
       model: routingMode === "manual" && modId !== "auto" ? modId : "",
       confirmedCodingSelection: !!payload.confirmedCodingSelection,
+      idempotencyKey,
       ...(_isWebDemo ? {
         messages: Array.isArray(payload.messages)
           ? payload.messages
@@ -851,17 +853,36 @@ export const kodaAPI = {
       } : {}),
     };
 
-    const resp = await fetch(resolveURL("/api/chat"), {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-        ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
-      },
-      body: JSON.stringify(streamPayload),
-      signal,
-    });
+    // Resilient Fetch with Exponential Backoff Retry on Transient Network Drops
+    async function executeFetchWithRetry(attempt = 1) {
+      try {
+        const res = await fetch(resolveURL("/api/chat"), {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Idempotency-Key": idempotencyKey,
+            ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+          },
+          body: JSON.stringify(streamPayload),
+          signal,
+        });
+        if (!res.ok && [502, 503, 504].includes(res.status) && attempt <= 2) {
+          await new Promise(r => setTimeout(r, attempt * 800));
+          return executeFetchWithRetry(attempt + 1);
+        }
+        return res;
+      } catch (err) {
+        if (err.name !== "AbortError" && attempt <= 2) {
+          await new Promise(r => setTimeout(r, attempt * 800));
+          return executeFetchWithRetry(attempt + 1);
+        }
+        throw err;
+      }
+    }
+
+    const resp = await executeFetchWithRetry();
 
     if (!resp.ok) {
       const errData = await resp.json().catch(() => ({}));
@@ -1534,6 +1555,56 @@ export const kodaAPI = {
     return requestJSON("/api/v1/payments/simulate/complete", {
       method: "POST",
       body: JSON.stringify({ orderId, status })
+    });
+  },
+
+  async compressUploadedFile(file, maxDimension = 1920, quality = 0.85) {
+    if (!file) return null;
+    const MAX_ALLOWED_BYTES = 5 * 1024 * 1024; // 5 MB upload limit
+    if (file.size > MAX_ALLOWED_BYTES) {
+      throw new Error(`File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds maximum limit of 5MB.`);
+    }
+    if (!file.type || !file.type.startsWith("image/")) {
+      return file;
+    }
+    return new Promise((resolve) => {
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        img.onload = () => {
+          let width = img.width;
+          let height = img.height;
+          if (width > maxDimension || height > maxDimension) {
+            if (width > height) {
+              height = Math.round((height * maxDimension) / width);
+              width = maxDimension;
+            } else {
+              width = Math.round((width * maxDimension) / height);
+              height = maxDimension;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(
+            (blob) => {
+              if (blob) {
+                resolve(new File([blob], file.name, { type: "image/jpeg", lastModified: Date.now() }));
+              } else {
+                resolve(file);
+              }
+            },
+            "image/jpeg",
+            quality
+          );
+        };
+        img.onerror = () => resolve(file);
+        img.src = e.target.result;
+      };
+      reader.onerror = () => resolve(file);
+      reader.readAsDataURL(file);
     });
   }
 };

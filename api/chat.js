@@ -1,6 +1,13 @@
 // Vercel Serverless Function: POST /api/chat
 // Performs backend task-based model selection and streams completions via AiRouter / OpenAI-compatible gateways.
 import { parseCookies, verifySignedCookie } from "./auth.js";
+import {
+  logEvent,
+  checkRateLimit,
+  checkSpendingCap,
+  checkIdempotency,
+  fetchWithTimeout,
+} from "./enterprise.js";
 
 const MODELS = [
   { providerId: "gemini", modelId: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", coding: 88, research: 88, reasoning: 89, design: 86, inputCost: 100, reliability: 0.99, context: 1048576 },
@@ -182,6 +189,10 @@ function resolveUpstreamModel(modelId, baseUrl) {
 }
 
 export default async function handler(req, res) {
+  const reqStartTime = Date.now();
+  const requestId = "req_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+  res.setHeader("X-Request-Id", requestId);
+
   if (req.method === "OPTIONS") {
     res.status(204).end();
     return;
@@ -191,7 +202,25 @@ export default async function handler(req, res) {
     return;
   }
 
-  // Enforce Google OAuth session when Google OAuth is configured on Vercel
+  // 1. Rate Limiting Check (per IP and User)
+  const clientIp = (req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.socket?.remoteAddress || "127.0.0.1").split(",")[0].trim();
+  const rateLimitResult = checkRateLimit(clientIp, 45, 60000); // 45 req / min
+  res.setHeader("X-RateLimit-Limit", rateLimitResult.limit);
+  res.setHeader("X-RateLimit-Remaining", rateLimitResult.remaining);
+  res.setHeader("X-RateLimit-Reset", rateLimitResult.resetInSec);
+
+  if (!rateLimitResult.allowed) {
+    res.setHeader("Retry-After", rateLimitResult.resetInSec);
+    res.status(429).json({
+      code: "RATE_LIMIT_EXCEEDED",
+      error: `Rate limit exceeded. Please wait ${rateLimitResult.resetInSec}s before sending another prompt.`,
+      resetInSec: rateLimitResult.resetInSec,
+    });
+    return;
+  }
+
+  // 2. Enforce Google OAuth session when configured
+  let userEmail = "guest";
   if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     const cookies = parseCookies(req);
     const session = verifySignedCookie(cookies.koda_google_session);
@@ -199,12 +228,60 @@ export default async function handler(req, res) {
       res.status(401).json({ code: "UNAUTHORIZED", error: "Sign in with Google to use Koda." });
       return;
     }
+    userEmail = session.email;
   }
 
-  const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+  // 3. Body Parsing & Payload Size Limits
+  let body;
+  try {
+    body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+  } catch (err) {
+    res.status(400).json({ code: "INVALID_JSON", error: "Malformed JSON payload in request body." });
+    return;
+  }
+
   const prompt = String(body.prompt || "").trim();
   if (!prompt) {
     res.status(400).json({ code: "EMPTY_PROMPT", error: "Prompt cannot be empty" });
+    return;
+  }
+
+  // API Limits: Cap prompt length to 32,000 characters
+  if (prompt.length > 32000) {
+    res.status(413).json({
+      code: "PROMPT_TOO_LARGE",
+      error: `Prompt exceeds maximum character limit of 32,000 characters (received ${prompt.length}).`,
+    });
+    return;
+  }
+
+  // 4. Idempotency Guard (Prevent Duplicate Submissions)
+  const idempotencyKey = req.headers["idempotency-key"] || req.headers["x-idempotency-key"] || body.idempotencyKey;
+  if (idempotencyKey) {
+    const idempResult = checkIdempotency(String(idempotencyKey).trim());
+    if (idempResult.isDuplicate) {
+      res.status(409).json({
+        code: "DUPLICATE_SUBMISSION",
+        error: "A request with this idempotency key is already processing or completed. Please wait.",
+      });
+      return;
+    }
+  }
+
+  // 5. API Limits: Windowing conversation history (Cap to last 30 messages)
+  const rawHistory = Array.isArray(body.messages) ? body.messages : [];
+  const history = rawHistory.slice(-30);
+
+  // 6. Spending Cap Check
+  const estimatedTokens = Math.ceil((prompt.length + history.reduce((acc, m) => acc + (m.content?.length || 0), 0)) / 4) + 1500;
+  const spendingResult = checkSpendingCap(userEmail, estimatedTokens);
+  if (!spendingResult.allowed) {
+    res.status(402).json({
+      code: "SPENDING_CAP_REACHED",
+      error: "Daily workspace spending cap reached for your account. Please wait until UTC midnight or upgrade your plan.",
+      capCents: spendingResult.capCents,
+      currentSpendCents: spendingResult.currentSpendCents,
+    });
     return;
   }
 
@@ -216,7 +293,6 @@ export default async function handler(req, res) {
     : normalizeBaseUrl(aiRouterRec.baseUrl || process.env.AIROUTER_BASE_URL || "");
 
   const canon = (p) => (p === "chatgpt" ? "openai" : p === "claude" ? "anthropic" : p);
-  const history = Array.isArray(body.messages) ? body.messages : [];
   const { intent, complexity } = analyzeIntent(prompt, history.length);
   const mode = String(body.mode || "auto").toLowerCase() === "manual" ? "manual" : "auto";
   const decision = selectModel(intent, complexity, mode, body.provider, body.model, (m) => {
@@ -266,17 +342,41 @@ CRITICAL FORMATTING GUIDELINES:
     { role: "user", content: prompt },
   ];
 
-  async function callUpstream(baseUrl) {
+  // Upstream call with 28s API Timeout Guard & Retries with Exponential Backoff
+  async function callUpstream(baseUrl, attempt = 1) {
     const model = resolveUpstreamModel(decision.selectedModel, baseUrl);
-    return fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${activeKey}`,
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-      },
-      body: JSON.stringify({ model, messages: msgs, stream: true }),
-    });
+    try {
+      const resp = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${activeKey}`,
+          "Content-Type": "application/json",
+          "Accept": "text/event-stream",
+          "X-Request-Id": requestId,
+        },
+        body: JSON.stringify({ model, messages: msgs, stream: true }),
+      }, 28000);
+
+      // Retry on transient 502/503/504 gateway errors up to 2 times
+      if (!resp.ok && [502, 503, 504].includes(resp.status) && attempt <= 2) {
+        logEvent("warn", `Transient upstream HTTP ${resp.status}, backing off and retrying...`, { attempt, baseUrl, model });
+        await new Promise(r => setTimeout(r, attempt * 600));
+        return callUpstream(baseUrl, attempt + 1);
+      }
+      return resp;
+    } catch (err) {
+      if (err.name === "AbortError") {
+        const timeoutErr = new Error("Upstream model gateway timed out after 28 seconds.");
+        timeoutErr.code = "UPSTREAM_TIMEOUT";
+        throw timeoutErr;
+      }
+      if (attempt <= 2) {
+        logEvent("warn", `Upstream fetch failed: ${err.message}, retrying...`, { attempt, baseUrl, model });
+        await new Promise(r => setTimeout(r, attempt * 600));
+        return callUpstream(baseUrl, attempt + 1);
+      }
+      throw err;
+    }
   }
 
   let upstreamResp;
@@ -292,15 +392,24 @@ CRITICAL FORMATTING GUIDELINES:
       }
     }
   } catch (err) {
-    res.status(502).json({ code: "PROVIDER_EXECUTION_FAILED", error: `AiRouter connection error: ${err.message}` });
+    const isTimeout = err.code === "UPSTREAM_TIMEOUT";
+    const statusCode = isTimeout ? 504 : 502;
+    logEvent("error", "Upstream execution failure", { error: err.message, code: err.code, requestId, latencyMs: Date.now() - reqStartTime });
+    res.status(statusCode).json({
+      code: isTimeout ? "GATEWAY_TIMEOUT" : "PROVIDER_EXECUTION_FAILED",
+      error: `Gateway error: ${err.message}`,
+      requestId,
+    });
     return;
   }
 
   if (!upstreamResp.ok) {
     const errText = await upstreamResp.text().catch(() => "");
+    logEvent("error", "Upstream returned non-OK response", { status: upstreamResp.status, errorText: errText.slice(0, 200), requestId });
     res.status(502).json({
       code: "PROVIDER_EXECUTION_FAILED",
       error: `Upstream HTTP ${upstreamResp.status}: ${errText.slice(0, 400)}`,
+      requestId,
     });
     return;
   }
@@ -350,6 +459,14 @@ CRITICAL FORMATTING GUIDELINES:
     res.end();
     return;
   }
+
+  logEvent("info", "Stream completed successfully", {
+    requestId,
+    model: decision.selectedModel,
+    provider: decision.selectedProvider,
+    outputLength: fullContent.length,
+    latencyMs: Date.now() - reqStartTime,
+  });
 
   res.write(`event: done\ndata: ${JSON.stringify({
     decision,
