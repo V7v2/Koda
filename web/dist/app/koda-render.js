@@ -40,6 +40,143 @@ function inrInputToPaise(raw) {
   return rupees * 100 + paise;
 }
 
+// ─── Pure Vanilla JS ZIP Archive Creator (Method 0: Store, UTF-8 flag) ─────────
+export function createZipBlob(files) {
+  const textEncoder = new TextEncoder();
+  const fileRecords = [];
+  let offset = 0;
+
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[i] = c;
+  }
+  function crc32(buf) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ buf[i]) & 0xff];
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  const parts = [];
+
+  for (const f of files) {
+    const data = typeof f.content === "string" ? textEncoder.encode(f.content) : f.content;
+    const nameBytes = textEncoder.encode(f.name);
+    const crc = crc32(data);
+    const size = data.length;
+
+    const header = new Uint8Array(30 + nameBytes.length);
+    const view = new DataView(header.buffer);
+    view.setUint32(0, 0x04034b50, true);
+    view.setUint16(4, 20, true);
+    view.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    view.setUint16(8, 0, true);      // Method: Store (0)
+    view.setUint16(10, 0, true);
+    view.setUint16(12, 0, true);
+    view.setUint32(14, crc, true);
+    view.setUint32(18, size, true);
+    view.setUint32(22, size, true);
+    view.setUint16(26, nameBytes.length, true);
+    view.setUint16(28, 0, true);
+    header.set(nameBytes, 30);
+
+    parts.push(header, data);
+    fileRecords.push({ nameBytes, crc, size, offset });
+    offset += header.length + data.length;
+  }
+
+  const centralDirStart = offset;
+  let centralDirSize = 0;
+
+  for (const r of fileRecords) {
+    const cdHeader = new Uint8Array(46 + r.nameBytes.length);
+    const view = new DataView(cdHeader.buffer);
+    view.setUint32(0, 0x02014b50, true);
+    view.setUint16(4, 20, true);
+    view.setUint16(6, 20, true);
+    view.setUint16(8, 0x0800, true); // UTF-8 filename flag
+    view.setUint16(10, 0, true);
+    view.setUint16(12, 0, true);
+    view.setUint16(14, 0, true);
+    view.setUint32(16, r.crc, true);
+    view.setUint32(20, r.size, true);
+    view.setUint32(24, r.size, true);
+    view.setUint16(28, r.nameBytes.length, true);
+    view.setUint16(30, 0, true);
+    view.setUint16(32, 0, true);
+    view.setUint16(34, 0, true);
+    view.setUint16(36, 0, true);
+    view.setUint32(38, 0, true);
+    view.setUint32(42, r.offset, true);
+    cdHeader.set(r.nameBytes, 46);
+
+    parts.push(cdHeader);
+    centralDirSize += cdHeader.length;
+  }
+
+  const eocd = new Uint8Array(22);
+  const eocdView = new DataView(eocd.buffer);
+  eocdView.setUint32(0, 0x06054b50, true);
+  eocdView.setUint16(4, 0, true);
+  eocdView.setUint16(6, 0, true);
+  eocdView.setUint16(8, fileRecords.length, true);
+  eocdView.setUint16(10, fileRecords.length, true);
+  eocdView.setUint32(12, centralDirSize, true);
+  eocdView.setUint32(16, centralDirStart, true);
+  eocdView.setUint16(20, 0, true);
+  parts.push(eocd);
+
+  return new Blob(parts, { type: "application/zip" });
+}
+
+// ─── Intelligent Filename Inferencer ─────────────────────────────────────────
+export function inferFilename(code, lang, index = 0) {
+  const rawCode = String(code || "").trim();
+  const lowerLang = String(lang || "").toLowerCase();
+
+  // 1. Look for explicit filename in first 4 lines
+  const firstLines = rawCode.split("\n").slice(0, 4).join("\n");
+  const commentMatch = firstLines.match(/(?:#|\/\/|\/\*|<!--)\s*(?:filename:?|file:?)?\s*([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)/i);
+  if (commentMatch && commentMatch[1]) {
+    const candidate = commentMatch[1].trim().split("/").pop();
+    if (candidate && candidate.includes(".")) return candidate;
+  }
+
+  // 2. Language-specific intelligent defaults
+  if (lowerLang === "python" || lowerLang === "py") {
+    if (rawCode.includes("import pygame") || rawCode.includes("pygame.")) return index === 0 ? "main.py" : `game_${index + 1}.py`;
+    if (rawCode.includes("FastAPI") || rawCode.includes("Flask")) return "app.py";
+    return index === 0 ? "main.py" : `script_${index + 1}.py`;
+  }
+  if (lowerLang === "html") return index === 0 ? "index.html" : `page_${index + 1}.html`;
+  if (lowerLang === "css") return index === 0 ? "styles.css" : `theme_${index + 1}.css`;
+  if (lowerLang === "javascript" || lowerLang === "js") return index === 0 ? "app.js" : `script_${index + 1}.js`;
+  if (lowerLang === "typescript" || lowerLang === "ts") return index === 0 ? "index.ts" : `module_${index + 1}.ts`;
+  if (lowerLang === "jsx") return index === 0 ? "App.jsx" : `Component_${index + 1}.jsx`;
+  if (lowerLang === "tsx") return index === 0 ? "App.tsx" : `Component_${index + 1}.tsx`;
+  if (lowerLang === "json") {
+    if (rawCode.includes('"name":') && rawCode.includes('"version":')) return "package.json";
+    return index === 0 ? "data.json" : `config_${index + 1}.json`;
+  }
+  if (lowerLang === "bash" || lowerLang === "sh" || lowerLang === "shell") {
+    if (rawCode.includes("pip install") || rawCode.includes("npm install")) return "setup.sh";
+    return index === 0 ? "run.sh" : `script_${index + 1}.sh`;
+  }
+  if (lowerLang === "sql") return "schema.sql";
+  if (lowerLang === "go" || lowerLang === "golang") return "main.go";
+  if (lowerLang === "rust" || lowerLang === "rs") return "main.rs";
+  if (lowerLang === "c") return "main.c";
+  if (lowerLang === "cpp" || lowerLang === "c++") return "main.cpp";
+  if (lowerLang === "java") return "Main.java";
+  if (lowerLang === "svg" || lowerLang === "xml") return index === 0 ? "graphic.svg" : `asset_${index + 1}.svg`;
+  if (lowerLang === "markdown" || lowerLang === "md") return "README.md";
+  if (lowerLang === "yaml" || lowerLang === "yml") return "config.yaml";
+  if (lowerLang === "dockerfile") return "Dockerfile";
+
+  return `file_${index + 1}.txt`;
+}
+
 // ─── Safe Markdown Renderer ───────────────────────────────────────────────────
 export function renderMarkdownSafe(text) {
   if (!text) return "";
@@ -78,9 +215,12 @@ export function renderMarkdownSafe(text) {
   const codeBlocks = [];
   s = s.replace(/```([a-zA-Z0-9_\-\+]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
     const idx = codeBlocks.length;
+    const cleanCode = code.replace(/^\n+|\n+$/g, "");
+    const filename = inferFilename(cleanCode, lang, idx);
     codeBlocks.push({
       lang: (lang || "").trim(),
-      code: code.replace(/^\n+|\n+$/g, "")
+      code: cleanCode,
+      filename: filename
     });
     return `@@KODA_CODE_BLOCK_${idx}@@`;
   });
@@ -212,10 +352,11 @@ export function renderMarkdownSafe(text) {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:inherit;background:transparent;padding:0 2px;">${inlineCodes[idx]}</code>`;
   });
 
-  // 12. Restore code blocks with SVG detection and dedicated Visual Graphic tab
+  // 12. Restore code blocks with SVG detection, filename labeling, and direct download buttons
   s = s.replace(/@@KODA_CODE_BLOCK_(\d+)@@/g, (_, idx) => {
     const item = codeBlocks[idx];
     const lang = (item.lang || "code").toLowerCase();
+    const filename = item.filename || "file.txt";
     const isSvg = (lang === "svg" || lang === "xml" || lang === "html") && (item.code.includes("&lt;svg") || item.code.includes("<svg"));
 
     if (isSvg) {
@@ -232,8 +373,8 @@ export function renderMarkdownSafe(text) {
           .replace(/\bon\w+\s*=\s*(['"]).*?\1/gi, "");
 
         return `
-        <div class="code-wrapper is-graphic-card" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.12);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
-          <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);">
+        <div class="code-wrapper is-graphic-card" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.12);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
+          <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap;gap:8px;">
             <div style="display:inline-flex;align-items:center;gap:6px;">
               <button type="button" class="btn-view-tab is-active" data-action="toggle-code-view" data-view="preview" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
@@ -244,10 +385,16 @@ export function renderMarkdownSafe(text) {
                 <span>Code (${esc(lang)})</span>
               </button>
             </div>
-            <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-              <span>Copy code</span>
-            </button>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Download ${esc(filename)}</span>
+              </button>
+              <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                <span>Copy code</span>
+              </button>
+            </div>
           </div>
           <div class="code-preview-pane" style="display:flex;justify-content:center;align-items:center;padding:24px;background:radial-gradient(circle at center, rgba(255,255,255,0.05) 0%, rgba(13,13,17,0.98) 100%);min-height:260px;overflow:hidden;">
             <div style="max-width:100%;max-height:480px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
@@ -262,13 +409,25 @@ export function renderMarkdownSafe(text) {
     }
 
     return `
-    <div class="code-wrapper" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.3);">
-      <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);">
-        <span style="font-size:11px;font-family:var(--font-mono);font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">${esc(lang)}</span>
-        <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-          <span>Copy code</span>
-        </button>
+    <div class="code-wrapper" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.3);">
+      <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap;gap:8px;">
+        <div style="display:inline-flex;align-items:center;gap:8px;">
+          <span style="font-size:11px;font-family:var(--font-mono);font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">${esc(lang)}</span>
+          <span style="font-size:11.5px;font-weight:600;color:#f1f5f9;display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,0.06);padding:2px 7px;border-radius:4px;border:1px solid rgba(255,255,255,0.1);">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>${esc(filename)}</span>
+          </span>
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:6px;">
+          <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download ${esc(filename)}</span>
+          </button>
+          <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            <span>Copy code</span>
+          </button>
+        </div>
       </div>
       <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
     </div>`;
@@ -298,6 +457,45 @@ export function renderMarkdownSafe(text) {
       </div>
     </div>`;
   });
+
+  // 14. If code files were produced, prepend the Plug & Play Project Files Hub
+  if (codeBlocks.length >= 1) {
+    const bundleBanner = `
+    <div class="koda-project-bundle-card" style="margin:8px 0 16px 0;padding:12px 16px;background:linear-gradient(135deg, rgba(255,85,0,0.09) 0%, rgba(20,20,26,0.96) 100%);border:1px solid rgba(255,85,0,0.32);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.4);">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:34px;height:34px;border-radius:8px;background:rgba(255,85,0,0.15);border:1px solid rgba(255,85,0,0.4);display:flex;align-items:center;justify-content:center;color:#ff5500;flex-shrink:0;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px;">
+              <span>Plug & Play Project Files</span>
+              <span style="font-size:9.5px;padding:2px 6px;border-radius:4px;background:#ff550024;color:#ff8844;font-weight:600;border:1px solid #ff550040;">Ready to Run</span>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
+              ${codeBlocks.length} generated file${codeBlocks.length > 1 ? 's' : ''} · Download individual files or the complete project folder (.zip)
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn-download-bundle" data-action="download-all-zip" style="display:inline-flex;align-items:center;gap:7px;background:#ff5500;color:#fff;border:none;font-size:11.5px;font-weight:600;cursor:pointer;padding:6px 14px;border-radius:6px;box-shadow:0 2px 10px rgba(255,85,0,0.35);transition:all 0.15s ease;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download Project (.zip)</span>
+          </button>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
+        ${codeBlocks.map((b, i) => `
+          <button type="button" class="bundle-file-pill" data-action="download-code-file" data-file-index="${i}" data-filename="${esc(b.filename)}" title="Click to download ${esc(b.filename)}" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;padding:4px 9px;border-radius:5px;cursor:pointer;transition:all 0.15s ease;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>${esc(b.filename)}</span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.6;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+        `).join('')}
+      </div>
+    </div>`;
+    s = bundleBanner + s;
+  }
 
   return s;
 }
@@ -3004,6 +3202,98 @@ function handleClick(e) {
       if (m?.content) {
         navigator.clipboard?.writeText(m.content).catch(() => {});
         showToast("Copied to clipboard", "ok", 1500);
+      }
+      break;
+    }
+    case "download-code-file": {
+      const btn = e.target.closest("[data-action='download-code-file']");
+      const filename = btn?.getAttribute("data-filename") || "script.txt";
+      let text = "";
+
+      const wrapper = btn?.closest(".code-wrapper");
+      if (wrapper) {
+        const codeEl = wrapper.querySelector("code");
+        text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+      } else {
+        const fileIdx = btn?.getAttribute("data-file-index");
+        const container = btn?.closest(".message-card") || document.getElementById("koda-feed") || document.body;
+        const allWrappers = container.querySelectorAll(".code-wrapper");
+        if (fileIdx !== null && allWrappers[fileIdx]) {
+          const codeEl = allWrappers[fileIdx].querySelector("code");
+          text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+        } else {
+          const match = container.querySelector(`.code-wrapper[data-filename="${filename}"]`);
+          if (match) {
+            const codeEl = match.querySelector("code");
+            text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+          }
+        }
+      }
+
+      if (text) {
+        const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        showToast(`Downloaded ${filename}`, "ok", 2000);
+      } else {
+        showToast("File content unavailable", "err", 2000);
+      }
+      break;
+    }
+    case "download-all-zip": {
+      const btn = e.target.closest("[data-action='download-all-zip']");
+      const container = btn?.closest(".message-card") || document.getElementById("koda-feed") || document.body;
+      const allWrappers = container.querySelectorAll(".code-wrapper");
+
+      if (allWrappers.length === 0) {
+        showToast("No code files found to package", "err", 2000);
+        break;
+      }
+
+      const files = [];
+      const usedNames = new Set();
+
+      allWrappers.forEach((wrap, i) => {
+        let name = wrap.getAttribute("data-filename") || `file_${i + 1}.txt`;
+        if (usedNames.has(name)) {
+          const parts = name.split(".");
+          const ext = parts.length > 1 ? "." + parts.pop() : "";
+          name = `${parts.join(".")}_${i + 1}${ext}`;
+        }
+        usedNames.add(name);
+
+        const codeEl = wrap.querySelector("code");
+        const text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+        if (text) {
+          files.push({ name, content: text });
+        }
+      });
+
+      if (files.length === 0) {
+        showToast("No code files available to download", "err", 2000);
+        break;
+      }
+
+      try {
+        const zipBlob = createZipBlob(files);
+        const url = URL.createObjectURL(zipBlob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "koda-project.zip";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        showToast(`Downloaded koda-project.zip (${files.length} file${files.length > 1 ? 's' : ''})`, "ok", 3000);
+      } catch (err) {
+        console.error("ZIP creation error:", err);
+        showToast("Failed to create ZIP package", "err", 2500);
       }
       break;
     }

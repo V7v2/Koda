@@ -277,7 +277,9 @@ Your Objective: Break down multi-step logic, state machines, algorithmic complex
   }
   if (stage.intent === "coding") {
     return `${baseRules}\n\nYour Role: You are OpenAI GPT-4.1 (Lead Software Engineer & Code Implementation Specialist).
-Your Objective: Synthesize all prior research, UI designs, and media assets into complete, production-ready, working code. Provide fully written functions, components, scripts, or complete application files with no placeholders.`;
+Your Objective: Synthesize all prior research, UI designs, and media assets into complete, production-ready, working code. Provide fully written functions, components, scripts, or complete application files with no placeholders.
+CRITICAL FOR CODE GENERATION:
+Always format every file inside proper Markdown code blocks with the language tag (e.g. \`\`\`python, \`\`\`html, \`\`\`javascript). On the very first line of each code block, ALWAYS include a comment with the file's exact name (e.g. # filename: main.py, <!-- filename: index.html -->, // filename: app.js, # filename: requirements.txt) so Koda can package them into plug-and-play downloadable files and project bundles for the user!`;
   }
 
   return baseRules;
@@ -606,7 +608,8 @@ Specialized routing rules:
 - Media / Photos / Videos / General -> Gemini (gemini-3.5-flash)
 
 CRITICAL FORMATTING GUIDELINES:
-1. CODE: Always format programming code inside proper Markdown code blocks with the language tag (e.g. \`\`\`python, \`\`\`javascript, \`\`\`html) so the user gets a dedicated code box with a one-click copy button. Never use triple single-quotes (''') or unclosed blocks.
+1. CODE & PROJECT GENERATION: Always format programming code inside proper Markdown code blocks with the language tag (e.g. \`\`\`python, \`\`\`javascript, \`\`\`html) so the user gets a dedicated code box with a one-click copy button and download button. Never use triple single-quotes (''') or unclosed blocks.
+   On the very first line of each code block, ALWAYS include a comment with the exact filename (e.g. # filename: main.py, <!-- filename: index.html -->, // filename: app.js, # filename: requirements.txt). Provide all necessary files so the project is 100% plug-and-play!
 2. IMAGE & PHOTO GENERATION: When the user asks you to generate, create, make, or draw a picture, photo, image, portrait, scenery, wallpaper, or visual art:
    YOU MUST ALWAYS embed a high-resolution visual photo using Pollinations AI in Markdown:
    ![Descriptive Title](https://image.pollinations.ai/prompt/{URL_ENCODED_DETAILED_PROMPT}?width=1024&height=1024&nologo=true)
