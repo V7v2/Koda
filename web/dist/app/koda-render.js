@@ -679,11 +679,15 @@ function renderAssistantHeader(m) {
   const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
   const prov = (m.providerId || "").toLowerCase();
   const mod = (m.modelId || "").toLowerCase();
+  const isPipeline = (m.routingMode || "").toLowerCase() === "pipeline" || prov === "pipeline" || mod.includes("pipeline");
 
   let badgeColor = "#3b82f6";
   let badgeLabel = "Koda";
 
-  if (prov === "perplexity" || mod.includes("sonar")) {
+  if (isPipeline) {
+    badgeColor = "#ec4899";
+    badgeLabel = "Multi-Model Pipeline";
+  } else if (prov === "perplexity" || mod.includes("sonar")) {
     badgeColor = "#22d3ee";
     badgeLabel = "Perplexity · Sonar Pro";
   } else if (prov === "claude" || mod.includes("claude") || mod.includes("haiku")) {
@@ -702,7 +706,7 @@ function renderAssistantHeader(m) {
     badgeLabel = m.providerId.toUpperCase();
   }
 
-  const isAuto = (m.routingMode || "").toLowerCase() === "auto" || !m.routingMode;
+  const isAuto = !isPipeline && ((m.routingMode || "").toLowerCase() === "auto" || !m.routingMode);
 
   return `
   <div class="message-card__head" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
@@ -712,7 +716,7 @@ function renderAssistantHeader(m) {
         <span style="width:6px;height:6px;border-radius:50%;background:${badgeColor};box-shadow:0 0 6px ${badgeColor};display:inline-block;"></span>
         ${esc(badgeLabel)}
       </span>
-      ${isAuto ? `<span style="font-size:10px;color:var(--text-muted);opacity:0.8;text-transform:uppercase;letter-spacing:0.04em;">Auto Routed</span>` : ""}
+      ${isPipeline ? `<span style="font-size:10px;color:#f472b6;font-weight:600;opacity:0.9;text-transform:uppercase;letter-spacing:0.04em;">Full Pipeline</span>` : (isAuto ? `<span style="font-size:10px;color:var(--text-muted);opacity:0.8;text-transform:uppercase;letter-spacing:0.04em;">Auto Routed</span>` : "")}
     </div>
     ${timeStr ? `<span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(timeStr)}</span>` : ""}
   </div>`;

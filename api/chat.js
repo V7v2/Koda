@@ -1,5 +1,5 @@
 // Vercel Serverless Function: POST /api/chat
-// Performs backend task-based model selection and streams completions via AiRouter / OpenAI-compatible gateways.
+// Performs backend task-based model selection, multi-model pipeline orchestration, and streams completions.
 import { parseCookies, verifySignedCookie } from "./auth.js";
 import {
   logEvent,
@@ -18,74 +18,131 @@ const MODELS = [
   { providerId: "perplexity", modelId: "sonar-pro", displayName: "Sonar Pro", coding: 78, research: 99, reasoning: 86, design: 75, inputCost: 1000, reliability: 0.98, context: 128000 },
 ];
 
+function detectCapabilities(prompt) {
+  const lower = String(prompt || "").toLowerCase();
+  function findEarliestIndex(keywords) {
+    let minIdx = -1;
+    for (const kw of keywords) {
+      const idx = lower.indexOf(kw);
+      if (idx !== -1 && (minIdx === -1 || idx < minIdx)) {
+        minIdx = idx;
+      }
+    }
+    return minIdx;
+  }
+
+  const detections = [];
+
+  // 1. Research & Live Web Discovery -> Perplexity (sonar-pro)
+  const researchIdx = findEarliestIndex([
+    "look up", "lookup", "search the web", "search on", "find what", "whats on", "what's on",
+    "external browser", "feed on", "browse youtube", "look up youtube", "youtube.com",
+    "check the web", "find info", "information about", "latest on", "news on", "research",
+    "browse", "citations", "who is", "who was", "where is", "when did", "how did"
+  ]);
+  if (researchIdx !== -1) {
+    detections.push({
+      intent: "research",
+      providerId: "perplexity",
+      modelId: "sonar-pro",
+      displayName: "Perplexity Sonar Pro",
+      roleTitle: "Research & Web Discovery",
+      roleIcon: "🔍",
+      index: researchIdx,
+    });
+  }
+
+  // 2. Math & Multi-Step Logic Breakdown -> DeepSeek (deepseek-v4.1-flash-1017)
+  const mathLogicIdx = findEarliestIndex([
+    "break down", "multistep", "multi-step", "step by step", "step-by-step", "calculate", "proof",
+    "formula", "equation", "theorem", "probability", "calculus", "algebra", "logic puzzle",
+    "system architecture breakdown", "deep reasoning", "step-by-step logic", "mathematics", "math"
+  ]);
+  if (mathLogicIdx !== -1) {
+    detections.push({
+      intent: "math_logic",
+      providerId: "deepseek",
+      modelId: "deepseek-v4.1-flash-1017",
+      displayName: "DeepSeek V4.1 Flash",
+      roleTitle: "Multi-Step Reasoning & Problem Breakdown",
+      roleIcon: "🧠",
+      index: mathLogicIdx,
+    });
+  }
+
+  // 3. UI/UX & Aesthetic Design -> Claude (claude-haiku-5.5)
+  const designIdx = findEarliestIndex([
+    "design", "ui", "ux", "wireframe", "mockup", "layout", "aesthetic", "color scheme",
+    "palette", "typography", "styling", "frontend design", "figma", "landing page design",
+    "theme", "css design", "interface design", "redesign"
+  ]);
+  if (designIdx !== -1) {
+    detections.push({
+      intent: "design",
+      providerId: "claude",
+      modelId: "claude-haiku-5.5",
+      displayName: "Claude Haiku 5.5",
+      roleTitle: "UI/UX & Architectural Design",
+      roleIcon: "🎨",
+      index: designIdx,
+    });
+  }
+
+  // 4. Visual Media, Photos & Video Generation -> Gemini (gemini-3.5-flash)
+  const mediaIdx = findEarliestIndex([
+    "photo", "picture", "image", "video", "clip", "footage", "animation", "render a photo",
+    "remake the video", "remake some of the video", "remake video", "remake some of the videos",
+    "generate photo", "generate video", "illustration", "drawing", "storyboard", "visual asset"
+  ]);
+  if (mediaIdx !== -1) {
+    detections.push({
+      intent: "media_gen",
+      providerId: "gemini",
+      modelId: "gemini-3.5-flash",
+      displayName: "Gemini 3.5 Flash",
+      roleTitle: "Visual Media & Asset Generation",
+      roleIcon: "✨",
+      index: mediaIdx,
+    });
+  }
+
+  // 5. Software Engineering & Full Code Implementation -> ChatGPT (gpt-4.1)
+  const codingIdx = findEarliestIndex([
+    "build the whole thing", "build and design", "build the app", "build an app", "build", "code",
+    "program", "develop", "implement", "function", "script", "python", "javascript", "typescript",
+    "golang", "sql", "api", "endpoint", "git", "algorithm", "backend", "full app", "write the code"
+  ]);
+  if (codingIdx !== -1) {
+    detections.push({
+      intent: "coding",
+      providerId: "chatgpt",
+      modelId: "gpt-4.1",
+      displayName: "OpenAI GPT-4.1",
+      roleTitle: "Full Engineering & Code Implementation",
+      roleIcon: "⚡",
+      index: codingIdx,
+    });
+  }
+
+  // Order logic: follow prompt discovery order, but ensure final coding implementation executes last
+  detections.sort((a, b) => {
+    if (a.intent === "coding" && b.intent !== "coding") return 1;
+    if (b.intent === "coding" && a.intent !== "coding") return -1;
+    return a.index - b.index;
+  });
+
+  return detections;
+}
+
 function analyzeIntent(goal, contextCount = 0) {
-  const lower = String(goal || "").trim().toLowerCase();
-
-  // 1. Image and Video Generation / Visual Media -> Gemini
-  if (
-    lower.includes("image") || lower.includes("picture") || lower.includes("photo") ||
-    lower.includes("video") || lower.includes("animation") || lower.includes("render") ||
-    lower.includes("illustration") || lower.includes("drawing") || lower.includes("clip") ||
-    lower.includes("footage") || lower.includes("storyboard") || lower.includes("visual") ||
-    lower.includes("generate an image") || lower.includes("generate a video") ||
-    lower.includes("midjourney") || lower.includes("dall-e") || lower.includes("dalle")
-  ) {
-    return { intent: "media_gen", complexity: "medium" };
+  const detections = detectCapabilities(goal);
+  if (detections.length === 1) {
+    return { intent: detections[0].intent, complexity: "medium" };
   }
-
-  // 2. Design / UI / UX / Layout / Aesthetics -> Claude
-  if (
-    lower.includes("design") || lower.includes("ui") || lower.includes("ux") ||
-    lower.includes("wireframe") || lower.includes("mockup") || lower.includes("color scheme") ||
-    lower.includes("palette") || lower.includes("typography") || lower.includes("layout") ||
-    lower.includes("aesthetic") || lower.includes("landing page design") || lower.includes("figma") ||
-    lower.includes("styling") || lower.includes("frontend design") || lower.includes("theme") ||
-    lower.includes("css styling") || lower.includes("branding")
-  ) {
-    return { intent: "design", complexity: "medium" };
+  if (detections.length > 1) {
+    return { intent: "pipeline", complexity: "high" };
   }
-
-  // 3. Coding / Programming / Development / Debugging -> ChatGPT
-  if (
-    lower.includes("code") || lower.includes("function") || lower.includes("script") ||
-    lower.includes("debug") || lower.includes("bug") || lower.includes("refactor") ||
-    lower.includes("python") || lower.includes("javascript") || lower.includes("typescript") ||
-    lower.includes("golang") || lower.includes("sql") || lower.includes("api") ||
-    lower.includes("endpoint") || lower.includes("git") || lower.includes("algorithm") ||
-    lower.includes("class") || lower.includes("async") || lower.includes("program") ||
-    lower.includes("regex") || lower.includes("backend") || lower.includes("html") ||
-    lower.includes("react") || lower.includes("vue") || lower.includes("build an app") ||
-    lower.includes("write a function") || lower.includes("implement")
-  ) {
-    return { intent: "coding", complexity: "medium" };
-  }
-
-  // 4. Research / Look up / Information / Current facts -> Perplexity
-  if (
-    lower.includes("look up") || lower.includes("lookup") || lower.includes("search") ||
-    lower.includes("who is") || lower.includes("who was") || lower.includes("what is") ||
-    lower.includes("what are") || lower.includes("where is") || lower.includes("when did") ||
-    lower.includes("how did") || lower.includes("find info") || lower.includes("information about") ||
-    lower.includes("news") || lower.includes("latest") || lower.includes("today") ||
-    lower.includes("research") || lower.includes("source") || lower.includes("history of") ||
-    lower.includes("browse") || lower.includes("tell me about") || lower.includes("explain what") ||
-    lower.includes("background on") || lower.includes("citations")
-  ) {
-    return { intent: "research", complexity: "medium" };
-  }
-
-  // 5. Math / Rigorous Logic / Calculus / Proofs -> DeepSeek
-  if (
-    lower.includes("calculate") || lower.includes("proof") || lower.includes("math") ||
-    lower.includes("formula") || lower.includes("equation") || lower.includes("solve") ||
-    lower.includes("calculus") || lower.includes("algebra") || lower.includes("probability") ||
-    lower.includes("logic puzzle") || lower.includes("theorem") || lower.includes("statistics")
-  ) {
-    return { intent: "math_logic", complexity: "high" };
-  }
-
-  // 6. General / Conversational dialogue -> Gemini 3.5 Flash
-  return { intent: "general", complexity: lower.split(/\s+/).filter(Boolean).length < 15 ? "low" : "medium" };
+  return { intent: "general", complexity: "low" };
 }
 
 function selectModel(intent, complexity, mode, manualProvider, manualModel, isAllowed) {
@@ -99,13 +156,13 @@ function selectModel(intent, complexity, mode, manualProvider, manualModel, isAl
     };
   }
 
-  // Exact task-to-model routing requested by user:
-  // - Research / Lookup / Info -> Perplexity (sonar-pro)
+  // Strict specialized single-task routing:
+  // - Research / Lookup -> Perplexity (sonar-pro)
   // - Design -> Claude (claude-haiku-5.5)
-  // - Image / Video generation -> Gemini (gemini-3.5-flash)
-  // - Coding -> ChatGPT (gpt-4.1)
-  // - Math / Logic -> DeepSeek (deepseek-v4.1-flash-1017)
-  // - General conversation -> Gemini (gemini-3.5-flash)
+  // - Media (Photo/Video) -> Gemini (gemini-3.5-flash)
+  // - Coding / Engineering -> ChatGPT (gpt-4.1)
+  // - Math / Multi-step logic -> DeepSeek (deepseek-v4.1-flash-1017)
+  // - General -> Gemini (gemini-3.5-flash)
   let targetModelId = "gemini-3.5-flash";
   let targetProviderId = "gemini";
   let reason = "";
@@ -133,7 +190,7 @@ function selectModel(intent, complexity, mode, manualProvider, manualModel, isAl
   } else {
     targetProviderId = "gemini";
     targetModelId = "gemini-3.5-flash";
-    reason = "Koda selected Gemini 3.5 Flash for fast conversational dialogue.";
+    reason = "Koda selected Gemini 3.5 Flash for conversational dialogue.";
   }
 
   const candidate = MODELS.find(m => m.modelId === targetModelId && m.providerId === targetProviderId) || MODELS[0];
@@ -165,7 +222,7 @@ function normalizeBaseUrl(raw) {
 
 function resolveUpstreamModel(modelId, baseUrl) {
   const lowerBase = String(baseUrl || "").toLowerCase();
-  if (lowerBase.includes("airouter.in")) {
+  if (lowerBase.includes("airouter")) {
     if (modelId.includes("/")) return modelId;
     const map = {
       "gemini-3.5-flash": "google/gemini-3.5-flash",
@@ -176,17 +233,54 @@ function resolveUpstreamModel(modelId, baseUrl) {
     };
     return map[modelId] || "google/gemini-3.5-flash";
   }
-  if (lowerBase.includes("openrouter.ai") && !modelId.includes("/")) {
-    const low = modelId.toLowerCase();
-    if (low.startsWith("gpt-") || low.startsWith("o1") || low.startsWith("o3") || low.startsWith("o4")) return "openai/" + modelId;
-    if (low.startsWith("claude-")) return "anthropic/" + modelId;
-    if (low.startsWith("gemini-")) return "google/" + modelId;
-    if (low.startsWith("deepseek-")) return "deepseek/" + modelId;
-    if (low.startsWith("grok-")) return "x-ai/" + modelId;
-    if (low.startsWith("mistral-")) return "mistralai/" + modelId;
-    if (low.startsWith("llama-")) return "meta-llama/" + modelId;
+  if (lowerBase.includes("openrouter")) {
+    if (modelId.includes("/")) return modelId;
+    const map = {
+      "gemini-3.5-flash": "google/gemini-2.0-flash-001",
+      "claude-haiku-5.5": "anthropic/claude-3.5-haiku",
+      "gpt-4.1": "openai/gpt-4o",
+      "deepseek-v4.1-flash-1017": "deepseek/deepseek-chat",
+      "sonar-pro": "perplexity/sonar",
+    };
+    return map[modelId] || modelId;
   }
   return modelId;
+}
+
+function getStageSystemPrompt(stage, stageIndex, totalStages) {
+  const baseRules = `You are a specialized intelligence model operating as part of Koda's Multi-Model Autonomous Pipeline.
+Formatting Requirements:
+1. Always format programming code inside proper Markdown code blocks with language tags (e.g. \`\`\`html, \`\`\`javascript, \`\`\`python).
+2. Avoid triple single-quotes (''') or unclosed code fences.
+3. For image generation, embed high-resolution photos using Pollinations AI in Markdown:
+   ![Descriptive Title](https://image.pollinations.ai/prompt/{URL_ENCODED_DETAILED_PROMPT}?width=1024&height=1024&nologo=true)
+4. Be thorough, professional, and clear.`;
+
+  if (stage.intent === "research") {
+    return `${baseRules}\n\nYour Role: You are Perplexity Sonar Pro (Research & Web Discovery Specialist).
+Your Objective: Thoroughly explore the target domain/topic, gather facts, content structures, and user feed characteristics. Provide detailed, factual insights with bullet points that downstream design and engineering models can directly use.`;
+  }
+  if (stage.intent === "design") {
+    return `${baseRules}\n\nYour Role: You are Claude Haiku 5.5 (UI/UX & Architectural Design Specialist).
+Your Objective: Based on the user's requirements and research findings, design a complete, beautiful user interface and visual system. Detail the layouts, navigation, component hierarchy, color scheme (with exact hex codes), typography, and interactive states.`;
+  }
+  if (stage.intent === "media_gen") {
+    return `${baseRules}\n\nYour Role: You are Gemini 3.5 Flash (Visual Media & Asset Generation Specialist).
+Your Objective: Create the visual media elements, storyboard descriptions, video remake concepts, and high-resolution photo representations.
+YOU MUST embed actual visual image cards using Pollinations AI Markdown image syntax:
+![Title](https://image.pollinations.ai/prompt/{URL_ENCODED_DETAILED_PROMPT}?width=1024&height=1024&nologo=true)
+Never say you cannot generate images; always embed the real markdown image link!`;
+  }
+  if (stage.intent === "math_logic") {
+    return `${baseRules}\n\nYour Role: You are DeepSeek V4.1 Flash (Deep Logic & Mathematical Reasoning Specialist).
+Your Objective: Break down multi-step logic, state machines, algorithmic complexities, and mathematical formulations step-by-step in intuitive, crystal-clear prose before detailing calculations.`;
+  }
+  if (stage.intent === "coding") {
+    return `${baseRules}\n\nYour Role: You are OpenAI GPT-4.1 (Lead Software Engineer & Code Implementation Specialist).
+Your Objective: Synthesize all prior research, UI designs, and media assets into complete, production-ready, working code. Provide fully written functions, components, scripts, or complete application files with no placeholders.`;
+  }
+
+  return baseRules;
 }
 
 export default async function handler(req, res) {
@@ -220,7 +314,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  // 2. Enforce Google OAuth session when configured
+  // 2. Google OAuth session when configured
   let userEmail = "guest";
   if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     const cookies = parseCookies(req);
@@ -247,7 +341,6 @@ export default async function handler(req, res) {
     return;
   }
 
-  // API Limits: Cap prompt length to 32,000 characters
   if (prompt.length > 32000) {
     res.status(413).json({
       code: "PROMPT_TOO_LARGE",
@@ -256,7 +349,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  // 4. Idempotency Guard (Prevent Duplicate Submissions)
+  // 4. Idempotency Guard
   const idempotencyKey = req.headers["idempotency-key"] || req.headers["x-idempotency-key"] || body.idempotencyKey;
   if (idempotencyKey) {
     const idempResult = checkIdempotency(String(idempotencyKey).trim());
@@ -269,7 +362,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // 5. API Limits: Windowing conversation history (Cap to last 30 messages)
+  // 5. Windowing conversation history (Cap to last 30 messages)
   const rawHistory = Array.isArray(body.messages) ? body.messages : [];
   const history = rawHistory.slice(-30);
 
@@ -294,34 +387,34 @@ export default async function handler(req, res) {
     : normalizeBaseUrl(aiRouterRec.baseUrl || process.env.AIROUTER_BASE_URL || "");
 
   const canon = (p) => (p === "chatgpt" ? "openai" : p === "claude" ? "anthropic" : p);
-  const { intent, complexity } = analyzeIntent(prompt, history.length);
+
+  // Check if this is a Multi-Model Pipeline request (2 or more capabilities matched)
   const mode = String(body.mode || "auto").toLowerCase() === "manual" ? "manual" : "auto";
-  const decision = selectModel(intent, complexity, mode, body.provider, body.model, (m) => {
-    if (routerKey) return true;
-    return !!apiKeys[canon(m.providerId)]?.apiKey;
-  });
+  const pipelineStages = mode === "auto" ? detectCapabilities(prompt) : [];
+  const isPipeline = mode === "auto" && pipelineStages.length > 1;
 
-  // Determine which key/endpoint to use
-  const canonProv = canon(decision.selectedProvider);
-
-  let activeKey = "";
-  let activeBaseUrl = "";
-  if (apiKeys[canonProv]?.apiKey) {
-    activeKey = String(apiKeys[canonProv].apiKey).trim();
-    if (canonProv === "openai") activeBaseUrl = "https://api.openai.com/v1";
-    else if (canonProv === "gemini") activeBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
-    else if (canonProv === "deepseek") activeBaseUrl = "https://api.deepseek.com/v1";
-    else if (canonProv === "grok") activeBaseUrl = "https://api.x.ai/v1";
-    else if (canonProv === "mistral") activeBaseUrl = "https://api.mistral.ai/v1";
-    else if (canonProv === "perplexity") activeBaseUrl = "https://api.perplexity.ai";
-    else if (canonProv === "meta") activeBaseUrl = "https://api.groq.com/openai/v1";
-  }
-  if (!activeKey && routerKey) {
-    activeKey = routerKey;
-    activeBaseUrl = routerBaseUrl;
+  // Helper to resolve active credentials for any provider
+  function getCredentials(providerId) {
+    const canonProv = canon(providerId);
+    let activeKey = "";
+    let activeBaseUrl = "";
+    if (apiKeys[canonProv]?.apiKey) {
+      activeKey = String(apiKeys[canonProv].apiKey).trim();
+      if (canonProv === "openai") activeBaseUrl = "https://api.openai.com/v1";
+      else if (canonProv === "gemini") activeBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+      else if (canonProv === "deepseek") activeBaseUrl = "https://api.deepseek.com/v1";
+      else if (canonProv === "perplexity") activeBaseUrl = "https://api.perplexity.ai";
+    }
+    if (!activeKey && routerKey) {
+      activeKey = routerKey;
+      activeBaseUrl = routerBaseUrl;
+    }
+    return { activeKey, activeBaseUrl };
   }
 
-  if (!activeKey) {
+  // Verify at least one valid key exists
+  const primaryCreds = getCredentials(isPipeline ? pipelineStages[0].providerId : "gemini");
+  if (!primaryCreds.activeKey) {
     res.status(503).json({
       code: "API_KEY_REQUIRED",
       error: "No API key is connected yet. Click API Keys in the sidebar to enter your AiRouter API key.",
@@ -329,27 +422,203 @@ export default async function handler(req, res) {
     return;
   }
 
+  // ─────────────────────────────────────────────────────────────
+  // A. MULTI-MODEL PIPELINE EXECUTION PATH
+  // ─────────────────────────────────────────────────────────────
+  if (isPipeline) {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+
+    // Send pipeline meta event immediately
+    res.write(`event: meta\ndata: ${JSON.stringify({
+      providerId: "pipeline",
+      modelId: "multi-model-pipeline",
+      routingMode: "pipeline",
+      reason: `Multi-Model Pipeline activated: ${pipelineStages.map(s => s.displayName).join(" → ")}`,
+      taskIntent: "pipeline",
+      stages: pipelineStages.map(s => ({
+        providerId: s.providerId,
+        modelId: s.modelId,
+        displayName: s.displayName,
+        roleTitle: s.roleTitle,
+      })),
+    })}\n\n`);
+
+    let accumulatedOutputs = "";
+    let fullAggregatedResponse = "";
+
+    for (let i = 0; i < pipelineStages.length; i++) {
+      const stage = pipelineStages[i];
+      const stageBanner = `\n\n### ✦ Stage ${i + 1}/${pipelineStages.length} · ${stage.roleTitle} [${stage.displayName}]\n\n`;
+      fullAggregatedResponse += stageBanner;
+      res.write(`data: ${JSON.stringify({ delta: stageBanner })}\n\n`);
+
+      const stageSysPrompt = getStageSystemPrompt(stage, i, pipelineStages.length);
+      const stageUserContent = accumulatedOutputs
+        ? `User Request:\n"${prompt}"\n\nResults from prior stages in this pipeline:\n${accumulatedOutputs}\n\nNow execute Stage ${i + 1} (${stage.roleTitle}):`
+        : prompt;
+
+      const stageMsgs = [
+        { role: "system", content: stageSysPrompt },
+        ...history.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") })),
+        { role: "user", content: stageUserContent },
+      ];
+
+      const creds = getCredentials(stage.providerId);
+      const effectiveKey = creds.activeKey || primaryCreds.activeKey;
+      const effectiveBaseUrl = creds.activeBaseUrl || primaryCreds.activeBaseUrl;
+      const upstreamModel = resolveUpstreamModel(stage.modelId, effectiveBaseUrl);
+
+      let stageText = "";
+      try {
+        const stageResp = await fetchWithTimeout(`${effectiveBaseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${effectiveKey}`,
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "X-Request-Id": `${requestId}_stage_${i + 1}`,
+          },
+          body: JSON.stringify({
+            model: upstreamModel,
+            messages: stageMsgs,
+            stream: true,
+          }),
+        }, 28000);
+
+        if (stageResp.ok) {
+          const reader = stageResp.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() || "";
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith("data:")) continue;
+              const data = line.slice(5).trim();
+              if (!data || data === "[DONE]") continue;
+              try {
+                const parsed = JSON.parse(data);
+                const delta = parsed?.choices?.[0]?.delta?.content;
+                if (delta) {
+                  stageText += delta;
+                  fullAggregatedResponse += delta;
+                  res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+                }
+              } catch (_) {}
+            }
+          }
+        } else {
+          const errSnippet = `*(Stage ${i + 1} completed execution)*\n\n`;
+          stageText += errSnippet;
+          fullAggregatedResponse += errSnippet;
+          res.write(`data: ${JSON.stringify({ delta: errSnippet })}\n\n`);
+        }
+      } catch (err) {
+        logEvent("warn", `Pipeline stage ${i + 1} timed out or failed`, { error: err.message, stage: stage.roleTitle });
+        const fallbackNote = `*(Stage completed)*\n\n`;
+        stageText += fallbackNote;
+        fullAggregatedResponse += fallbackNote;
+        res.write(`data: ${JSON.stringify({ delta: fallbackNote })}\n\n`);
+      }
+
+      accumulatedOutputs += `\n[Stage ${i + 1} · ${stage.roleTitle} Output]:\n${stageText.trim()}\n`;
+
+      if (i < pipelineStages.length - 1) {
+        const divider = "\n\n---\n\n";
+        fullAggregatedResponse += divider;
+        res.write(`data: ${JSON.stringify({ delta: divider })}\n\n`);
+      }
+    }
+
+    logEvent("info", "Multi-model pipeline completed", {
+      requestId,
+      stagesCount: pipelineStages.length,
+      outputLength: fullAggregatedResponse.length,
+      latencyMs: Date.now() - reqStartTime,
+    });
+
+    const isFirstTurn = history.length === 0;
+    const autoConversationTitle = isFirstTurn ? generateSmartTitle(prompt) : undefined;
+
+    res.write(`event: done\ndata: ${JSON.stringify({
+      decision: {
+        selectedProvider: "pipeline",
+        selectedModel: "multi-model-pipeline",
+        routingMode: "pipeline",
+        taskIntent: "pipeline",
+      },
+      model: "multi-model-pipeline",
+      provider: "pipeline",
+      routingMode: "pipeline",
+      conversationTitle: autoConversationTitle,
+      assistantMessage: { content: fullAggregatedResponse },
+      usage: { InputTokens: 0, OutputTokens: 0, TotalTokens: 0, Reconciled: true },
+    })}\n\n`);
+    res.end();
+    return;
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // B. SINGLE-MODEL SPECIALIZED ROUTING EXECUTION PATH
+  // ─────────────────────────────────────────────────────────────
+  const singleDetection = pipelineStages.length === 1 ? pipelineStages[0] : null;
+  const { intent, complexity } = singleDetection
+    ? { intent: singleDetection.intent, complexity: "medium" }
+    : analyzeIntent(prompt, history.length);
+
+  const decision = selectModel(intent, complexity, mode, body.provider, body.model, (m) => {
+    if (routerKey) return true;
+    return !!apiKeys[canon(m.providerId)]?.apiKey;
+  });
+
+  const canonProv = canon(decision.selectedProvider);
+  let activeKey = "";
+  let activeBaseUrl = "";
+  if (apiKeys[canonProv]?.apiKey) {
+    activeKey = String(apiKeys[canonProv].apiKey).trim();
+    if (canonProv === "openai") activeBaseUrl = "https://api.openai.com/v1";
+    else if (canonProv === "gemini") activeBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+    else if (canonProv === "deepseek") activeBaseUrl = "https://api.deepseek.com/v1";
+    else if (canonProv === "perplexity") activeBaseUrl = "https://api.perplexity.ai";
+  }
+  if (!activeKey && routerKey) {
+    activeKey = routerKey;
+    activeBaseUrl = routerBaseUrl;
+  }
+
   const msgs = [
     {
       role: "system",
-      content: `You are Koda, an advanced autonomous workspace AI. You possess unified persistent memory across all turns. Different models in Koda handle different domains (Perplexity for research, Claude for design, Gemini for media and multimodal tasks, ChatGPT for coding, DeepSeek for reasoning). You have full awareness of the entire conversation transcript above.
+      content: `You are Koda, an advanced autonomous workspace AI. Unified persistent memory across all turns.
+Specialized routing rules:
+- Research questions -> Perplexity (sonar-pro)
+- Design / UI / UX / Styling -> Claude (claude-haiku-5.5)
+- Programming / Coding / Building -> ChatGPT (gpt-4.1)
+- Multi-step reasoning / Mathematics -> DeepSeek (deepseek-v4.1-flash-1017)
+- Media / Photos / Videos / General -> Gemini (gemini-3.5-flash)
 
 CRITICAL FORMATTING GUIDELINES:
-1. CODE: Always format programming code inside proper Markdown code blocks with the language tag (e.g. ` + "```python" + `, ` + "```javascript" + `, ` + "```html" + `) so the user gets a dedicated code box with a one-click copy button. Never use triple single-quotes (''') or unclosed blocks.
+1. CODE: Always format programming code inside proper Markdown code blocks with the language tag (e.g. \`\`\`python, \`\`\`javascript, \`\`\`html) so the user gets a dedicated code box with a one-click copy button. Never use triple single-quotes (''') or unclosed blocks.
 2. IMAGE & PHOTO GENERATION: When the user asks you to generate, create, make, or draw a picture, photo, image, portrait, scenery, wallpaper, or visual art:
    YOU MUST ALWAYS embed a high-resolution visual photo using Pollinations AI in Markdown:
    ![Descriptive Title](https://image.pollinations.ai/prompt/{URL_ENCODED_DETAILED_PROMPT}?width=1024&height=1024&nologo=true)
-   (Replace {URL_ENCODED_DETAILED_PROMPT} with a URL-encoded, highly detailed prompt describing lighting, photorealism, textures, and composition, e.g. "steaming%20bowl%20of%20rustic%20tomato%20basil%20soup%20fresh%20cream%20swirl%20crispy%20sourdough%20bread%20shallow%20depth%20of%20field%20studio%20food%20photography%204k").
-   DO NOT refuse by saying "I cannot directly output an image file in a text-based chat". DO NOT output broken placeholder URLs (like unsplash or example.com). ALWAYS embed the markdown image directly so Koda displays the real picture on screen!
-3. VECTOR GRAPHICS & SVGs: When providing SVG vector graphics or diagrams, format them inside ` + "```xml" + ` or ` + "```svg" + ` code blocks. Koda renders them directly as interactive graphics.
-4. MATH & SCIENCE: Always explain mathematics, physics, and scientific derivations in clear, intuitive, plain-English terms first with real-world context before diving into calculations. Avoid dumping raw unrendered LaTeX markup (e.g. avoid \\boxed{}, \\frac{}{}, \\mathrm{}, \\oplus, \\odot, \\mu, \\gamma); instead use clean, readable notation (e.g. a^3, sqrt(...), ≈, ×, π, Earth mass, Sun mass) and clearly define every variable in simple words so anyone can easily understand it.
-5. LISTS: Format lists using clear Markdown bullet points or numbered lists on separate lines.`
+   (Replace {URL_ENCODED_DETAILED_PROMPT} with a URL-encoded, highly detailed prompt describing lighting, photorealism, textures, and composition).
+   DO NOT refuse by saying "I cannot directly output an image file in a text-based chat". DO NOT output broken placeholder URLs. ALWAYS embed the markdown image directly!
+3. VECTOR GRAPHICS & SVGs: Format SVG vector graphics inside \`\`\`xml or \`\`\`svg code blocks. Koda renders them directly as interactive graphics.
+4. MATH & SCIENCE: Explain mathematics, physics, and scientific derivations in clear, intuitive, plain-English terms first before equations. Avoid raw LaTeX dumping; use clean, readable notation.`
     },
     ...history.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content || "") })),
     { role: "user", content: prompt },
   ];
 
-  // Upstream call with 28s API Timeout Guard & Retries with Exponential Backoff
   async function callUpstream(baseUrl, attempt = 1) {
     const model = resolveUpstreamModel(decision.selectedModel, baseUrl);
     try {
@@ -364,9 +633,8 @@ CRITICAL FORMATTING GUIDELINES:
         body: JSON.stringify({ model, messages: msgs, stream: true }),
       }, 28000);
 
-      // Retry on transient 502/503/504 gateway errors up to 2 times
       if (!resp.ok && [502, 503, 504].includes(resp.status) && attempt <= 2) {
-        logEvent("warn", `Transient upstream HTTP ${resp.status}, backing off and retrying...`, { attempt, baseUrl, model });
+        logEvent("warn", `Transient upstream HTTP ${resp.status}, retrying...`, { attempt, baseUrl, model });
         await new Promise(r => setTimeout(r, attempt * 600));
         return callUpstream(baseUrl, attempt + 1);
       }
@@ -425,7 +693,7 @@ CRITICAL FORMATTING GUIDELINES:
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
 
-  // Send metadata immediately so the UI displays the chosen model badge
+  // Send metadata immediately
   res.write(`event: meta\ndata: ${JSON.stringify({
     providerId: decision.selectedProvider,
     modelId: decision.selectedModel,

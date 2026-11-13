@@ -502,6 +502,7 @@ function attachGlobalHandlers() {
             updateActiveMessage(assistantMsgId, {
               providerId: meta.providerId || provId,
               modelId: meta.modelId || modId,
+              routingMode: meta.routingMode || undefined,
             });
             if (meta.conversationTitle) {
               updateConversationTitle(activeConv.id, meta.conversationTitle);
@@ -522,6 +523,7 @@ function attachGlobalHandlers() {
               isStreaming: false,
               providerId: doneData.provider || undefined,
               modelId: doneData.model || undefined,
+              routingMode: doneData.routingMode || undefined,
               ...(finalMsg.content ? { content: finalMsg.content } : {}),
               tokens: doneData.usage?.TotalTokens || finalMsg.tokenEstimate || doneData.tokens,
               latencyMs: doneData.latencyMs,
