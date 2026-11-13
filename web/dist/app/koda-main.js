@@ -324,15 +324,15 @@ function attachGlobalHandlers() {
     const activeAccounts = (s.accounts || []).filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
     const requestedProv = e.detail?.providerId || s.selectedProviderId || "auto";
 
-    // Clear draft from textarea & visually show locking
+    // Clear draft from textarea & keep it fully open and editable for the next message
     const ta = document.getElementById("koda-textarea");
     if (ta) {
       ta.value = "";
       ta.style.height = "auto";
-      ta.disabled = true;
-      ta.placeholder = "Koda is answering…";
-      ta.style.opacity = "0.6";
-      ta.style.cursor = "not-allowed";
+      ta.disabled = false;
+      ta.placeholder = "Ask Koda";
+      ta.style.opacity = "1";
+      ta.style.cursor = "text";
     }
     const sendBtn = document.getElementById("koda-send");
     if (sendBtn) {

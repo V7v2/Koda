@@ -1728,11 +1728,10 @@ function renderComposer(s) {
         id="koda-textarea"
         name="koda-textarea"
         class="composer-textarea"
-        placeholder="${isSending ? 'Koda is answering…' : 'Ask Koda'}"
+        placeholder="Ask Koda"
         rows="1"
         aria-label="Message input"
-        ${isSending ? 'disabled' : ''}
-        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;${isSending ? 'opacity:0.6;cursor:not-allowed;' : ''}"
+        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;opacity:1;cursor:text;"
       >${esc(c.draft || "")}</textarea>
 
       <button
@@ -2773,12 +2772,12 @@ function _patchComposer(s) {
   const isSending = s.conn === "live";
   const taVal = oldTa ? oldTa.value : (s.composer?.draft || "");
 
-  // Update textarea disabled state & placeholder during active streaming
+  // Keep textarea fully enabled and interactive at all times so user can type next message
   if (oldTa) {
-    oldTa.disabled = isSending;
-    oldTa.placeholder = isSending ? "Koda is answering…" : "Ask Koda";
-    oldTa.style.opacity = isSending ? "0.6" : "1";
-    oldTa.style.cursor = isSending ? "not-allowed" : "text";
+    oldTa.disabled = false;
+    oldTa.placeholder = "Ask Koda";
+    oldTa.style.opacity = "1";
+    oldTa.style.cursor = "text";
   }
 
   // Update send button state without recreating the DOM
@@ -2794,8 +2793,8 @@ function _patchComposer(s) {
       : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
   }
 
-  // If user is focused on the textarea or model dropdown, NEVER replace the composer DOM!
-  if (isFocused || isSelectFocused) {
+  // If user is focused on the textarea or model dropdown, or has typed text, NEVER replace composer DOM!
+  if (isFocused || isSelectFocused || (taVal && taVal.length > 0)) {
     return;
   }
 
@@ -4638,7 +4637,8 @@ function handleKeydown(e) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       const s = getState();
-      if (s.conn === "live") {
+      if (s.conn === "live" || s.composer?.state === "sending") {
+        showToast("Koda is answering. Your draft is ready — hit Enter as soon as it finishes!", "info", 2500);
         return;
       }
       handleSend();
@@ -4695,8 +4695,8 @@ function handleMouseup(e) {
 function handleSend() {
   const s = getState();
   // Strictly prevent sending if a response is already streaming
-  if (s.conn === "live") {
-    showToast("Please wait for Koda to finish responding before sending another message.", "warn", 3000);
+  if (s.conn === "live" || s.composer?.state === "sending") {
+    showToast("Koda is answering. Your draft is ready — send as soon as it finishes!", "info", 2500);
     return;
   }
 
