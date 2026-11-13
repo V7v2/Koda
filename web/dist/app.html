@@ -12,6 +12,9 @@
   
   <!-- Instant Theme Initializer (prevents flash of wrong theme) -->
   <script>
+    if (typeof window !== 'undefined' && (window.location.hostname === 'tauri.localhost' || window.location.protocol === 'tauri:' || window.__TAURI_INTERNALS__ || window.__TAURI__)) {
+      window.__KODA_DESKTOP__ = true;
+    }
     (function() {
       try {
         const stored = localStorage.getItem('koda-theme-v3') || localStorage.getItem('koda-theme');

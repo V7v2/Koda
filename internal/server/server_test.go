@@ -97,8 +97,8 @@ func TestBootstrapAndSecurityHeaders(t *testing.T) {
 
 	// Verify profile
 	profMap, ok := payload["profile"].(map[string]any)
-	if !ok || profMap["email"] != "aarancooldki@gmail.com" {
-		t.Fatalf("expected profile with aarancooldki@gmail.com, got: %+v", payload["profile"])
+	if !ok || profMap["id"] != "user_primary" {
+		t.Fatalf("expected profile with user_primary, got: %+v", payload["profile"])
 	}
 
 	// Verify Top 6 Providers are present in order
@@ -920,8 +920,8 @@ func TestUserProfileAndConnectedAccountsEndpoints(t *testing.T) {
 	if rec1.Code != http.StatusOK {
 		t.Fatalf("expected 200 for profile, got %d", rec1.Code)
 	}
-	if !strings.Contains(rec1.Body.String(), "aarancooldki@gmail.com") {
-		t.Fatalf("expected aarancooldki@gmail.com in profile response, got: %s", rec1.Body.String())
+	if !strings.Contains(rec1.Body.String(), "user_primary") {
+		t.Fatalf("expected user_primary in profile response, got: %s", rec1.Body.String())
 	}
 
 	// 2. Add linked email requires session token

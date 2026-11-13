@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -141,8 +142,19 @@ func main() {
 	}()
 
 	addr := cfg.Host + ":" + strconv.Itoa(cfg.Port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Error("failed to bind HTTP listener", "error", err, "addr", addr)
+		os.Exit(1)
+	}
+	defer ln.Close()
+
+	tcpAddr := ln.Addr().(*net.TCPAddr)
+	cfg.Port = tcpAddr.Port
+	actualAddr := net.JoinHostPort(cfg.Host, strconv.Itoa(tcpAddr.Port))
+
 	httpServer := &http.Server{
-		Addr:              addr,
+		Addr:              actualAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -151,10 +163,13 @@ func main() {
 	defer stop()
 
 	go func() {
+		// Emit machine-readable sidecar port token for Tauri desktop process discovery
+		fmt.Printf("KODA_SIDECAR_PORT=%d\n", tcpAddr.Port)
+
 		fmt.Printf("\n==============================================================\n")
 		fmt.Printf("  KODA UNIFIED AI WORKSPACE // kodadev.in (v0.1.0-genesis)\n")
-		fmt.Printf("  Public Website URL  : http://%s/\n", addr)
-		fmt.Printf("  Workspace App URL   : http://%s/app.html\n", addr)
+		fmt.Printf("  Public Website URL  : http://%s/\n", actualAddr)
+		fmt.Printf("  Workspace App URL   : http://%s/app.html\n", actualAddr)
 		fmt.Printf("  Persistent Store    : %s\n", cfg.DataDir)
 		fmt.Printf("  OpenAI Adapter      : %s\n", statusLabel(cfg.OpenAIAPIKey != "", "OPENAI_API_KEY"))
 		fmt.Printf("  Anthropic Adapter   : %s\n", statusLabel(cfg.AnthropicAPIKey != "", "ANTHROPIC_API_KEY"))
@@ -162,7 +177,7 @@ func main() {
 		fmt.Printf("  Local Sandbox       : READY (Simulated / Offline Diagnostic)\n")
 		fmt.Printf("==============================================================\n\n")
 
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("HTTP server exited with error", "error", err)
 			os.Exit(1)
 		}

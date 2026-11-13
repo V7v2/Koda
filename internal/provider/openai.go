@@ -29,6 +29,23 @@ func NewOpenAIAdapter(apiKey, baseURL string, client *http.Client) *OpenAIAdapte
 		client:  client,
 		models: []domain.ModelSpec{
 			{
+				ID:          "gpt-4.1",
+				ProviderID:  "chatgpt",
+				DisplayName: "GPT-4.1",
+				Description: "Lead software engineering, programming & code synthesis model.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      true,
+					AudioInput:       false,
+					AudioOutput:      false,
+					SystemPrompt:     true,
+					ReasoningTier:    "deep_reasoning",
+					MaxContextTokens: 128000,
+					MaxOutputTokens:  8192,
+				},
+			},
+			{
 				ID:          "gpt-4o",
 				ProviderID:  "chatgpt",
 				DisplayName: "GPT-4o",

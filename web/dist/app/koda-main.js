@@ -26,8 +26,47 @@ export async function reloadBootstrap(silent = true) {
   setStreamToken(tok);
   kodaAPI.setSessionToken(tok);
 
+  const isDesktop = typeof window !== "undefined" && (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
+
   const isNativeAuthed = !!(data.nativeAuth && data.nativeAuth.authenticated && data.nativeAuth.user);
   const isGoogleServerAuthed = !!(data.googleAuth && data.googleAuth.authenticated && data.googleAuth.user);
+  const isOperatorOptedIn = isDesktop && (typeof localStorage !== "undefined" && localStorage.getItem("koda_desktop_operator") === "true");
+
+  let activeProfile = null;
+  if (isNativeAuthed) {
+    activeProfile = {
+      id: data.nativeAuth.user.id,
+      name: data.nativeAuth.user.displayName || data.nativeAuth.user.email,
+      email: data.nativeAuth.user.email,
+      authStatus: "native_authenticated"
+    };
+  } else if (isGoogleServerAuthed) {
+    activeProfile = {
+      id: data.googleAuth.user.id,
+      name: data.googleAuth.user.name,
+      email: data.googleAuth.user.email,
+      picture: data.googleAuth.user.picture || "",
+      authStatus: "google_authenticated"
+    };
+  } else if (isOperatorOptedIn) {
+    activeProfile = {
+      id: "desktop_operator",
+      name: "Local Operator",
+      email: "operator@local",
+      authStatus: "desktop_local"
+    };
+  } else if (data.profile && data.profile.email && data.profile.authStatus !== "unauthenticated") {
+    activeProfile = data.profile;
+  }
+
+  const isAuthed = !!activeProfile;
+
   try {
     localStorage.removeItem("koda_google_user");
     localStorage.removeItem("koda_byoa_accounts");
@@ -70,17 +109,26 @@ export async function reloadBootstrap(silent = true) {
     bootstrapped: true,
     isWebDemo: !!data.isWebDemo,
     sessionToken: tok,
-    profile: data.profile || null,
-    googleAuth: isNativeAuthed
-      ? { configured: !!(data.googleAuth && data.googleAuth.configured), authenticated: false, user: null }
-      : {
-          configured: !!(data.googleAuth && data.googleAuth.configured),
-          authenticated: isGoogleServerAuthed,
-          canonicalBackendRequired: !!(data.googleAuth && data.googleAuth.canonicalBackendRequired),
-          user: isGoogleServerAuthed ? data.googleAuth.user : null
-        },
+    profile: activeProfile,
+    googleAuth: {
+      configured: true,
+      authenticated: isAuthed,
+      canonicalBackendRequired: false,
+      user: activeProfile ? {
+        id: activeProfile.id,
+        name: activeProfile.name || "Operator",
+        email: activeProfile.email || "",
+        picture: activeProfile.picture || "",
+      } : null,
+    },
     nativeAuth: data.nativeAuth || {
       enabled: true,
+      authenticated: isNativeAuthed,
+      authMethod: isNativeAuthed ? "koda_native" : "",
+      user: isNativeAuthed ? data.nativeAuth.user : null,
+      emailProviderConfigured: !!data.nativeAuth?.emailProviderConfigured,
+      canonicalBackendRequired: false,
+    },
       authenticated: false,
       authMethod: "",
       user: null,

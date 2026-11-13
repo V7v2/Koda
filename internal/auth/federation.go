@@ -205,7 +205,7 @@ func (fm *FederationManager) SeedDefaultAccounts(cfg config.Config) error {
 	primaryProfile := fm.store.GetProfile()
 	primaryEmail := primaryProfile.Email
 	if primaryEmail == "" {
-		primaryEmail = "aarancooldki@gmail.com"
+		primaryEmail = "operator@local"
 	}
 
 	existing := fm.store.ListAccounts()
@@ -242,7 +242,7 @@ func (fm *FederationManager) SeedDefaultAccounts(cfg config.Config) error {
 func (fm *FederationManager) AddAccount(providerID, label string, authType domain.AuthType, secret string, priority int) (*domain.ProviderAccount, error) {
 	primaryEmail := fm.store.GetProfile().Email
 	if primaryEmail == "" {
-		primaryEmail = "aarancooldki@gmail.com"
+		primaryEmail = "operator@local"
 	}
 	return fm.AddAccountWithEmail(providerID, label, primaryEmail, false, "Connected", authType, secret, priority)
 }
@@ -259,7 +259,7 @@ func (fm *FederationManager) AddAccountWithEmail(providerID, label, email string
 	if email == "" {
 		email = fm.store.GetProfile().Email
 		if email == "" {
-			email = "aarancooldki@gmail.com"
+			email = "operator@local"
 		}
 	}
 	if tier == "" {

@@ -41,6 +41,32 @@ const (
 	IntentComplexProject TaskIntent = "complex_project"
 )
 
+// AIClassification represents structured classification produced by Level 2 AI classification.
+type AIClassification struct {
+	PrimaryIntent          TaskIntent      `json:"primary_intent"`
+	SecondaryIntents       []TaskIntent    `json:"secondary_intents"`
+	Complexity             ComplexityLevel `json:"complexity"`
+	RequiredCapabilities   []string        `json:"required_capabilities"`
+	RequiredSpecialists    []string        `json:"required_specialists"`
+	CollaborationNecessary bool            `json:"collaboration_necessary"`
+	ResearchNecessary      bool            `json:"research_necessary"`
+	PlanningNecessary      bool            `json:"planning_necessary"`
+	Confidence             float64         `json:"confidence"`
+	Reasoning              string          `json:"reasoning,omitempty"`
+}
+
+// EvaluationResult represents detailed quality assessment from the Phase 4 evaluator.
+type EvaluationResult struct {
+	Passed                bool     `json:"passed"`
+	Critique              string   `json:"critique"`
+	Score                 int      `json:"score"` // 0-100
+	CompletenessScore     int      `json:"completeness_score"`
+	CorrectnessScore      int      `json:"correctness_score"`
+	NeedsRefinement       bool     `json:"needs_refinement"`
+	RefinementSuggestions string   `json:"refinement_suggestions,omitempty"`
+	MissingRequirements   []string `json:"missing_requirements,omitempty"`
+}
+
 // ComplexityLevel classifies computational and planning complexity.
 type ComplexityLevel string
 
@@ -107,7 +133,10 @@ type TaskStage struct {
 	RequiredTier     PermissionTier `json:"requiredTier"`
 	Tools            []string       `json:"tools,omitempty"`
 	Status           TaskStatus     `json:"status"`
+	DependsOn        []string       `json:"dependsOn,omitempty"` // IDs of stages that must complete before this stage starts
+	Strategy         string         `json:"strategy,omitempty"`  // "single", "parallel", "sequential", "collaborative"
 	InputContext     string         `json:"inputContext,omitempty"`
+	InputArtifacts   []string       `json:"inputArtifacts,omitempty"`
 	OutputSummary    string         `json:"outputSummary,omitempty"`
 	Artifacts        []string       `json:"artifacts,omitempty"`
 	TokensUsed       int64          `json:"tokensUsed"`
@@ -119,27 +148,30 @@ type TaskStage struct {
 
 // TaskRecord represents an end-to-end autonomous task tracked by Koda.
 type TaskRecord struct {
-	ID             string            `json:"id"`
-	UserID         string            `json:"userId"`
-	ProjectID      string            `json:"projectId"`
-	ConversationID string            `json:"conversationId,omitempty"`
-	Goal           string            `json:"goal"`
-	Mode           OperatingMode     `json:"mode"`
-	Status         TaskStatus        `json:"status"`
-	Intent         TaskIntent        `json:"intent"`
-	Complexity     ComplexityLevel   `json:"complexity"`
-	Stages         []TaskStage       `json:"stages"`
-	CurrentStage   int               `json:"currentStage"`
-	Decision       *RoutingDecision  `json:"decision,omitempty"`
-	PendingAction  *PendingApproval  `json:"pendingAction,omitempty"`
-	EstimatedCost  int64             `json:"estimatedCost"`
-	TotalTokens    int64             `json:"totalTokens"`
-	TotalCredits   int64             `json:"totalCredits"`
-	FinalOutput    string            `json:"finalOutput,omitempty"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	UpdatedAt      time.Time         `json:"updatedAt"`
-	CompletedAt    *time.Time        `json:"completedAt,omitempty"`
-	Metadata       map[string]string `json:"metadata,omitempty"`
+	ID              string            `json:"id"`
+	UserID          string            `json:"userId"`
+	ProjectID       string            `json:"projectId"`
+	ConversationID  string            `json:"conversationId,omitempty"`
+	Goal            string            `json:"goal"`
+	Mode            OperatingMode     `json:"mode"`
+	Status          TaskStatus        `json:"status"`
+	Intent          TaskIntent        `json:"intent"`
+	Complexity      ComplexityLevel   `json:"complexity"`
+	Stages          []TaskStage       `json:"stages"`
+	CurrentStage    int               `json:"currentStage"`
+	Decision        *RoutingDecision  `json:"decision,omitempty"`
+	Classification  *AIClassification `json:"classification,omitempty"`
+	Evaluation      *EvaluationResult `json:"evaluation,omitempty"`
+	RefinementCount int               `json:"refinementCount,omitempty"`
+	PendingAction   *PendingApproval  `json:"pendingAction,omitempty"`
+	EstimatedCost   int64             `json:"estimatedCost"`
+	TotalTokens     int64             `json:"totalTokens"`
+	TotalCredits    int64             `json:"totalCredits"`
+	FinalOutput     string            `json:"finalOutput,omitempty"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	UpdatedAt       time.Time         `json:"updatedAt"`
+	CompletedAt     *time.Time        `json:"completedAt,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
 }
 
 // PendingApproval represents a sensitive operation awaiting explicit user confirmation.

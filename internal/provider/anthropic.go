@@ -29,6 +29,23 @@ func NewAnthropicAdapter(apiKey, baseURL string, client *http.Client) *Anthropic
 		client:  client,
 		models: []domain.ModelSpec{
 			{
+				ID:          "claude-haiku-5.5",
+				ProviderID:  "claude",
+				DisplayName: "Claude Haiku 5.5",
+				Description: "UI/UX, visual styling, design architecture & creative frontend model.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      true,
+					AudioInput:       false,
+					AudioOutput:      false,
+					SystemPrompt:     true,
+					ReasoningTier:    "deep_reasoning",
+					MaxContextTokens: 200000,
+					MaxOutputTokens:  8192,
+				},
+			},
+			{
 				ID:          "claude-3-7-sonnet-20250219",
 				ProviderID:  "claude",
 				DisplayName: "Claude 3.7 Sonnet",

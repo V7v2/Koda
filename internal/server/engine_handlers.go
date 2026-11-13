@@ -50,7 +50,13 @@ func (s *Server) handleCreateEngineTask(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	task, err := s.engine.CreateTask(r.Context(), userID, body.Goal, body.Mode, body.Provider, body.Model)
+	var class *engine.AIClassification
+	if userAdapter, _, adErr := s.resolveExecutionAdapter(userID, "airouter"); adErr == nil && userAdapter != nil {
+		if s.engine.Router().IsAmbiguous(body.Goal) {
+			class, _ = s.engine.Router().ClassifyIntentAI(r.Context(), body.Goal, userAdapter)
+		}
+	}
+	task, err := s.engine.CreateTaskDynamic(r.Context(), userID, body.Goal, body.Mode, body.Provider, body.Model, class)
 	if err != nil {
 		if errors.Is(err, engine.ErrManualProviderUnavailable) || errors.Is(err, engine.ErrManualModelNotFound) || errors.Is(err, engine.ErrManualSelectionRequired) {
 			writeError(w, http.StatusServiceUnavailable, "MANUAL_PROVIDER_UNAVAILABLE", err.Error())
@@ -1060,7 +1066,8 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	intent, comp := s.engine.Router().AnalyzeIntent(body.Prompt, len(conv.Messages))
+	userClassAdapter, _, _ := s.resolveExecutionAdapter(userID, "airouter")
+	intent, comp, _ := s.engine.Router().AnalyzeIntentHybrid(r.Context(), body.Prompt, len(conv.Messages), userClassAdapter)
 	hasConfigured := s.hasAnyConfiguredCloudProviderForUser(userID)
 
 	var decision engine.RoutingDecision

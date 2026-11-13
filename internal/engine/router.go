@@ -2,17 +2,56 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
+
+	"kodadev.in/koda/internal/domain"
+	"kodadev.in/koda/internal/provider"
 )
+
+// Strictly Permitted KIO Model & Provider Identifiers
+const (
+	ModelSonarPro          = "sonar-pro"
+	ModelClaudeHaiku       = "claude-haiku-5.5"
+	ModelGeminiFlash       = "gemini-3.5-flash"
+	ModelGPT41             = "gpt-4.1"
+	ModelDeepSeekFlash     = "deepseek-v4.1-flash-1017"
+	ModelDiagnosticSandbox = "koda-sandbox-v1"
+
+	ProviderPerplexity = "perplexity"
+	ProviderClaude     = "claude"
+	ProviderGemini     = "gemini"
+	ProviderChatGPT    = "chatgpt"
+	ProviderDeepSeek   = "deepseek"
+	ProviderSandbox    = "sandbox"
+)
+
+// PermittedSpecialistModels contains the strictly permitted models in KIO.
+var PermittedSpecialistModels = map[string]string{
+	ModelSonarPro:          ProviderPerplexity,
+	ModelClaudeHaiku:       ProviderClaude,
+	ModelGeminiFlash:       ProviderGemini,
+	ModelGPT41:             ProviderChatGPT,
+	ModelDeepSeekFlash:     ProviderDeepSeek,
+	ModelDiagnosticSandbox: ProviderSandbox,
+}
+
+// IsPermittedModel checks whether a model ID is allowed in KIO.
+func IsPermittedModel(modelID string) bool {
+	_, ok := PermittedSpecialistModels[modelID]
+	return ok
+}
 
 var (
 	ErrManualProviderUnavailable = errors.New("requested manual provider is unavailable or unhealthy")
 	ErrManualModelNotFound       = errors.New("requested manual model was not found in capability registry")
 	ErrManualSelectionRequired   = errors.New("manual mode requires explicit provider and model specification")
+	ErrUnsupportedModel          = errors.New("requested model is not in the permitted KIO registry")
+	ErrInvalidClassification     = errors.New("ai classifier returned invalid structured data")
 )
 
 // CapabilityRegistry holds all registered models, their capabilities, and live health metrics.
@@ -34,250 +73,115 @@ func NewCapabilityRegistry() *CapabilityRegistry {
 
 func (cr *CapabilityRegistry) registerDefaults() {
 	defaultModels := []ModelCapability{
-		// 1. Anthropic Claude (Premier Coding & Design)
+		// 1. Research: Perplexity Sonar Pro
 		{
-			ProviderID:       "claude",
-			ModelID:          "claude-3-7-sonnet-latest",
-			DisplayName:      "Claude 3.7 Sonnet",
-			CodingScore:      98,
-			ResearchScore:    88,
-			ReasoningScore:   95,
-			DesignScore:      96,
-			VisionSupport:    true,
+			ProviderID:       ProviderPerplexity,
+			ModelID:          ModelSonarPro,
+			DisplayName:      "Sonar Pro",
+			CodingScore:      78,
+			ResearchScore:    99,
+			ReasoningScore:   88,
+			DesignScore:      75,
+			VisionSupport:    false,
 			ToolCallSupport:  true,
 			StreamingSupport: true,
-			ContextLimit:     200000,
+			ContextLimit:     128000,
 			MaxOutput:        8192,
-			InputCostPerM:    3000,
-			OutputCostPerM:   15000,
+			InputCostPerM:    1000,
+			OutputCostPerM:   1000,
 			Available:        true,
 			ReliabilityScore: 0.99,
-			Tags:             []string{"coding", "design", "reasoning", "full_stack"},
-		},
-		{
-			ProviderID:       "claude",
-			ModelID:          "claude-3-5-sonnet-20241022",
-			DisplayName:      "Claude 3.5 Sonnet",
-			CodingScore:      95,
-			ResearchScore:    85,
-			ReasoningScore:   92,
-			DesignScore:      94,
-			VisionSupport:    true,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
-			ContextLimit:     200000,
-			MaxOutput:        8192,
-			InputCostPerM:    3000,
-			OutputCostPerM:   15000,
-			Available:        true,
-			ReliabilityScore: 0.99,
-			Tags:             []string{"coding", "design"},
+			Tags:             []string{"research", "live_web", "citations"},
 		},
 
-		// 2. Google Gemini (Extreme Context & Fast Low-Cost Intelligence)
+		// 2. Design and Creative UI: Anthropic Claude Haiku 5.5
 		{
-			ProviderID:       "gemini",
-			ModelID:          "gemini-2.0-flash",
-			DisplayName:      "Gemini 2.0 Flash",
-			CodingScore:      86,
-			ResearchScore:    90,
-			ReasoningScore:   87,
-			DesignScore:      84,
+			ProviderID:       ProviderClaude,
+			ModelID:          ModelClaudeHaiku,
+			DisplayName:      "Claude Haiku 5.5",
+			CodingScore:      94,
+			ResearchScore:    86,
+			ReasoningScore:   92,
+			DesignScore:      98,
 			VisionSupport:    true,
 			ToolCallSupport:  true,
 			StreamingSupport: true,
-			ContextLimit:     1048576, // 1M tokens
+			ContextLimit:     200000,
+			MaxOutput:        8192,
+			InputCostPerM:    800,
+			OutputCostPerM:   4000,
+			Available:        true,
+			ReliabilityScore: 0.99,
+			Tags:             []string{"design", "ui_ux", "creative"},
+		},
+
+		// 3. General Conversation & Classification: Google Gemini 3.5 Flash
+		{
+			ProviderID:       ProviderGemini,
+			ModelID:          ModelGeminiFlash,
+			DisplayName:      "Gemini 3.5 Flash",
+			CodingScore:      88,
+			ResearchScore:    88,
+			ReasoningScore:   89,
+			DesignScore:      86,
+			VisionSupport:    true,
+			ToolCallSupport:  true,
+			StreamingSupport: true,
+			ContextLimit:     1048576,
 			MaxOutput:        8192,
 			InputCostPerM:    100,
 			OutputCostPerM:   400,
 			Available:        true,
 			ReliabilityScore: 0.99,
-			Tags:             []string{"fast", "multimodal", "huge_context", "cost_effective"},
+			Tags:             []string{"general", "fast", "multimodal", "classification"},
 		},
+
+		// 4. Programming and Coding: OpenAI GPT-4.1
 		{
-			ProviderID:       "gemini",
-			ModelID:          "gemini-2.5-pro",
-			DisplayName:      "Gemini 2.5 Pro",
-			CodingScore:      94,
-			ResearchScore:    94,
-			ReasoningScore:   96,
+			ProviderID:       ProviderChatGPT,
+			ModelID:          ModelGPT41,
+			DisplayName:      "GPT-4.1",
+			CodingScore:      98,
+			ResearchScore:    90,
+			ReasoningScore:   95,
 			DesignScore:      90,
 			VisionSupport:    true,
 			ToolCallSupport:  true,
 			StreamingSupport: true,
-			ContextLimit:     2097152, // 2M tokens
+			ContextLimit:     128000,
 			MaxOutput:        8192,
-			InputCostPerM:    1250,
-			OutputCostPerM:   5000,
-			Available:        true,
-			ReliabilityScore: 0.98,
-			Tags:             []string{"reasoning", "deep_context", "complex_analysis"},
-		},
-
-		// 3. OpenAI (General Purpose & Logic)
-		{
-			ProviderID:       "chatgpt",
-			ModelID:          "gpt-4o",
-			DisplayName:      "GPT-4o",
-			CodingScore:      92,
-			ResearchScore:    88,
-			ReasoningScore:   91,
-			DesignScore:      88,
-			VisionSupport:    true,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
-			ContextLimit:     128000,
-			MaxOutput:        4096,
-			InputCostPerM:    2500,
-			OutputCostPerM:   10000,
-			Available:        true,
-			ReliabilityScore: 0.98,
-			Tags:             []string{"versatile", "general", "structured_output"},
-		},
-		{
-			ProviderID:       "chatgpt",
-			ModelID:          "gpt-4o-mini",
-			DisplayName:      "GPT-4o mini",
-			CodingScore:      82,
-			ResearchScore:    80,
-			ReasoningScore:   82,
-			DesignScore:      78,
-			VisionSupport:    true,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
-			ContextLimit:     128000,
-			MaxOutput:        4096,
-			InputCostPerM:    150,
-			OutputCostPerM:   600,
+			InputCostPerM:    2000,
+			OutputCostPerM:   8000,
 			Available:        true,
 			ReliabilityScore: 0.99,
-			Tags:             []string{"fast", "lightweight", "cost_effective"},
+			Tags:             []string{"coding", "software_engineering", "full_stack"},
 		},
 
-		// 4. Perplexity (Live Web Synthesis & Source Grounding)
+		// 5. Mathematics and Reasoning: DeepSeek V4.1 Flash
 		{
-			ProviderID:       "perplexity",
-			ModelID:          "sonar-pro",
-			DisplayName:      "Perplexity Sonar Pro",
-			CodingScore:      75,
-			ResearchScore:    98,
-			ReasoningScore:   89,
-			DesignScore:      72,
-			VisionSupport:    false,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
-			ContextLimit:     200000,
-			MaxOutput:        8192,
-			InputCostPerM:    3000,
-			OutputCostPerM:   15000,
-			Available:        true,
-			ReliabilityScore: 0.97,
-			Tags:             []string{"live_web", "citations", "grounded_research"},
-		},
-		{
-			ProviderID:       "perplexity",
-			ModelID:          "sonar",
-			DisplayName:      "Perplexity Sonar",
-			CodingScore:      70,
-			ResearchScore:    94,
-			ReasoningScore:   82,
-			DesignScore:      70,
-			VisionSupport:    false,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
-			ContextLimit:     128000,
-			MaxOutput:        4096,
-			InputCostPerM:    1000,
-			OutputCostPerM:   1000,
-			Available:        true,
-			ReliabilityScore: 0.97,
-			Tags:             []string{"web_search", "quick_research"},
-		},
-
-		// 5. DeepSeek (Deep Reasoning & Logic)
-		{
-			ProviderID:       "deepseek",
-			ModelID:          "deepseek-reasoner",
-			DisplayName:      "DeepSeek R1",
-			CodingScore:      96,
-			ResearchScore:    84,
-			ReasoningScore:   98,
-			DesignScore:      75,
-			VisionSupport:    false,
-			ToolCallSupport:  false,
-			StreamingSupport: true,
-			ContextLimit:     64000,
-			MaxOutput:        8192,
-			InputCostPerM:    550,
-			OutputCostPerM:   2190,
-			Available:        true,
-			ReliabilityScore: 0.95,
-			Tags:             []string{"deep_reasoning", "math", "algorithms"},
-		},
-		{
-			ProviderID:       "deepseek",
-			ModelID:          "deepseek-chat",
-			DisplayName:      "DeepSeek V3",
+			ProviderID:       ProviderDeepSeek,
+			ModelID:          ModelDeepSeekFlash,
+			DisplayName:      "DeepSeek V4.1 Flash",
 			CodingScore:      94,
-			ResearchScore:    86,
-			ReasoningScore:   90,
+			ResearchScore:    85,
+			ReasoningScore:   99,
 			DesignScore:      80,
 			VisionSupport:    false,
 			ToolCallSupport:  true,
 			StreamingSupport: true,
-			ContextLimit:     64000,
-			MaxOutput:        8192,
-			InputCostPerM:    140,
-			OutputCostPerM:   280,
-			Available:        true,
-			ReliabilityScore: 0.96,
-			Tags:             []string{"coding", "cost_effective"},
-		},
-
-		// 5b. Meta Llama via Groq (Ultra-fast, reliable open-weights inference)
-		{
-			ProviderID:       "meta",
-			ModelID:          "llama-3.3-70b-versatile",
-			DisplayName:      "Meta Llama 3.3 70B",
-			CodingScore:      91,
-			ResearchScore:    88,
-			ReasoningScore:   92,
-			DesignScore:      84,
-			VisionSupport:    false,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
 			ContextLimit:     128000,
 			MaxOutput:        8192,
-			InputCostPerM:    590,
-			OutputCostPerM:   790,
-			Available:        true,
-			ReliabilityScore: 0.98,
-			Tags:             []string{"versatile", "coding", "reasoning", "fast"},
-		},
-		{
-			ProviderID:       "meta",
-			ModelID:          "llama-3.1-8b-instant",
-			DisplayName:      "Meta Llama 3.1 8B",
-			CodingScore:      78,
-			ResearchScore:    76,
-			ReasoningScore:   79,
-			DesignScore:      72,
-			VisionSupport:    false,
-			ToolCallSupport:  true,
-			StreamingSupport: true,
-			ContextLimit:     128000,
-			MaxOutput:        8192,
-			InputCostPerM:    50,
-			OutputCostPerM:   80,
+			InputCostPerM:    200,
+			OutputCostPerM:   600,
 			Available:        true,
 			ReliabilityScore: 0.99,
-			Tags:             []string{"instant", "lightweight", "cost_effective"},
+			Tags:             []string{"math_logic", "deep_reasoning", "algorithms"},
 		},
 
-		// 6. Diagnostic Sandbox (Zero-Cost Local Baseline)
+		// 6. Diagnostic Sandbox (Zero-Cost Local Baseline for Unit Testing)
 		{
-			ProviderID:       "sandbox",
-			ModelID:          "koda-sandbox-v1",
+			ProviderID:       ProviderSandbox,
+			ModelID:          ModelDiagnosticSandbox,
 			DisplayName:      "Koda Diagnostic Sandbox",
 			CodingScore:      70,
 			ResearchScore:    70,
@@ -376,6 +280,9 @@ func (ar *AutonomousRouter) AnalyzeIntent(goal string, contextItemsCount int) (T
 		strings.Contains(lower, "sql") || strings.Contains(lower, "api") ||
 		strings.Contains(lower, "endpoint") || strings.Contains(lower, "git") ||
 		strings.Contains(lower, "architecture") || strings.Contains(lower, "in go") ||
+		strings.Contains(lower, "go ") || strings.Contains(lower, "worker") ||
+		strings.Contains(lower, "goroutine") || strings.Contains(lower, "implement") ||
+		strings.Contains(lower, "program") || strings.Contains(lower, "script") ||
 		strings.Contains(lower, "consensus") || strings.Contains(lower, "byzantine") {
 		comp := ComplexityMedium
 		if strings.Contains(lower, "architecture") || strings.Contains(lower, "distributed") || strings.Contains(lower, "concurrency") || strings.Contains(lower, "consensus") {
@@ -388,7 +295,8 @@ func (ar *AutonomousRouter) AnalyzeIntent(goal string, contextItemsCount int) (T
 	if strings.Contains(lower, "search") || strings.Contains(lower, "latest") ||
 		strings.Contains(lower, "who is") || strings.Contains(lower, "news") ||
 		strings.Contains(lower, "find information") || strings.Contains(lower, "research") ||
-		strings.Contains(lower, "current price") || strings.Contains(lower, "today") {
+		strings.Contains(lower, "current price") || strings.Contains(lower, "news today") ||
+		strings.Contains(lower, "price today") || strings.Contains(lower, "today's") {
 		return IntentResearch, ComplexityMedium
 	}
 
@@ -417,6 +325,121 @@ func (ar *AutonomousRouter) AnalyzeIntent(goal string, contextItemsCount int) (T
 		return IntentGeneral, ComplexityLow
 	}
 	return IntentGeneral, ComplexityMedium
+}
+
+// IsAmbiguous determines if a prompt has conflicting or ambiguous signals that justify Level 2 AI classification.
+func (ar *AutonomousRouter) IsAmbiguous(goal string) bool {
+	lower := strings.ToLower(strings.TrimSpace(goal))
+	intentsFound := 0
+	if strings.Contains(lower, "search") || strings.Contains(lower, "research") || strings.Contains(lower, "who is") || strings.Contains(lower, "news") {
+		intentsFound++
+	}
+	if strings.Contains(lower, "design") || strings.Contains(lower, "ui") || strings.Contains(lower, "ux") || strings.Contains(lower, "css") || strings.Contains(lower, "wireframe") {
+		intentsFound++
+	}
+	if strings.Contains(lower, "code") || strings.Contains(lower, "implement") || strings.Contains(lower, "function") || strings.Contains(lower, "program") || strings.Contains(lower, "golang") || strings.Contains(lower, "python") {
+		intentsFound++
+	}
+	if strings.Contains(lower, "math") || strings.Contains(lower, "calculate") || strings.Contains(lower, "equation") || strings.Contains(lower, "proof") || strings.Contains(lower, "formula") {
+		intentsFound++
+	}
+	return intentsFound > 1 || strings.Contains(lower, "maybe") || strings.Contains(lower, "either") || strings.Contains(lower, "hybrid") || strings.Contains(lower, "compare and")
+}
+
+// ClassifyIntentAI uses Gemini 3.5 Flash through the provided authenticated adapter to classify ambiguous intents.
+func (ar *AutonomousRouter) ClassifyIntentAI(ctx context.Context, prompt string, adapter provider.ProviderAdapter) (*AIClassification, error) {
+	if adapter == nil {
+		return nil, errors.New("no provider adapter provided for AI classification")
+	}
+
+	systemPrompt := `You are the Koda Intelligence Orchestrator (KIO) intent classification engine.
+Analyze the user request and return a JSON object with this exact structure:
+{
+  "primary_intent": "general" | "coding" | "research" | "design" | "math_logic" | "analysis" | "complex_project",
+  "secondary_intents": ["general" | "coding" | "research" | "design" | "math_logic" | "analysis"],
+  "complexity": "low" | "medium" | "high",
+  "required_capabilities": ["research", "design", "coding", "math_logic", "general"],
+  "required_specialists": ["sonar-pro" | "claude-haiku-5.5" | "gemini-3.5-flash" | "gpt-4.1" | "deepseek-v4.1-flash-1017"],
+  "collaboration_necessary": boolean,
+  "research_necessary": boolean,
+  "planning_necessary": boolean,
+  "confidence": 0.95,
+  "reasoning": "Brief explanation"
+}
+
+STRICT RULE: The only permitted model IDs for required_specialists are:
+- "sonar-pro" (Research, web retrieval, citations)
+- "claude-haiku-5.5" (Design, frontend UI/UX, creative direction)
+- "gemini-3.5-flash" (General conversation, fast triage)
+- "gpt-4.1" (Programming, coding, software engineering)
+- "deepseek-v4.1-flash-1017" (Mathematics, formal logic, algorithmic proofs)
+
+Never invent or return any other model identifier. Respond ONLY with valid parseable JSON.`
+
+	var contentBuf strings.Builder
+	req := provider.CompletionRequest{
+		ProviderID:   ProviderGemini,
+		ModelID:      ModelGeminiFlash,
+		SystemPrompt: systemPrompt,
+		Messages: []domain.Message{
+			{
+				Role:      domain.RoleUser,
+				Content:   fmt.Sprintf("Classify the following user request:\n%s", prompt),
+				CreatedAt: time.Now().UTC(),
+			},
+		},
+	}
+
+	_, err := adapter.StreamCompletion(ctx, req, func(chunk string) error {
+		contentBuf.WriteString(chunk)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ai classification turn failed: %w", err)
+	}
+
+	content := strings.TrimSpace(contentBuf.String())
+	if strings.HasPrefix(content, "```json") {
+		content = strings.TrimPrefix(content, "```json")
+		content = strings.TrimSuffix(content, "```")
+		content = strings.TrimSpace(content)
+	} else if strings.HasPrefix(content, "```") {
+		content = strings.TrimPrefix(content, "```")
+		content = strings.TrimSuffix(content, "```")
+		content = strings.TrimSpace(content)
+	}
+
+	var classification AIClassification
+	if err := json.Unmarshal([]byte(content), &classification); err != nil {
+		return nil, fmt.Errorf("%w: %v (raw content: %s)", ErrInvalidClassification, err, content)
+	}
+
+	sanitizedSpecialists := make([]string, 0, len(classification.RequiredSpecialists))
+	for _, spec := range classification.RequiredSpecialists {
+		trimmedSpec := strings.TrimSpace(spec)
+		if IsPermittedModel(trimmedSpec) {
+			sanitizedSpecialists = append(sanitizedSpecialists, trimmedSpec)
+		}
+	}
+	classification.RequiredSpecialists = sanitizedSpecialists
+
+	return &classification, nil
+}
+
+// AnalyzeIntentHybrid implements the 3-level decision engine:
+// Level 1: Deterministic rules for obvious requests
+// Level 2: AI Classification via Gemini 3.5 Flash for ambiguous requests
+func (ar *AutonomousRouter) AnalyzeIntentHybrid(ctx context.Context, goal string, contextItemsCount int, adapter provider.ProviderAdapter) (TaskIntent, ComplexityLevel, *AIClassification) {
+	detIntent, detComplexity := ar.AnalyzeIntent(goal, contextItemsCount)
+
+	if adapter != nil && (ar.IsAmbiguous(goal) || detIntent == IntentComplexProject) {
+		aiClass, err := ar.ClassifyIntentAI(ctx, goal, adapter)
+		if err == nil && aiClass != nil && aiClass.PrimaryIntent != "" {
+			return aiClass.PrimaryIntent, aiClass.Complexity, aiClass
+		}
+	}
+
+	return detIntent, detComplexity, nil
 }
 
 func (ar *AutonomousRouter) suggestAlternatives(intent TaskIntent) []string {
@@ -516,38 +539,47 @@ func (ar *AutonomousRouter) SelectModelWithFilter(ctx context.Context, intent Ta
 		var fit int
 		switch intent {
 		case IntentCoding:
-			fit = m.CodingScore*3 + m.ReasoningScore*2
-			if m.ProviderID == "chatgpt" {
-				fit += 150
+			fit = m.CodingScore*4 + m.ReasoningScore*2
+			if m.ModelID == ModelGPT41 {
+				fit += 500
 			}
 		case IntentResearch:
-			fit = m.ResearchScore*3 + m.ReasoningScore
-			if m.ProviderID == "perplexity" {
-				fit += 150
+			fit = m.ResearchScore*4 + m.ReasoningScore
+			if m.ModelID == ModelSonarPro {
+				fit += 500
 			}
 		case IntentDesign:
-			fit = m.DesignScore*3 + m.CodingScore*2
-			if m.ProviderID == "claude" {
-				fit += 150
+			fit = m.DesignScore*4 + m.CodingScore*2
+			if m.ModelID == ModelClaudeHaiku {
+				fit += 500
 			}
 		case IntentMathLogic:
-			fit = m.ReasoningScore*3 + m.CodingScore
-			if m.ProviderID == "deepseek" {
-				fit += 150
+			fit = m.ReasoningScore*4 + m.CodingScore
+			if m.ModelID == ModelDeepSeekFlash {
+				fit += 500
 			}
 		case IntentAnalysis:
-			fit = m.ReasoningScore*2 + m.ResearchScore*2
+			fit = m.ReasoningScore*3 + m.ResearchScore*2
+			if m.ModelID == ModelDeepSeekFlash || m.ModelID == ModelGPT41 {
+				fit += 200
+			}
 		case IntentComplexProject:
-			fit = m.CodingScore*2 + m.ReasoningScore*2 + m.DesignScore
+			fit = m.CodingScore*3 + m.ReasoningScore*2 + m.DesignScore
+			if m.ModelID == ModelGPT41 {
+				fit += 300
+			}
 		default: // IntentGeneral
 			if complexity == ComplexityLow {
 				costPenalty := int(m.InputCostPerM / 100)
 				fit = 100 - costPenalty + int(m.ReliabilityScore*20)
-				if m.ProviderID == "gemini" {
-					fit += 50
+				if m.ModelID == ModelGeminiFlash {
+					fit += 500
 				}
 			} else {
 				fit = m.ReasoningScore*2 + m.CodingScore
+				if m.ModelID == ModelGeminiFlash {
+					fit += 500
+				}
 			}
 		}
 

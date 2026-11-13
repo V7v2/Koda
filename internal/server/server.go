@@ -248,6 +248,10 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 		operatorToken:    opTok,
 		mux:              http.NewServeMux(),
 	}
+	s.engine.SetAdapterResolver(func(ctx context.Context, userID, providerID string) (provider.ProviderAdapter, error) {
+		ad, _, err := s.resolveExecutionAdapter(userID, providerID)
+		return ad, err
+	})
 	s.registerRoutes()
 	return s, nil
 }
@@ -383,7 +387,7 @@ func (s *Server) isAllowedHost(hostHeader string) bool {
 	h = strings.ToLower(strings.Trim(h, "[]"))
 
 	// Standard local loopback endpoints
-	if h == "127.0.0.1" || h == "localhost" || h == "::1" {
+	if h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "tauri.localhost" {
 		return true
 	}
 
@@ -440,12 +444,12 @@ func (s *Server) isAllowedOrigin(originHeader string) bool {
 		return false
 	}
 	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	if scheme != "https" && scheme != "http" {
+	if scheme != "https" && scheme != "http" && scheme != "tauri" {
 		return false
 	}
 	if s.cfg.IsProduction() && scheme != "https" {
 		h := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
-		if h != "127.0.0.1" && h != "localhost" && h != "::1" {
+		if h != "127.0.0.1" && h != "localhost" && h != "::1" && h != "tauri.localhost" {
 			return false
 		}
 	}

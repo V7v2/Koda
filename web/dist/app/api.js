@@ -1,7 +1,7 @@
 // Koda Typed HTTP & Server-Sent Events Client
 import { KodaOrchestrator } from "./orchestrator.js";
 
-let sessionToken = "";
+let sessionToken = typeof window !== "undefined" ? (localStorage.getItem("koda_session_token") || "") : "";
 let _isWebDemo = false;
 let _demoState = null;
 let _standaloneUser = null;
@@ -290,6 +290,45 @@ export function getBackendBase() {
   return "";
 }
 
+export async function ensureBackendBase() {
+  if (typeof window === "undefined") return "";
+  let base = getBackendBase();
+  if (base) return base;
+
+  const isDesktop = (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
+
+  if (isDesktop) {
+    if (window.__TAURI__?.core?.invoke) {
+      try {
+        base = await window.__TAURI__.core.invoke("get_backend_url");
+      } catch (_) {}
+    }
+    if (!base && window.__TAURI_INTERNALS__?.invoke) {
+      try {
+        base = await window.__TAURI_INTERNALS__.invoke("get_backend_url");
+      } catch (_) {}
+    }
+    if (!base) {
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        base = getBackendBase();
+        if (base) break;
+      }
+    }
+    if (base) {
+      window.__KODA_BACKEND_URL__ = base;
+      try { localStorage.setItem("koda_backend_url", base); } catch (_) {}
+    }
+  }
+  return base || "";
+}
+
 export function resolveURL(path) {
   if (path.startsWith("http://") || path.startsWith("https://")) {
     return path;
@@ -302,6 +341,7 @@ export function resolveURL(path) {
 }
 
 async function requestJSON(path, options = {}) {
+  await ensureBackendBase();
   const headers = {
     "Content-Type": "application/json",
     ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
@@ -321,6 +361,7 @@ async function requestJSON(path, options = {}) {
 
 export const kodaAPI = {
   async bootstrap() {
+    await ensureBackendBase();
     try {
       const data = await requestJSON("/api/v1/bootstrap");
       if (data && data.runtime && data.runtime.canonicalBackendConnected === false) {
@@ -328,6 +369,7 @@ export const kodaAPI = {
       }
       if (data && typeof data.sessionToken === "string" && data.sessionToken) {
         sessionToken = data.sessionToken;
+        try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
       }
       // If server returned valid bootstrap data, backend is active and managed providers are available
       _isWebDemo = false;
@@ -336,7 +378,23 @@ export const kodaAPI = {
       console.warn("Entering Standalone AiRouter Mode:", err.message);
       _isWebDemo = true;
       _standaloneUser = null;
-      let googleAuth = { configured: true, authenticated: false, user: null };
+
+      const isDesktop = typeof window !== "undefined" && (
+        window.location.hostname === "tauri.localhost" ||
+        window.location.protocol === "tauri:" ||
+        !!window.__TAURI_INTERNALS__ ||
+        !!window.__TAURI__ ||
+        !!window.__KODA_DESKTOP__
+      );
+
+      let googleAuth = isDesktop
+        ? { configured: true, authenticated: true, user: { id: "desktop_operator", email: "desktop@kodadev.in", name: "Koda Desktop Operator" } }
+        : { configured: true, authenticated: false, user: null };
+
+      if (isDesktop) {
+        _standaloneUser = googleAuth.user;
+      }
+
       try {
         const authResp = await fetch(resolveURL("/api/v1/auth/status"), { credentials: "include" });
         if (authResp.ok) {
@@ -344,7 +402,7 @@ export const kodaAPI = {
           if (authData && authData.authenticated && authData.user) {
             _standaloneUser = authData.user;
             googleAuth = { configured: true, authenticated: true, user: authData.user };
-          } else if (authData) {
+          } else if (authData && !isDesktop) {
             googleAuth = { configured: !!authData.configured, authenticated: false, user: null };
           }
         }
@@ -1147,20 +1205,30 @@ export const kodaAPI = {
     if (_isWebDemo) {
       return Promise.reject(new Error("Native registration requires the live Koda backend server."));
     }
-    return requestJSON("/api/v1/auth/register", {
+    const data = await requestJSON("/api/v1/auth/register", {
       method: "POST",
       body: JSON.stringify({ email: email || "", password: password || "", displayName: displayName || "" }),
     });
+    if (data && data.sessionToken) {
+      sessionToken = data.sessionToken;
+      try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+    }
+    return data;
   },
 
   async loginNative({ email, password } = {}) {
     if (_isWebDemo) {
       return Promise.reject(new Error("Native sign-in requires the live Koda backend server."));
     }
-    return requestJSON("/api/v1/auth/login", {
+    const data = await requestJSON("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({ email: email || "", password: password || "" }),
     });
+    if (data && data.sessionToken) {
+      sessionToken = data.sessionToken;
+      try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+    }
+    return data;
   },
 
   requestEmailVerification() {
@@ -1205,20 +1273,28 @@ export const kodaAPI = {
   },
 
   async logout(returnTo) {
-    if (_isWebDemo) {
+    try {
+      if (!_isWebDemo) {
+        await requestJSON("/api/v1/auth/logout", {
+          method: "POST",
+        });
+      }
+    } catch (_) {
+    } finally {
+      sessionToken = "";
+      _standaloneUser = null;
       if (_demoState) {
         _demoState.googleAuth = { configured: false, authenticated: false, user: null };
       }
-      sessionToken = "";
-      return Promise.resolve({ ok: true });
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("koda_session_token");
+          localStorage.removeItem("koda_google_user");
+          localStorage.removeItem("koda_desktop_operator");
+        } catch (_) {}
+      }
     }
-    try {
-      return await requestJSON("/api/v1/auth/logout", {
-        method: "POST",
-      });
-    } finally {
-      sessionToken = "";
-    }
+    return { ok: true };
   },
 
   getBackendURL() {
@@ -1477,7 +1553,14 @@ export const kodaAPI = {
   },
 
   async saveUserAPIKey(payload) {
-    if (_isWebDemo) {
+    const isDesktop = typeof window !== "undefined" && (
+      window.location.hostname === "tauri.localhost" ||
+      window.location.protocol === "tauri:" ||
+      !!window.__TAURI_INTERNALS__ ||
+      !!window.__TAURI__ ||
+      !!window.__KODA_DESKTOP__
+    );
+    if (_isWebDemo && !isDesktop) {
       if (!_standaloneUser) throw new Error("Sign in with Google to save API keys.");
       const apiKey = String(payload?.apiKey || "").trim();
       const customBaseUrl = String(payload?.baseUrl || "").trim();
@@ -1515,7 +1598,14 @@ export const kodaAPI = {
   },
 
   async deleteUserAPIKey(providerId) {
-    if (_isWebDemo) {
+    const isDesktop = typeof window !== "undefined" && (
+      window.location.hostname === "tauri.localhost" ||
+      window.location.protocol === "tauri:" ||
+      !!window.__TAURI_INTERNALS__ ||
+      !!window.__TAURI__ ||
+      !!window.__KODA_DESKTOP__
+    );
+    if (_isWebDemo && !isDesktop) {
       if (!_standaloneUser) throw new Error("Sign in with Google to manage API keys.");
       const provId = String(providerId || "").trim().toLowerCase();
       const map = loadStandaloneAPIKeys();
@@ -1529,7 +1619,14 @@ export const kodaAPI = {
   },
 
   async validateUserAPIKey(providerId, apiKey = "", baseUrl = "") {
-    if (_isWebDemo) {
+    const isDesktop = typeof window !== "undefined" && (
+      window.location.hostname === "tauri.localhost" ||
+      window.location.protocol === "tauri:" ||
+      !!window.__TAURI_INTERNALS__ ||
+      !!window.__TAURI__ ||
+      !!window.__KODA_DESKTOP__
+    );
+    if (_isWebDemo && !isDesktop) {
       const provId = String(providerId || "airouter").trim().toLowerCase();
       const map = loadStandaloneAPIKeys();
       const key = String(apiKey || map[provId]?.apiKey || "").trim();

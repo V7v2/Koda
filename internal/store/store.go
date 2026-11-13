@@ -128,15 +128,15 @@ func Open(dataDir string) (*Store, error) {
 	if loaded.RoutingPreferences.DefaultCodingPolicy == "" {
 		loaded.RoutingPreferences = domain.DefaultRoutingPreferences()
 	}
-	if loaded.Profile.Email == "" {
+	if loaded.Profile.ID == "" {
 		loaded.Profile = domain.UserProfile{
 			ID:                 "user_primary",
-			Email:              "aarancooldki@gmail.com",
-			Name:               "Aaran (Founder)",
+			Email:              "",
+			Name:               "Workspace Operator",
 			IsPrimary:          true,
 			LinkedEmails:       []string{},
 			RoutingPreferences: loaded.RoutingPreferences,
-			AuthStatus:         "local_configured",
+			AuthStatus:         "unauthenticated",
 			CreatedAt:          time.Now().UTC(),
 			UpdatedAt:          time.Now().UTC(),
 		}
@@ -281,12 +281,12 @@ func (s *Store) seedInitialWorkspace() {
 		RoutingPreferences: routingPrefs,
 		Profile: domain.UserProfile{
 			ID:                 "user_primary",
-			Email:              "aarancooldki@gmail.com",
-			Name:               "Aaran (Founder)",
+			Email:              "",
+			Name:               "Workspace Operator",
 			IsPrimary:          true,
 			LinkedEmails:       []string{},
 			RoutingPreferences: routingPrefs,
-			AuthStatus:         "local_configured",
+			AuthStatus:         "unauthenticated",
 			CreatedAt:          now,
 			UpdatedAt:          now,
 		},

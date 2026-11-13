@@ -88,6 +88,11 @@ func (e *Engine) SetCompletionEvaluator(eval CompletionEvaluator) {
 	e.orchestrator.evaluator = eval
 }
 
+// SetAdapterResolver assigns a dynamic user adapter resolver to the orchestrator.
+func (e *Engine) SetAdapterResolver(fn AdapterResolverFunc) {
+	e.orchestrator.SetAdapterResolver(fn)
+}
+
 // Router returns the autonomous router.
 func (e *Engine) Router() *AutonomousRouter {
 	return e.router
@@ -144,10 +149,15 @@ func (e *Engine) UpdateSettings(s EngineSettings) {
 
 // CreateTask synthesizes a plan and registers the task for execution, binding to userID.
 func (e *Engine) CreateTask(ctx context.Context, userID, goal string, mode OperatingMode, manualProvider, manualModel string) (*TaskRecord, error) {
+	return e.CreateTaskDynamic(ctx, userID, goal, mode, manualProvider, manualModel, nil)
+}
+
+// CreateTaskDynamic synthesizes a dynamic DAG plan with optional AI classification and registers the task.
+func (e *Engine) CreateTaskDynamic(ctx context.Context, userID, goal string, mode OperatingMode, manualProvider, manualModel string, classification *AIClassification) (*TaskRecord, error) {
 	if mode == "" {
 		mode = e.GetSettings().DefaultMode
 	}
-	task, err := e.planner.PlanGoal(ctx, userID, goal, mode, manualProvider, manualModel)
+	task, err := e.planner.PlanGoalDynamic(ctx, userID, goal, mode, manualProvider, manualModel, classification)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +211,7 @@ func (e *Engine) ExecuteChatTurnWithAdapter(ctx context.Context, prompt string, 
 		mode = e.GetSettings().DefaultMode
 	}
 
-	intent, comp := e.router.AnalyzeIntent(prompt, len(history))
+	intent, comp, _ := e.router.AnalyzeIntentHybrid(ctx, prompt, len(history), adapterOverride)
 	decision, err := e.router.SelectModel(ctx, intent, comp, mode, manualProvider, manualModel)
 	if err != nil {
 		return &decision, nil, err

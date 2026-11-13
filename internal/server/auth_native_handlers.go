@@ -103,6 +103,7 @@ func (s *Server) handleNativeRegister(w http.ResponseWriter, r *http.Request) {
 		"authMethod":              auth.AuthMethodKodaNative,
 		"userId":                  res.User.ID,
 		"user":                    res.User,
+		"sessionToken":            res.SessionToken,
 		"emailProviderConfigured": s.nativeAuth.IsEmailProviderConfigured(),
 		"emailVerificationSent":   res.EmailVerificationSent,
 	})
@@ -139,6 +140,7 @@ func (s *Server) handleNativeLogin(w http.ResponseWriter, r *http.Request) {
 		"authMethod":              auth.AuthMethodKodaNative,
 		"userId":                  user.ID,
 		"user":                    user,
+		"sessionToken":            rawTok,
 		"emailProviderConfigured": s.nativeAuth.IsEmailProviderConfigured(),
 	})
 }

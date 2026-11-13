@@ -33,6 +33,23 @@ func NewDeepSeekAdapter(apiKey, baseURL string, client *http.Client) *DeepSeekAd
 		client:  client,
 		models: []domain.ModelSpec{
 			{
+				ID:          "deepseek-v4.1-flash-1017",
+				ProviderID:  "deepseek",
+				DisplayName: "DeepSeek V4.1 Flash",
+				Description: "Deep mathematical reasoning, algorithms & formal logic model.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      false,
+					AudioInput:       false,
+					AudioOutput:      false,
+					SystemPrompt:     true,
+					ReasoningTier:    "deep_reasoning",
+					MaxContextTokens: 128000,
+					MaxOutputTokens:  8192,
+				},
+			},
+			{
 				ID:          "deepseek-reasoner",
 				ProviderID:  "deepseek",
 				DisplayName: "DeepSeek R1 (Reasoner)",

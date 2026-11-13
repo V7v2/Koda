@@ -50,3 +50,17 @@ service-account*.json
 Serby/
 
 scratch/
+
+# Rust / Tauri build outputs
+**/target/
+src-tauri/target/
+
+# Node / Remotion dependencies & renders
+node_modules/
+**/node_modules/
+remotion/out/
+remotion/renders/
+
+# Unrelated local scratch projects
+SUNDAY - Copy/
+

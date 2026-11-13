@@ -551,12 +551,12 @@ function renderTopbar(s) {
           Sign in with Google
         </a>
       ` : `
-        <span style="font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:9999px;border:1px solid var(--panel-border);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(activeEmail)}">
-          ${esc(activeEmail || "Google Account")}
+        <span style="font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:9999px;border:1px solid var(--panel-border);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(activeEmail || 'Workspace Operator')}">
+          ${esc(activeEmail || "Workspace Operator")}
         </span>
-        <a href="/logout" class="btn btn-secondary" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;color:#ef4444;border-color:rgba(239,68,68,0.3);text-decoration:none;" title="Sign out">
+        <button type="button" data-action="user-logout" class="btn btn-secondary" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;color:#ef4444;border-color:rgba(239,68,68,0.3);background:transparent;cursor:pointer;" title="Sign out">
           Log Out
-        </a>
+        </button>
       `}
       <a href="/settings" class="btn-icon" title="${isAuthed ? 'Account: ' + esc(activeEmail) : 'Settings'}" aria-label="Settings">
         ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}
@@ -2467,10 +2467,78 @@ export function render() {
   const app = document.getElementById("koda-app");
   if (!app) return;
 
-  // Enforce Google OAuth gate: user must be signed in with Google to access Koda Chat or API Keys
+  const isDesktop = typeof window !== "undefined" && (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
+
+  // Enforce auth gate: user must be signed in to access Koda Chat or API Keys
   if (s.bootstrapped && !s.googleAuth?.authenticated) {
     app.dataset.rendered = "";
     app.className = "app-auth-gate";
+    if (isDesktop) {
+      app.innerHTML = `
+        <div style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#050608);color:var(--text,#f5f7fa);">
+          <div style="max-width:440px;width:100%;padding:36px;border-radius:18px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.7);text-align:center;">
+            <div style="display:inline-flex;align-items:center;gap:8px;margin-bottom:16px;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,0.06);font-size:11px;font-family:var(--font-mono);letter-spacing:0.06em;color:var(--text-muted);">
+              <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;"></span>
+              KODA DESKTOP &middot; GOVERNED AI OS
+            </div>
+            <h1 id="koda-desktop-title" style="font-size:24px;font-weight:700;margin:0 0 8px;letter-spacing:-0.02em;">Welcome to Koda</h1>
+            <p id="koda-desktop-subtitle" style="font-size:13.5px;color:var(--text-muted);line-height:1.55;margin:0 0 24px;">
+              Sign in to access your local workspace, configure AI provider API keys, and run multi-model routing.
+            </p>
+
+            <div id="koda-desktop-auth-form" style="display:flex;flex-direction:column;gap:12px;text-align:left;">
+              <div id="koda-desktop-auth-error" style="display:none;padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:#fca5a5;font-size:12.5px;"></div>
+
+              <div id="koda-desktop-name-group" style="display:none;">
+                <label style="display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:4px;">NAME</label>
+                <input id="koda-desktop-name" type="text" placeholder="Your name" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.4);color:#fff;font-size:13.5px;" />
+              </div>
+
+              <div>
+                <label style="display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:4px;">EMAIL</label>
+                <input id="koda-desktop-email" type="email" autocomplete="email" placeholder="you@company.com" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.4);color:#fff;font-size:13.5px;" />
+              </div>
+
+              <div>
+                <label style="display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:4px;">PASSWORD</label>
+                <input id="koda-desktop-password" type="password" autocomplete="current-password" placeholder="••••••••" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.4);color:#fff;font-size:13.5px;" />
+              </div>
+
+              <button type="button" id="koda-desktop-auth-submit" data-action="desktop-submit-auth" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:none;background:#ffffff;color:#000000;font-size:14px;font-weight:600;cursor:pointer;">
+                Sign In
+              </button>
+
+              <div style="display:flex;justify-content:center;margin-top:4px;">
+                <button type="button" data-action="desktop-toggle-mode" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;">
+                  Need an account? <span style="color:#ffffff;text-decoration:underline;">Create one</span>
+                </button>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:12px;margin:8px 0 4px;">
+                <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+                <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">OR</span>
+                <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+              </div>
+
+              <button type="button" data-action="desktop-continue-operator" style="width:100%;padding:11px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#ffffff;font-size:13px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+                <span>⚡ Continue as Local Workspace Operator</span>
+              </button>
+              <div style="font-size:11px;color:var(--text-muted);text-align:center;">
+                Instant offline access &mdash; credentials never leave your machine
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     app.innerHTML = `
       <div style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#050608);color:var(--text,#f5f7fa);">
         <div style="max-width:420px;width:100%;padding:32px;border-radius:16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.65);text-align:center;">
@@ -2962,8 +3030,95 @@ function handleClick(e) {
   if (!action) return;
 
   switch (action) {
+    case "desktop-submit-auth": {
+      const emailEl = document.getElementById("koda-desktop-email");
+      const passEl = document.getElementById("koda-desktop-password");
+      const nameEl = document.getElementById("koda-desktop-name");
+      const nameGroup = document.getElementById("koda-desktop-name-group");
+      const errEl = document.getElementById("koda-desktop-auth-error");
+      const btn = document.getElementById("koda-desktop-auth-submit");
+
+      const email = emailEl?.value?.trim() || "";
+      const password = passEl?.value || "";
+      const displayName = nameEl?.value?.trim() || "";
+      const isRegister = nameGroup && nameGroup.style.display !== "none";
+
+      if (!email || !password) {
+        if (errEl) { errEl.textContent = "Please enter both email and password."; errEl.style.display = "block"; }
+        break;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = isRegister ? "Creating account…" : "Signing in…"; }
+
+      const authAction = isRegister
+        ? kodaAPI.registerNative({ email, password, displayName })
+        : kodaAPI.loginNative({ email, password });
+
+      authAction.then(async () => {
+        try { localStorage.setItem("koda_desktop_operator", "false"); } catch (_) {}
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(false);
+        }
+        const app = document.getElementById("koda-app");
+        if (app) app.dataset.rendered = "";
+        render();
+        showToast(isRegister ? "Account created and signed in" : "Signed in successfully", "ok", 3000);
+      }).catch(err => {
+        if (btn) { btn.disabled = false; btn.textContent = isRegister ? "Create Account" : "Sign In"; }
+        if (errEl) { errEl.textContent = err.message || "Authentication failed. Try again."; errEl.style.display = "block"; }
+      });
+      break;
+    }
+    case "desktop-toggle-mode": {
+      const nameGroup = document.getElementById("koda-desktop-name-group");
+      const btn = document.getElementById("koda-desktop-auth-submit");
+      const title = document.getElementById("koda-desktop-title");
+      const subtitle = document.getElementById("koda-desktop-subtitle");
+      const toggleBtn = e.target.closest("[data-action='desktop-toggle-mode']");
+
+      if (nameGroup) {
+        const isRegistering = nameGroup.style.display !== "none";
+        if (isRegistering) {
+          nameGroup.style.display = "none";
+          if (btn) btn.textContent = "Sign In";
+          if (title) title.textContent = "Welcome to Koda";
+          if (subtitle) subtitle.textContent = "Sign in to access your local workspace, configure AI provider API keys, and run multi-model routing.";
+          if (toggleBtn) toggleBtn.innerHTML = `Need an account? <span style="color:#ffffff;text-decoration:underline;">Create one</span>`;
+        } else {
+          nameGroup.style.display = "block";
+          if (btn) btn.textContent = "Create Account";
+          if (title) title.textContent = "Create Koda Account";
+          if (subtitle) subtitle.textContent = "Create a local account with email and password to store your workspace conversations and keys.";
+          if (toggleBtn) toggleBtn.innerHTML = `Already have an account? <span style="color:#ffffff;text-decoration:underline;">Sign in</span>`;
+        }
+      }
+      break;
+    }
+    case "desktop-continue-operator": {
+      try { localStorage.setItem("koda_desktop_operator", "true"); } catch (_) {}
+      if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+        await window.__kodaReloadBootstrap(false);
+      }
+      const app = document.getElementById("koda-app");
+      if (app) app.dataset.rendered = "";
+      render();
+      showToast("Entered workspace as Local Operator", "ok", 3000);
+      break;
+    }
+    case "user-logout": {
+      kodaAPI.logout().then(async () => {
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(false);
+        }
+        const app = document.getElementById("koda-app");
+        if (app) app.dataset.rendered = "";
+        render();
+        showToast("Signed out of Koda workspace", "ok", 3000);
+      });
+      break;
+    }
     case "open-apikeys-modal": {
-      if (!getState().googleAuth?.authenticated) {
+      if (!isDesktop && !getState().googleAuth?.authenticated) {
         showToast("Sign in with Google first", "err", 2500);
         break;
       }
@@ -2999,7 +3154,7 @@ function handleClick(e) {
       break;
     }
     case "save-user-apikey": {
-      if (!getState().googleAuth?.authenticated) {
+      if (!isDesktop && !getState().googleAuth?.authenticated) {
         showToast("Sign in with Google first", "err", 2500);
         break;
       }
@@ -4647,6 +4802,11 @@ function handleKeydown(e) {
   }
   if (e.key === "Enter") {
     const eid = e.target?.id;
+    if (eid === "koda-desktop-email" || eid === "koda-desktop-password" || eid === "koda-desktop-name") {
+      e.preventDefault();
+      document.getElementById("koda-desktop-auth-submit")?.click();
+      return;
+    }
     if (eid === "koda-auth-email") {
       e.preventDefault();
       const targetBtn = document.querySelector("[data-action='submit-email-continue']") || document.querySelector("[data-action='submit-native-register']") || document.querySelector("[data-action='submit-native-login']");

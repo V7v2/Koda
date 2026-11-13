@@ -39,31 +39,34 @@ func NormalizeAiRouterBaseURL(raw string) string {
 }
 
 func NewAiRouterAdapter(apiKey, baseURL string, client *http.Client) *AiRouterAdapter {
+	if client == nil {
+		client = DefaultStreamingHTTPClient()
+	}
 	return &AiRouterAdapter{
 		apiKey:  strings.TrimSpace(apiKey),
 		baseURL: NormalizeAiRouterBaseURL(baseURL),
 		client:  client,
 		models: []domain.ModelSpec{
 			{
-				ID:          "gpt-4o",
+				ID:          "sonar-pro",
 				ProviderID:  "airouter",
-				DisplayName: "GPT-4o (via AiRouter)",
-				Description: "Routed via AiRouter unified gateway.",
+				DisplayName: "Sonar Pro (via AiRouter)",
+				Description: "Live web-grounded research via Perplexity Sonar Pro on AiRouter.",
 				Capabilities: domain.Capabilities{
 					Streaming:        true,
 					ToolCalling:      true,
-					VisionInput:      true,
+					VisionInput:      false,
 					SystemPrompt:     true,
 					ReasoningTier:    "standard",
 					MaxContextTokens: 128000,
-					MaxOutputTokens:  16384,
+					MaxOutputTokens:  8192,
 				},
 			},
 			{
-				ID:          "claude-3-7-sonnet-latest",
+				ID:          "claude-haiku-5.5",
 				ProviderID:  "airouter",
-				DisplayName: "Claude 3.7 Sonnet (via AiRouter)",
-				Description: "Routed via AiRouter unified gateway.",
+				DisplayName: "Claude Haiku 5.5 (via AiRouter)",
+				Description: "Design, aesthetic styling & creative UI via Anthropic Claude Haiku 5.5 on AiRouter.",
 				Capabilities: domain.Capabilities{
 					Streaming:        true,
 					ToolCalling:      true,
@@ -75,17 +78,47 @@ func NewAiRouterAdapter(apiKey, baseURL string, client *http.Client) *AiRouterAd
 				},
 			},
 			{
-				ID:          "gemini-2.5-pro",
+				ID:          "gemini-3.5-flash",
 				ProviderID:  "airouter",
-				DisplayName: "Gemini 2.5 Pro (via AiRouter)",
-				Description: "Routed via AiRouter unified gateway.",
+				DisplayName: "Gemini 3.5 Flash (via AiRouter)",
+				Description: "High-speed conversational dialogue & classification via Google Gemini 3.5 Flash on AiRouter.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      true,
+					SystemPrompt:     true,
+					ReasoningTier:    "fast",
+					MaxContextTokens: 1048576,
+					MaxOutputTokens:  8192,
+				},
+			},
+			{
+				ID:          "gpt-4.1",
+				ProviderID:  "airouter",
+				DisplayName: "GPT-4.1 (via AiRouter)",
+				Description: "Programming, coding & full software engineering via OpenAI GPT-4.1 on AiRouter.",
 				Capabilities: domain.Capabilities{
 					Streaming:        true,
 					ToolCalling:      true,
 					VisionInput:      true,
 					SystemPrompt:     true,
 					ReasoningTier:    "deep_reasoning",
-					MaxContextTokens: 2097152,
+					MaxContextTokens: 128000,
+					MaxOutputTokens:  8192,
+				},
+			},
+			{
+				ID:          "deepseek-v4.1-flash-1017",
+				ProviderID:  "airouter",
+				DisplayName: "DeepSeek V4.1 Flash (via AiRouter)",
+				Description: "Mathematical proofs, deep logic & algorithmic reasoning via DeepSeek V4.1 Flash on AiRouter.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      false,
+					SystemPrompt:     true,
+					ReasoningTier:    "deep_reasoning",
+					MaxContextTokens: 128000,
 					MaxOutputTokens:  8192,
 				},
 			},
@@ -157,52 +190,32 @@ func (a *AiRouterAdapter) SupportsModel(modelID string) (domain.ModelSpec, bool)
 
 func (a *AiRouterAdapter) resolveUpstreamModelID(modelID string) string {
 	id := strings.TrimSpace(modelID)
-	lowerBase := strings.ToLower(a.baseURL)
-	if strings.Contains(lowerBase, "airouter.in") || strings.HasPrefix(a.apiKey, "sk-air-") {
-		if strings.Contains(id, "/") {
-			return id
-		}
-		m := map[string]string{
-			"gemini-3.5-flash":           "google/gemini-3.5-flash",
-			"claude-haiku-5.5":           "anthropic/claude-haiku-5.5",
-			"gpt-4.1":                    "openai/gpt-4.1",
-			"deepseek-v4.1-flash-1017":   "deepseek/deepseek-v4.1-flash-1017",
-			"sonar-pro":                  "perplexity/sonar",
-			"claude-3-7-sonnet-latest":   "anthropic/claude-haiku-5.5",
-			"claude-3-5-sonnet-20241022": "anthropic/claude-haiku-5.5",
-			"gemini-2.5-pro":             "google/gemini-3.5-flash",
-			"gemini-2.0-flash":           "google/gemini-3.5-flash",
-			"gpt-4o":                     "openai/gpt-4.1",
-			"gpt-4o-mini":                "openai/gpt-4.1",
-			"o3-mini":                    "openai/gpt-4.1",
-			"deepseek-chat":              "deepseek/deepseek-v4.1-flash-1017",
-			"deepseek-reasoner":          "deepseek/deepseek-v4.1-flash-1017",
-		}
-		if mapped, ok := m[id]; ok {
-			return mapped
-		}
-		return "openai/gpt-5-mini"
+	if strings.Contains(id, "/") {
+		return id
 	}
-	if strings.Contains(lowerBase, "openrouter.ai") && !strings.Contains(id, "/") {
-		lowerID := strings.ToLower(id)
-		switch {
-		case strings.HasPrefix(lowerID, "gpt-") || strings.HasPrefix(lowerID, "o1") || strings.HasPrefix(lowerID, "o3") || strings.HasPrefix(lowerID, "o4"):
-			return "openai/" + id
-		case strings.HasPrefix(lowerID, "claude-"):
-			return "anthropic/" + id
-		case strings.HasPrefix(lowerID, "gemini-"):
-			return "google/" + id
-		case strings.HasPrefix(lowerID, "deepseek-"):
-			return "deepseek/" + id
-		case strings.HasPrefix(lowerID, "grok-"):
-			return "x-ai/" + id
-		case strings.HasPrefix(lowerID, "mistral-") || strings.HasPrefix(lowerID, "codestral"):
-			return "mistralai/" + id
-		case strings.HasPrefix(lowerID, "llama-"):
-			return "meta-llama/" + id
-		case strings.HasPrefix(lowerID, "sonar"):
-			return "perplexity/" + id
-		}
+	// Strict canonical mappings for the 5 permitted KIO models
+	canonicalMap := map[string]string{
+		"gemini-3.5-flash":         "google/gemini-3.5-flash",
+		"claude-haiku-5.5":         "anthropic/claude-haiku-5.5",
+		"gpt-4.1":                  "openai/gpt-4.1",
+		"deepseek-v4.1-flash-1017": "deepseek/deepseek-v4.1-flash-1017",
+		"sonar-pro":                "perplexity/sonar-pro",
+	}
+	if mapped, ok := canonicalMap[id]; ok {
+		return mapped
+	}
+	lowerID := strings.ToLower(id)
+	switch {
+	case strings.HasPrefix(lowerID, "gpt-") || strings.HasPrefix(lowerID, "o1") || strings.HasPrefix(lowerID, "o3") || strings.HasPrefix(lowerID, "o4"):
+		return "openai/" + id
+	case strings.HasPrefix(lowerID, "claude-"):
+		return "anthropic/" + id
+	case strings.HasPrefix(lowerID, "gemini-"):
+		return "google/" + id
+	case strings.HasPrefix(lowerID, "deepseek-"):
+		return "deepseek/" + id
+	case strings.HasPrefix(lowerID, "sonar"):
+		return "perplexity/" + id
 	}
 	return id
 }
@@ -216,7 +229,14 @@ func (a *AiRouterAdapter) ValidateKey(ctx context.Context, apiKey string) error 
 	if key == "" {
 		return fmt.Errorf("%w: AiRouter API key is required", ErrCredentialsMissing)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/models", nil)
+	if !strings.HasPrefix(key, "sk-") && !strings.HasPrefix(key, "air-") {
+		return fmt.Errorf("invalid API key format: AiRouter keys must start with 'sk-' or 'air-'")
+	}
+	upstreamBase := a.baseURL
+	if (upstreamBase == "" || upstreamBase == DefaultAiRouterBaseURL) && strings.HasPrefix(key, "sk-air-") {
+		upstreamBase = "https://api.airouter.in/v1"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstreamBase+"/models", nil)
 	if err != nil {
 		return err
 	}
@@ -275,7 +295,7 @@ func (a *AiRouterAdapter) StreamCompletion(ctx context.Context, req CompletionRe
 	}
 
 	upstreamBase := a.baseURL
-	if strings.HasPrefix(a.apiKey, "sk-air-") {
+	if (upstreamBase == "" || upstreamBase == DefaultAiRouterBaseURL) && strings.HasPrefix(a.apiKey, "sk-air-") {
 		upstreamBase = "https://api.airouter.in/v1"
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, upstreamBase+"/chat/completions", bytes.NewReader(payload))
