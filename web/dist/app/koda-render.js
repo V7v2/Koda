@@ -43,18 +43,49 @@ function inrInputToPaise(raw) {
 // ─── Safe Markdown Renderer ───────────────────────────────────────────────────
 export function renderMarkdownSafe(text) {
   if (!text) return "";
-  // 1. Safe HTML escape first to prevent any script or arbitrary tag injection
-  let s = esc(text);
 
-  // 2. Extract and protect code blocks
+  // 1. Delimiter normalization on raw text
+  let raw = String(text);
+  // Normalize triple single quotes (''') and triple double quotes (""") into standard markdown backtick fences
+  raw = raw.replace(/'''/g, "```").replace(/"""/g, "```");
+
+  // 2. Extract and protect Markdown images BEFORE any escaping or formatting: ![alt](url)
+  // This prevents URL query parameters (&) or titles from getting mangled by escaping, newlines, or italics
+  const imageCards = [];
+  raw = raw.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s\)\"\']+)(?:\s+["']([^"']*)["'])?\)/gi, (_, alt, url, title) => {
+    const idx = imageCards.length;
+    imageCards.push({
+      alt: (alt || "Image").trim(),
+      url: url.trim(),
+      title: (title || alt || "Image").trim()
+    });
+    return `@@KODA_IMAGE_CARD_${idx}@@`;
+  });
+
+  // 3. Safe HTML escape first to prevent any script or arbitrary tag injection
+  let s = esc(raw);
+
+  // Catch escaped quotes if text came in pre-escaped
+  s = s.replace(/&#39;&#39;&#39;/g, "```").replace(/&quot;&quot;&quot;/g, "```");
+
+  // Auto-close unclosed code block if truncated or streaming (odd number of ```)
+  const fenceMatches = s.match(/```/g);
+  if (fenceMatches && fenceMatches.length % 2 !== 0) {
+    s += "\n```";
+  }
+
+  // 4. Extract and protect code blocks
   const codeBlocks = [];
   s = s.replace(/```([a-zA-Z0-9_\-\+]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
     const idx = codeBlocks.length;
-    codeBlocks.push({ lang, code });
+    codeBlocks.push({
+      lang: (lang || "").trim(),
+      code: code.replace(/^\n+|\n+$/g, "")
+    });
     return `@@KODA_CODE_BLOCK_${idx}@@`;
   });
 
-  // 3. Extract and protect inline code
+  // 5. Extract and protect inline code
   const inlineCodes = [];
   s = s.replace(/`([^`\n]+)`/g, (_, code) => {
     const idx = inlineCodes.length;
@@ -62,23 +93,28 @@ export function renderMarkdownSafe(text) {
     return `@@KODA_INLINE_CODE_${idx}@@`;
   });
 
-  // 4. Headings (###, ##, #)
+  // 6. Standard Markdown links: [text](url) - parsed after images to avoid conflicts
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/gi, (_, label, url) => {
+    return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;text-decoration:underline;text-underline-offset:3px;">${label}</a>`;
+  });
+
+  // 5. Headings (###, ##, #)
   s = s.replace(/^### (.*$)/gim, '<h4 style="font-size:13px;font-weight:700;margin:10px 0 4px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h4>');
   s = s.replace(/^## (.*$)/gim, '<h3 style="font-size:14px;font-weight:700;margin:12px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h3>');
   s = s.replace(/^# (.*$)/gim, '<h2 style="font-size:15px;font-weight:700;margin:14px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h2>');
 
-  // 5. Blockquotes (> ...)
+  // 6. Blockquotes (> ...)
   s = s.replace(/^\&gt; (.*$)/gim, '<blockquote style="border-left:2px solid var(--panel-border);padding-left:12px;margin:8px 0;color:var(--text-muted);font-style:italic;">$1</blockquote>');
 
-  // 6. Strong / bold (**text** or __text__)
+  // 7. Strong / bold (**text** or __text__)
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
   s = s.replace(/__([^_]+)__/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
 
-  // 7. Emphasis / italic (*text* or _text_)
+  // 8. Emphasis / italic (*text* or _text_)
   s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--text-muted);">$1</em>');
   s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--text-muted);">$1</em>');
 
-  // 7b. Format and humanize LaTeX math expressions into clean readable typography
+  // 8b. Format and humanize LaTeX math expressions into clean readable typography
   s = s.replace(/\\approx/g, "≈");
   s = s.replace(/\\times/g, "×");
   s = s.replace(/\\cdot/g, "·");
@@ -126,7 +162,7 @@ export function renderMarkdownSafe(text) {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:#93c5fd;background:rgba(255,255,255,0.04);padding:1px 5px;border-radius:3px;">${formula.trim()}</code>`;
   });
 
-  // 7c. Parse Markdown Tables (| col1 | col2 | \n | --- | --- | \n | val1 | val2 |)
+  // 8c. Parse Markdown Tables (| col1 | col2 | \n | --- | --- | \n | val1 | val2 |)
   s = s.replace(/((?:^|\n)\|[^\n]+\|\r?\n\|[-:\s|]+\|\r?\n(?:\|[^\n]+\|\r?\n?)+)/g, (tableText) => {
     const rawLines = tableText.trim().split("\n").map(l => l.trim()).filter(Boolean);
     if (rawLines.length < 2) return tableText;
@@ -154,25 +190,77 @@ export function renderMarkdownSafe(text) {
     </div>`;
   });
 
-  // 8. Numbered lists (1. item) & Bullet points (- item or * item)
+  // 9. Numbered lists (1. item) & Bullet points (- item or * item)
   s = s.replace(/^\s*(\d+)\.\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);font-weight:600;flex-shrink:0;min-width:18px;">$1.</span><span>$2</span></div>');
   s = s.replace(/^\s*[\*\-]\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
 
-  // 8b. Preserve paragraph breaks and line breaks outside block elements
+  // 9b. Photo Prompt AI Render Button Enhancer: detect text prompts for photo generation and offer instant rendering
+  s = s.replace(/(?:<strong[^>]*>Prompt:?<\/strong>|<em[^>]*>Prompt:?<\/em>|Prompt:)\s*(?:<br>|\n)?\s*(?:<em[^>]*>)?([A-Za-z0-9\s,\-\.]{25,})(?:<\/em>)?/gi, (match, promptText) => {
+    const cleanPrompt = promptText.replace(/<[^>]+>/g, "").trim();
+    if (!cleanPrompt || cleanPrompt.length < 20) return match;
+    return `${match}<div style="margin:10px 0;"><button type="button" class="btn-quick-photo" data-action="quick-generate-photo" data-prompt="${esc(cleanPrompt)}" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;background:rgba(255,85,0,0.12);border:1px solid rgba(255,85,0,0.4);color:#ff8844;font-size:11.5px;font-weight:600;border-radius:6px;cursor:pointer;transition:all 0.15s ease;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg><span>Render Photo with AI</span></button></div>`;
+  });
+
+  // 10. Preserve paragraph breaks and line breaks outside block elements
   s = s.replace(/\n{2,}/g, '<div style="height:10px;"></div>');
   s = s.replace(/\n/g, '<br>');
   s = s.replace(/(<\/(?:div|h[2-4]|blockquote)>)\s*<br>/gi, '$1');
   s = s.replace(/<br>\s*(<(?:div|h[2-4]|blockquote)\b)/gi, '$1');
 
-  // 9. Restore inline code (plain mono text, NOT boxed or orange)
+  // 11. Restore inline code (plain mono text, NOT boxed or orange)
   s = s.replace(/@@KODA_INLINE_CODE_(\d+)@@/g, (_, idx) => {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:inherit;background:transparent;padding:0 2px;">${inlineCodes[idx]}</code>`;
   });
 
-  // 10. Restore code blocks with header and dedicated Copy button
+  // 12. Restore code blocks with SVG detection and dedicated Visual Graphic tab
   s = s.replace(/@@KODA_CODE_BLOCK_(\d+)@@/g, (_, idx) => {
     const item = codeBlocks[idx];
     const lang = (item.lang || "code").toLowerCase();
+    const isSvg = (lang === "svg" || lang === "xml" || lang === "html") && (item.code.includes("&lt;svg") || item.code.includes("<svg"));
+
+    if (isSvg) {
+      const rawSvg = item.code
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&amp;/g, "&");
+      const svgMatch = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
+      if (svgMatch) {
+        const cleanSvg = svgMatch[0]
+          .replace(/<script[\s\S]*?<\/script>/gi, "")
+          .replace(/\bon\w+\s*=\s*(['"]).*?\1/gi, "");
+
+        return `
+        <div class="code-wrapper is-graphic-card" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.12);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
+          <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);">
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-view-tab is-active" data-action="toggle-code-view" data-view="preview" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>Visual Graphic</span>
+              </button>
+              <button type="button" class="btn-view-tab" data-action="toggle-code-view" data-view="code" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:transparent;color:var(--text-muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                <span>Code (${esc(lang)})</span>
+              </button>
+            </div>
+            <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              <span>Copy code</span>
+            </button>
+          </div>
+          <div class="code-preview-pane" style="display:flex;justify-content:center;align-items:center;padding:24px;background:radial-gradient(circle at center, rgba(255,255,255,0.05) 0%, rgba(13,13,17,0.98) 100%);min-height:260px;overflow:hidden;">
+            <div style="max-width:100%;max-height:480px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+              ${cleanSvg}
+            </div>
+          </div>
+          <div class="code-text-pane" style="display:none;">
+            <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
+          </div>
+        </div>`;
+      }
+    }
+
     return `
     <div class="code-wrapper" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.3);">
       <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);">
@@ -183,6 +271,31 @@ export function renderMarkdownSafe(text) {
         </button>
       </div>
       <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
+    </div>`;
+  });
+
+  // 13. Restore Markdown image cards with smart Pollinations fallback
+  s = s.replace(/@@KODA_IMAGE_CARD_(\d+)@@/g, (_, idx) => {
+    const card = imageCards[idx];
+    if (!card) return "";
+    const safeAlt = esc(card.alt);
+    const safeUrl = esc(card.url);
+    const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(card.alt)}?width=1024&height=1024&nologo=true`;
+    return `
+    <div class="koda-media-card" style="margin:16px 0;max-width:620px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.03);box-shadow:0 6px 24px rgba(0,0,0,0.4);">
+      <div style="position:relative;background:#0d0d11;display:flex;align-items:center;justify-content:center;min-height:240px;max-height:540px;overflow:hidden;">
+        <img src="${safeUrl}" alt="${safeAlt}" loading="lazy" style="width:100%;height:auto;max-height:540px;object-fit:contain;display:block;" onerror="if(!this.dataset.triedFallback){this.dataset.triedFallback='1';this.src='${fallbackUrl}';}else{this.onerror=null;this.parentElement.innerHTML='<div style=\\'padding:24px;text-align:center;color:var(--text-muted);font-size:12px;\\'>Image could not be loaded</div>';}" />
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.04);border-top:1px solid rgba(255,255,255,0.08);font-size:11.5px;color:var(--text-muted);">
+        <span style="display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text);">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ff5500" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+          ${safeAlt}
+        </span>
+        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--tx-3);text-decoration:none;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
+          <span>Open Full Res</span>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
+      </div>
     </div>`;
   });
 
@@ -2908,6 +3021,51 @@ function handleClick(e) {
           }
         }, 2200);
       }
+      break;
+    }
+    case "toggle-code-view": {
+      const btn = e.target.closest("[data-action='toggle-code-view']");
+      const wrapper = btn?.closest(".code-wrapper");
+      if (!wrapper) break;
+      const targetView = btn.getAttribute("data-view");
+      const previewPane = wrapper.querySelector(".code-preview-pane");
+      const textPane = wrapper.querySelector(".code-text-pane");
+      const allTabs = wrapper.querySelectorAll("[data-action='toggle-code-view']");
+      allTabs.forEach(t => {
+        const isActive = t === btn;
+        t.classList.toggle("is-active", isActive);
+        t.style.background = isActive ? "rgba(255,255,255,0.14)" : "transparent";
+        t.style.color = isActive ? "#fff" : "var(--text-muted)";
+      });
+      if (targetView === "preview") {
+        if (previewPane) previewPane.style.display = "flex";
+        if (textPane) textPane.style.display = "none";
+      } else {
+        if (previewPane) previewPane.style.display = "none";
+        if (textPane) textPane.style.display = "block";
+      }
+      break;
+    }
+    case "quick-generate-photo": {
+      const btn = e.target.closest("[data-action='quick-generate-photo']");
+      const prompt = btn?.getAttribute("data-prompt");
+      if (!prompt) break;
+      const container = btn.parentElement;
+      const encoded = encodeURIComponent(prompt.trim());
+      const imgUrl = `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&nologo=true`;
+      container.innerHTML = `
+      <div class="koda-media-card" style="margin:12px 0;max-width:620px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.03);box-shadow:0 6px 24px rgba(0,0,0,0.4);">
+        <div style="position:relative;background:#0d0d11;display:flex;align-items:center;justify-content:center;min-height:240px;max-height:520px;overflow:hidden;">
+          <img src="${imgUrl}" alt="${esc(prompt)}" loading="lazy" style="width:100%;height:auto;max-height:520px;object-fit:contain;display:block;" />
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.04);border-top:1px solid rgba(255,255,255,0.08);font-size:11.5px;color:var(--text-muted);">
+          <span style="display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text);">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ff5500" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            Generated Photo
+          </span>
+          <a href="${imgUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--tx-3);text-decoration:none;font-size:11px;">Open Full Res</a>
+        </div>
+      </div>`;
       break;
     }
     case "set-mode": {

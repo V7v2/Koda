@@ -1435,34 +1435,56 @@ button, input, select, textarea {
 /* Composer Bar (Single Bar) */
 .comp {
   grid-area: comp;
-  padding: var(--space-2) var(--space-6) var(--space-3);
+  padding: 12px var(--space-6) 24px;
   background-color: var(--bg);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid transparent;
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-width: 900px;
   width: 100%;
   margin: 0 auto;
-  transition: margin-bottom 0.35s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s ease;
+  transition: border-color 0.25s ease;
+}
+
+.app:not(.is-empty-chat) .comp {
+  border-top: 1px solid var(--line);
 }
 
 .app.is-empty-chat .feed {
-  justify-content: flex-end;
-  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: var(--space-4) var(--space-6);
+  min-height: 0;
 }
 
 .app.is-empty-chat .feed__inner {
-  justify-content: flex-end;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  margin: auto 0;
+  flex: 1;
+  width: 100%;
+  max-width: 840px;
 }
 
 .app.is-empty-chat .home-hero {
-  margin: 0 0 24px 0;
+  margin: auto 0;
   padding: 0;
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
 }
 
 .app.is-empty-chat .comp {
-  margin-bottom: max(16px, calc(50dvh - 195px));
+  margin-bottom: 0;
   border-top-color: transparent;
 }
 
