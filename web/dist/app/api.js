@@ -1375,6 +1375,24 @@ export const kodaAPI = {
     return { ok: true };
   },
 
+  async loginJudgeDemo() {
+    const resp = await fetch(resolveURL("/api/auth?action=judge-login"), {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      sessionToken = data.sessionToken || "";
+      if (typeof window !== "undefined") {
+        try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+        try { localStorage.setItem("koda_google_user", JSON.stringify(data.user)); } catch (_) {}
+      }
+      return data;
+    }
+    throw new Error(data.error || "Failed to sign in with Judge Pass");
+  },
+
   getBackendURL() {
     return getBackendBase();
   },
@@ -1650,7 +1668,20 @@ export const kodaAPI = {
       let baseUrl = customBaseUrl;
       let label = provId === "airouter" ? "AiRouter" : provId;
 
-      // Always perform live upstream connection verification before saving as connected
+      // 1. Immediately record key with "testing" state so persistence is independent and immediate
+      const initialMap = loadStandaloneAPIKeys();
+      initialMap[provId] = {
+        apiKey,
+        baseUrl,
+        label,
+        status: "testing",
+        error: "",
+        lastVerified: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      saveStandaloneAPIKeys(initialMap);
+
+      // 2. Perform live upstream inference verification
       let verifyOk = false;
       let verifyError = "";
       try {

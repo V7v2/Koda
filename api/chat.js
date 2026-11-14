@@ -254,7 +254,7 @@ function selectModel(intent, complexity, mode, manualProvider, manualModel, isAl
 function normalizeBaseUrl(raw) {
   let u = String(raw || "").trim().replace(/\/+$/, "");
   u = u.replace(/\/chat\/completions$/, "").replace(/\/+$/, "");
-  return u || "https://airouter.one/v1";
+  return u || "https://api.airouter.in/v1";
 }
 
 function resolveUpstreamModel(modelId, baseUrl) {
@@ -723,13 +723,20 @@ CRITICAL FORMATTING GUIDELINES:
   let upstreamResp;
   try {
     upstreamResp = await callUpstream(activeBaseUrl);
-    if (upstreamResp.status === 401 && activeBaseUrl === "https://airouter.one/v1") {
-      for (const alt of ["https://api.airouter.io/v1", "https://openrouter.ai/api/v1"]) {
-        const retryResp = await callUpstream(alt);
-        if (retryResp.ok) {
-          upstreamResp = retryResp;
-          break;
-        }
+    if (!upstreamResp.ok && (activeBaseUrl.includes("airouter") || activeBaseUrl.includes("openrouter"))) {
+      const alternates = [
+        "https://api.airouter.in/v1",
+        "https://airouter.one/v1",
+        "https://openrouter.ai/api/v1",
+      ].filter(u => u !== activeBaseUrl);
+      for (const alt of alternates) {
+        try {
+          const retryResp = await callUpstream(alt);
+          if (retryResp.ok) {
+            upstreamResp = retryResp;
+            break;
+          }
+        } catch (_) {}
       }
     }
   } catch (err) {

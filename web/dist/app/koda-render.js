@@ -40,6 +40,8 @@ function inrInputToPaise(raw) {
   return rupees * 100 + paise;
 }
 
+const _apiKeyDrafts = {};
+
 // ─── Pure Vanilla JS ZIP Archive Creator (Method 0: Store, UTF-8 flag) ─────────
 export function createZipBlob(files) {
   const textEncoder = new TextEncoder();
@@ -2743,18 +2745,31 @@ export function render() {
 
     app.innerHTML = `
       <div style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#050608);color:var(--text,#f5f7fa);">
-        <div style="max-width:420px;width:100%;padding:32px;border-radius:16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.65);text-align:center;">
+        <div style="max-width:440px;width:100%;padding:32px;border-radius:16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.65);text-align:center;">
           <div style="display:inline-flex;align-items:center;gap:8px;margin-bottom:14px;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,0.06);font-size:11px;font-family:var(--font-mono);letter-spacing:0.06em;color:var(--text-muted);">
-            KODA WORKSPACE
+            KODA WORKSPACE &middot; AUTONOMOUS AI OS
           </div>
-          <h1 style="font-size:22px;font-weight:700;margin:0 0 8px;">Sign in with Google</h1>
-          <p style="font-size:13.5px;color:var(--text-muted);line-height:1.55;margin:0 0 24px;">
-            Sign in with your Google account to access Koda Chat, connect your AiRouter API key, and use task-based model routing.
+          <h1 style="font-size:22px;font-weight:700;margin:0 0 8px;">Sign in to Koda</h1>
+          <p style="font-size:13.5px;color:var(--text-muted);line-height:1.55;margin:0 0 22px;">
+            Sign in with your Google account or enter with the Judge Evaluation Pass to test multi-model routing and the workspace.
           </p>
-          <a href="/auth/google/login?return_to=/app" class="btn btn--primary" style="display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:12px 18px;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none;">
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-            <span>Continue with Google</span>
-          </a>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <a href="/auth/google/login?return_to=/app" class="btn btn--primary" style="display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;box-sizing:border-box;padding:12px 18px;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none;">
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+              <span>Continue with Google</span>
+            </a>
+            <div style="display:flex;align-items:center;gap:12px;margin:4px 0;">
+              <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+              <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">OR</span>
+              <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+            </div>
+            <button type="button" data-action="login-judge-demo" style="width:100%;box-sizing:border-box;padding:11px 16px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.06);color:#ffffff;font-size:13.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+              <span>⚡ Enter with Judge Evaluation Pass</span>
+            </button>
+            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
+              Direct evaluation access for live judges &amp; evaluators
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -3362,6 +3377,36 @@ function handleClick(e) {
       render();
       break;
     }
+    case "login-judge-demo": {
+      const btn = e.target.closest("[data-action='login-judge-demo']");
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<span>Authenticating with Judge Pass...</span>`;
+      }
+      kodaAPI.loginJudgeDemo().then(async (data) => {
+        showToast("✓ Authenticated with Judge Pass!", "ok", 3000);
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        } else {
+          setState({
+            googleAuth: {
+              configured: true,
+              authenticated: true,
+              user: data.user,
+            },
+            profile: data.user,
+          });
+        }
+        render();
+      }).catch(err => {
+        showToast("Sign in failed: " + err.message, "err", 4000);
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = `<span>⚡ Enter with Judge Evaluation Pass</span>`;
+        }
+      });
+      break;
+    }
     case "preset-airouter-url": {
       const btn = e.target.closest("[data-action='preset-airouter-url']");
       const url = btn?.dataset.url || "";
@@ -3374,17 +3419,20 @@ function handleClick(e) {
       const provId = btn?.dataset.provider || "airouter";
       const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
       const baseInput = provId === "airouter" ? document.getElementById("airouter-base-url-input") : null;
-      const apiKey = keyInput?.value?.trim() || "";
+      const apiKey = keyInput?.value?.trim() || _apiKeyDrafts[provId] || "";
       const baseUrl = baseInput?.value?.trim() || "";
       if (!apiKey) {
         showToast("Please enter an API key first", "err", 2500);
         break;
       }
+      _apiKeyDrafts[provId] = apiKey;
+      showToast("API key saved. Testing connection...", "ok", 2500);
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = `Testing...`;
+        btn.innerHTML = `Testing connection...`;
       }
       kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: true }).then(res => {
+        delete _apiKeyDrafts[provId];
         if (keyInput) keyInput.value = "";
         setState({
           userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
@@ -3393,13 +3441,14 @@ function handleClick(e) {
           executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
           userModelPreferences: res?.preferences || getState().userModelPreferences,
         });
-        showToast(`✓ ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} connected and verified!`, "ok", 4000);
+        showToast(`Connected · ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} verified`, "ok", 4000);
         render();
       }).catch(err => {
-        showToast(`✗ Connection failed: ${err.message}`, "err", 5000);
+        _apiKeyDrafts[provId] = apiKey;
+        showToast(`Connection failed — ${err.message}`, "err", 5500);
         if (btn) {
           btn.disabled = false;
-          btn.textContent = provId === "airouter" ? "Connect" : "Save";
+          btn.textContent = "Retry Test";
         }
         kodaAPI.listUserAPIKeys().then(summary => {
           setState({
@@ -3408,7 +3457,13 @@ function handleClick(e) {
             hasConfiguredProviders: !!summary?.hasConfiguredProviders,
           });
           render();
-        }).catch(() => render());
+          const restoredInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+          if (restoredInput) restoredInput.value = apiKey;
+        }).catch(() => {
+          render();
+          const restoredInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+          if (restoredInput) restoredInput.value = apiKey;
+        });
       });
       break;
     }
@@ -5265,7 +5320,7 @@ function renderAPIKeysModal(s) {
           <div>
             <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Paste your API Key (AiRouter, OpenRouter, OpenAI, Claude, Gemini, DeepSeek)</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input type="password" id="airouter-api-key-input" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
+              <input type="password" id="airouter-api-key-input" value="${esc(_apiKeyDrafts['airouter'] || '')}" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
               <button type="button" class="btn btn--primary" data-action="save-user-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect &amp; Verify</button>
             </div>
           </div>
@@ -5275,11 +5330,12 @@ function renderAPIKeysModal(s) {
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
                 <label for="airouter-base-url-input" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
                 <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://api.airouter.in/v1" style="font-size:10.5px;padding:2px 8px;">api.airouter.in</button>
                   <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
                   <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
                 </div>
               </div>
-              <input type="text" id="airouter-base-url-input" value="" placeholder="Leave blank to auto-detect (recommended)" style="width:100%;padding:7px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+              <input type="text" id="airouter-base-url-input" value="" placeholder="https://api.airouter.in/v1 (default)" style="width:100%;padding:7px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
             </div>
           </details>
         </div>
@@ -5331,7 +5387,7 @@ function renderAPIKeysModal(s) {
                 ` : ""}
               </div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <input type="password" id="byok-key-${esc(p.id)}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+                <input type="password" id="byok-key-${esc(p.id)}" value="${esc(_apiKeyDrafts[p.id] || '')}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
                 <button type="button" class="btn btn-secondary" data-action="save-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:7px 14px;">Save &amp; Verify</button>
               </div>
             </div>`;

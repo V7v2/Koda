@@ -858,15 +858,19 @@ function attachEvents() {
       const provId = saveKeyBtn.dataset.provider || "airouter";
       const keyEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
       const baseEl = provId === "airouter" ? document.getElementById("settings-airouter-baseurl") : null;
-      const apiKey = keyEl?.value?.trim() || "";
+      const apiKey = keyEl?.value?.trim() || window.__koda_settings_drafts?.[provId] || "";
       const baseUrl = baseEl?.value?.trim() || "";
       if (!apiKey) {
         showToast("Please enter an API key first", "err");
         return;
       }
+      if (!window.__koda_settings_drafts) window.__koda_settings_drafts = {};
+      window.__koda_settings_drafts[provId] = apiKey;
       saveKeyBtn.disabled = true;
-      saveKeyBtn.textContent = "Connecting & Verifying...";
+      saveKeyBtn.textContent = "Testing connection...";
+      showToast("API key saved. Testing connection...", "ok");
       kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: true }).then(res => {
+        delete window.__koda_settings_drafts[provId];
         if (keyEl) keyEl.value = "";
         window.__koda_user_apikeys = Array.isArray(res?.apiKeys) ? res.apiKeys : [];
         window.__koda_airouter_configured = !!res?.airouterConfigured;
@@ -878,17 +882,24 @@ function attachEvents() {
             preferredManualModel: res.preferences.preferredManualModel || "",
           });
         }
-        showToast(`✓ ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} connected and verified!`, "ok");
+        showToast(`Connected · ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} verified`, "ok");
         render();
       }).catch(err => {
-        showToast(`✗ Connection failed: ${err.message}`, "err");
+        window.__koda_settings_drafts[provId] = apiKey;
+        showToast(`Connection failed — ${err.message}`, "err");
         saveKeyBtn.disabled = false;
-        saveKeyBtn.textContent = provId === "airouter" ? "Connect" : "Save";
+        saveKeyBtn.textContent = "Retry Test";
         kodaAPI.listUserAPIKeys().then(summary => {
           window.__koda_user_apikeys = summary?.apiKeys || [];
           window.__koda_airouter_configured = !!summary?.airouterConfigured;
           render();
-        }).catch(() => render());
+          const restoredEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+          if (restoredEl) restoredEl.value = apiKey;
+        }).catch(() => {
+          render();
+          const restoredEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+          if (restoredEl) restoredEl.value = apiKey;
+        });
       });
       return;
     }

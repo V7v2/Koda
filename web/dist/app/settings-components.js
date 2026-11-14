@@ -1666,7 +1666,7 @@ function renderUsageSection(s) {
         <div>
           <label for="settings-airouter-key" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">AiRouter API Key</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <input type="password" id="settings-airouter-key" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
+            <input type="password" id="settings-airouter-key" value="${esc(window.__koda_settings_drafts?.['airouter'] || '')}" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
             <button type="button" class="btn btn-primary" data-action="save-settings-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect &amp; Verify</button>
           </div>
         </div>
@@ -1674,11 +1674,12 @@ function renderUsageSection(s) {
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:gap;gap:6px;">
             <label for="settings-airouter-baseurl" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
             <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-secondary" data-action="preset-settings-airouter-url" data-url="https://api.airouter.in/v1" style="font-size:10.5px;padding:2px 8px;">api.airouter.in</button>
               <button type="button" class="btn btn-secondary" data-action="preset-settings-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
               <button type="button" class="btn btn-secondary" data-action="preset-settings-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
             </div>
           </div>
-          <input type="text" id="settings-airouter-baseurl" value="${esc(aiRouterRec?.baseUrl || 'https://airouter.one/v1')}" placeholder="https://airouter.one/v1" style="width:100%;padding:7px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+          <input type="text" id="settings-airouter-baseurl" value="${esc(aiRouterRec?.baseUrl || 'https://api.airouter.in/v1')}" placeholder="https://api.airouter.in/v1" style="width:100%;padding:7px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
         </div>
       </div>
     </div>
@@ -1728,7 +1729,7 @@ function renderUsageSection(s) {
               ` : ""}
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <input type="password" id="settings-byok-${esc(p.id)}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+              <input type="password" id="settings-byok-${esc(p.id)}" value="${esc(window.__koda_settings_drafts?.[p.id] || '')}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
               <button type="button" class="btn btn-secondary" data-action="save-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:7px 14px;">Save &amp; Verify</button>
             </div>
           </div>`;
