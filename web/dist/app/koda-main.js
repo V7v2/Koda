@@ -357,6 +357,12 @@ function attachGlobalHandlers() {
     }
   };
 
+  // Global helper for prompt dispatch (used by retry-message action)
+  window.kodaDispatchUserPrompt = (promptText) => {
+    if (!promptText || !promptText.trim()) return;
+    document.dispatchEvent(new CustomEvent("koda:send", { detail: { prompt: promptText.trim() } }));
+  };
+
   // Composer send
   document.addEventListener("koda:send", async (e) => {
     const { prompt } = e.detail;
@@ -668,18 +674,26 @@ function attachGlobalHandlers() {
       if (err.name === "AbortError") {
         updateActiveMessage(assistantMsgId, { isStreaming: false, isInterrupted: true });
       } else {
-        const isInsufficientBalance = err.code === "INSUFFICIENT_BALANCE" || (err.message && err.message.toLowerCase().includes("insufficient"));
-        const errorMsg = isInsufficientBalance
-          ? "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue."
-          : (err.message || "Failed to stream message");
-        updateActiveMessage(assistantMsgId, {
-          isStreaming: false,
-          isError: true,
-          error_code: err.code || "REQUEST_FAILED",
-          error_msg: errorMsg,
-          insufficientBalance: isInsufficientBalance,
-        });
-        showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
+        const curMsg = (getActiveConversation()?.messages || []).find(m => m.id === assistantMsgId);
+        // Only populate if not already populated by onError with specific provider code
+        if (!curMsg || !curMsg.isError) {
+          const isInsufficientBalance = err.code === "INSUFFICIENT_BALANCE" || (err.message && err.message.toLowerCase().includes("insufficient"));
+          let rawMsg = err.message || "Failed to stream message";
+          if (rawMsg.includes("Error in input stream") || rawMsg.includes("network error") || rawMsg.includes("Stream connection closed")) {
+            rawMsg = "Stream connection interrupted before the response finished.";
+          }
+          const errorMsg = isInsufficientBalance
+            ? "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue."
+            : rawMsg;
+          updateActiveMessage(assistantMsgId, {
+            isStreaming: false,
+            isError: true,
+            error_code: err.code || "STREAM_INTERRUPTED",
+            error_msg: errorMsg,
+            insufficientBalance: isInsufficientBalance,
+          });
+          showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
+        }
       }
       resetComposerUI();
       setState({

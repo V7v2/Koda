@@ -265,8 +265,10 @@ func TestKIORuntime_Section3_AutonomousRouting(t *testing.T) {
 		expectedUpstream string
 	}{
 		{"General conversation", "Hello Koda, what are your thoughts on machine intelligence?", "gemini-3.5-flash", "google/gemini-3.5-flash"},
+		{"Capabilities explanation", "Explain Koda's capabilities and how it chooses AI models.", "gemini-3.5-flash", "google/gemini-3.5-flash"},
 		{"Research", "Search the web and find research on superconductor transitions.", "sonar-pro", "perplexity/sonar-pro"},
 		{"Website design", "Design a responsive frontend UI wireframe with Tailwind CSS and grid.", "claude-haiku-5.5", "anthropic/claude-haiku-5.5"},
+		{"Landing page design", "Design a landing page for our new AI coding workspace.", "claude-haiku-5.5", "anthropic/claude-haiku-5.5"},
 		{"Programming", "Write a high-throughput Go worker pool with sync.WaitGroup and channels.", "gpt-4.1", "openai/gpt-4.1"},
 		{"Mathematics", "Calculate the mathematical proof and solve recurrence equation T(n)=2T(n/2)+n.", "deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"},
 	}
@@ -565,4 +567,115 @@ func (m *mockSpecialistForCollab) StreamCompletion(ctx context.Context, req prov
 		_ = onDelta(deliverable)
 	}
 	return true, nil
+}
+
+// 6. Cancellation and Anti-Silent Substitution Live Verification
+func TestKIORuntime_Section6_CancellationAndAntiSubstitution(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Config{
+		Host:                     "127.0.0.1",
+		DataDir:                  dataDir,
+		AllowedHosts:             []string{"example.com"},
+		AllowInMemoryStoreInTest: true,
+		OperatorToken:            "kio-audit-test-token",
+	}
+
+	provReg := provider.NewRegistry(cfg, nil)
+	slowAdapter := &mockSlowAdapter{}
+	provReg.RegisterAdapter("claude", slowAdapter)
+	provReg.RegisterAdapter("gemini", slowAdapter)
+
+	rt := agent.NewRuntime(st)
+	distFS, err := web.DistFS()
+	if err != nil {
+		t.Fatalf("distFS: %v", err)
+	}
+
+	srv, err := New(cfg, st, provReg, rt, distFS)
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	handler := srv.Handler()
+
+	projID := st.ListProjects()[0].ID
+	conv, _ := st.CreateConversationForUser("user_primary", projID, "Cancel Test", "claude", "claude-haiku-5.5")
+
+	// Test 1: Immediate context cancellation (simulates Stop button pressed)
+	t.Run("Client cancellation terminates cleanly without error SSE", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		// Cancel immediately to simulate user clicking Stop
+		cancel()
+
+		bodyBytes, _ := json.Marshal(map[string]any{
+			"conversationId": conv.ID,
+			"prompt":         "Design a responsive landing page",
+			"mode":           "auto",
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/api/chat", bytes.NewReader(bodyBytes)).WithContext(ctx)
+		req.Header.Set("X-Koda-Operator-Token", "kio-audit-test-token")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+
+		bodyStr := rec.Body.String()
+		if strings.Contains(bodyStr, "event: error") {
+			t.Fatalf("expected clean termination on context cancel, but found event: error frame in SSE: %s", bodyStr)
+		}
+	})
+
+	// Test 2: Anti-Silent Substitution - Disabling required model must fail explicitly
+	t.Run("Refusal of silent substitution when required specialist is disabled", func(t *testing.T) {
+		// Set user preferences to only allow gemini-3.5-flash
+		_, _ = st.UpdateUserModelPreferences("user_primary", domain.UserModelPreferences{
+			RoutingMode:   "auto",
+			EnabledModels: []string{"gemini/gemini-3.5-flash"},
+		})
+
+		// Prompt requires Claude Haiku (design intent)
+		bodyBytes, _ := json.Marshal(map[string]any{
+			"conversationId": conv.ID,
+			"prompt":         "Design a landing page for our new application.",
+			"mode":           "auto",
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/api/chat", bytes.NewReader(bodyBytes))
+		req.Header.Set("X-Koda-Operator-Token", "kio-audit-test-token")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusServiceUnavailable && rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 503 or 400 when required specialist is disabled, got %d: %s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "PROVIDER_UNAVAILABLE") && !strings.Contains(rec.Body.String(), "silent substitution is disabled") {
+			t.Fatalf("expected clear refusal error, got: %s", rec.Body.String())
+		}
+	})
+}
+
+type mockSlowAdapter struct{}
+
+func (m *mockSlowAdapter) Info() domain.ProviderInfo {
+	return domain.ProviderInfo{ID: "mock_slow", Name: "Mock Slow", AuthConfigured: true}
+}
+func (m *mockSlowAdapter) SupportsModel(modelID string) (domain.ModelSpec, bool) {
+	return domain.ModelSpec{ID: modelID, DisplayName: modelID}, true
+}
+func (m *mockSlowAdapter) StreamCompletion(ctx context.Context, req provider.CompletionRequest, onDelta func(chunk string) error) (bool, error) {
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-time.After(2 * time.Second):
+		return true, nil
+	}
 }

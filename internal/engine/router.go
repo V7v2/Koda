@@ -259,11 +259,48 @@ func NewAutonomousRouter(cr *CapabilityRegistry) *AutonomousRouter {
 	}
 }
 
+// RequiredSpecialistForIntent returns the strictly permitted provider and model for a given intent.
+// Model routing rules:
+// - General conversation -> Gemini 3.5 Flash ONLY (gemini/gemini-3.5-flash)
+// - Research -> Perplexity Sonar Pro ONLY (perplexity/sonar-pro)
+// - Design / creative UI -> Claude Haiku 5.5 ONLY (claude/claude-haiku-5.5)
+// - Programming -> OpenAI GPT-4.1 ONLY (chatgpt/gpt-4.1)
+// - Math / reasoning -> DeepSeek V4.1 Flash ONLY (deepseek/deepseek-v4.1-flash-1017)
+func RequiredSpecialistForIntent(intent TaskIntent) (providerID, modelID string) {
+	switch intent {
+	case IntentResearch:
+		return ProviderPerplexity, ModelSonarPro
+	case IntentDesign:
+		return ProviderClaude, ModelClaudeHaiku
+	case IntentCoding, IntentComplexProject:
+		return ProviderChatGPT, ModelGPT41
+	case IntentMathLogic, IntentAnalysis:
+		return ProviderDeepSeek, ModelDeepSeekFlash
+	case IntentGeneral:
+		return ProviderGemini, ModelGeminiFlash
+	default:
+		return ProviderGemini, ModelGeminiFlash
+	}
+}
+
 // AnalyzeIntent inspects the user prompt and context to determine intent and complexity.
 func (ar *AutonomousRouter) AnalyzeIntent(goal string, contextItemsCount int) (TaskIntent, ComplexityLevel) {
 	lower := strings.ToLower(strings.TrimSpace(goal))
 
-	// Check for complex multi-stage projects first
+	// 1. General Conversation / Self-Explanation / Meta / Greetings (must be evaluated before coding to avoid false positives on words like 'architecture' or 'go')
+	if strings.Contains(lower, "who are you") || strings.Contains(lower, "what are you") ||
+		strings.Contains(lower, "what can you do") || strings.Contains(lower, "introduce yourself") ||
+		strings.Contains(lower, "explain koda") || strings.Contains(lower, "about koda") ||
+		strings.Contains(lower, "koda's architecture") || strings.Contains(lower, "how do you choose") ||
+		strings.Contains(lower, "how do you select") || strings.Contains(lower, "how koda chooses") ||
+		strings.Contains(lower, "explain your architecture") || strings.Contains(lower, "explain your capabilities") ||
+		strings.Contains(lower, "tell me about yourself") || strings.Contains(lower, "what is koda") ||
+		strings.Contains(lower, "hello") || strings.Contains(lower, "hi koda") || strings.Contains(lower, "hey koda") ||
+		lower == "hi" || lower == "hey" || lower == "hello" || lower == "help" {
+		return IntentGeneral, ComplexityLow
+	}
+
+	// 2. Complex multi-stage projects
 	if (strings.Contains(lower, "build") && (strings.Contains(lower, "website") || strings.Contains(lower, "app") || strings.Contains(lower, "system"))) ||
 		strings.Contains(lower, "research and build") ||
 		strings.Contains(lower, "audit and fix") ||
@@ -272,48 +309,70 @@ func (ar *AutonomousRouter) AnalyzeIntent(goal string, contextItemsCount int) (T
 		return IntentComplexProject, ComplexityHigh
 	}
 
-	// Coding & Software Engineering
+	// 3. UI/UX & Frontend Design (landing pages, web design, creative UI, styling)
+	if strings.Contains(lower, "landing page") || strings.Contains(lower, "landingpage") ||
+		strings.Contains(lower, "landing-page") || strings.Contains(lower, "homepage") ||
+		strings.Contains(lower, "webpage") || strings.Contains(lower, "website design") ||
+		strings.Contains(lower, "page design") || strings.Contains(lower, "mockup") ||
+		strings.Contains(lower, "wireframe") || strings.Contains(lower, "hero section") ||
+		strings.Contains(lower, "ui design") || strings.Contains(lower, "ux design") ||
+		strings.Contains(lower, "creative ui") || strings.Contains(lower, "color scheme") ||
+		strings.Contains(lower, "theme design") || strings.Contains(lower, "figma") ||
+		strings.Contains(lower, "portfolio page") || strings.Contains(lower, "dashboard design") ||
+		(strings.Contains(lower, "design") && (strings.Contains(lower, "page") || strings.Contains(lower, "site") || strings.Contains(lower, "ui") || strings.Contains(lower, "ux") || strings.Contains(lower, "screen") || strings.Contains(lower, "view") || strings.Contains(lower, "interface") || strings.Contains(lower, "layout") || strings.Contains(lower, "card") || strings.Contains(lower, "component"))) {
+		return IntentDesign, ComplexityMedium
+	}
+
+	// 4. Live Web Research & Citations
+	if strings.Contains(lower, "search") || strings.Contains(lower, "latest news") ||
+		strings.Contains(lower, "who is") || strings.Contains(lower, "find information") ||
+		strings.Contains(lower, "research") || strings.Contains(lower, "current price") ||
+		strings.Contains(lower, "news today") || strings.Contains(lower, "price today") ||
+		strings.Contains(lower, "today's") || strings.Contains(lower, "citations") ||
+		strings.Contains(lower, "web search") || strings.Contains(lower, "recent events") {
+		return IntentResearch, ComplexityMedium
+	}
+
+	// 5. Mathematical & Formal Reasoning
+	if strings.Contains(lower, "calculate") || strings.Contains(lower, "proof") ||
+		strings.Contains(lower, "mathematics") || strings.Contains(lower, "math") ||
+		strings.Contains(lower, "formula") || strings.Contains(lower, "equation") ||
+		strings.Contains(lower, "algorithm complexity") || strings.Contains(lower, "integral") ||
+		strings.Contains(lower, "derivative") || strings.Contains(lower, "solve for x") ||
+		strings.Contains(lower, "matrix multiplication") || strings.Contains(lower, "eigenvalue") {
+		return IntentMathLogic, ComplexityHigh
+	}
+
+	// 6. Coding & Software Engineering
 	if strings.Contains(lower, "code") || strings.Contains(lower, "refactor") ||
-		strings.Contains(lower, "debug") || strings.Contains(lower, "function") ||
-		strings.Contains(lower, "golang") || strings.Contains(lower, "python") ||
-		strings.Contains(lower, "typescript") || strings.Contains(lower, "javascript") ||
-		strings.Contains(lower, "sql") || strings.Contains(lower, "api") ||
-		strings.Contains(lower, "endpoint") || strings.Contains(lower, "git") ||
-		strings.Contains(lower, "architecture") || strings.Contains(lower, "in go") ||
-		strings.Contains(lower, "go ") || strings.Contains(lower, "worker") ||
-		strings.Contains(lower, "goroutine") || strings.Contains(lower, "implement") ||
-		strings.Contains(lower, "program") || strings.Contains(lower, "script") ||
-		strings.Contains(lower, "consensus") || strings.Contains(lower, "byzantine") {
+		strings.Contains(lower, "debug") || strings.Contains(lower, "golang") ||
+		strings.Contains(lower, "python") || strings.Contains(lower, "typescript") ||
+		strings.Contains(lower, "javascript") || strings.Contains(lower, "sql query") ||
+		strings.Contains(lower, "sql") || strings.Contains(lower, "database schema") ||
+		strings.Contains(lower, "write a function") || strings.Contains(lower, "write code") ||
+		strings.Contains(lower, "implement algorithm") || strings.Contains(lower, "in go") ||
+		strings.Contains(lower, "go worker") || strings.Contains(lower, "go code") ||
+		strings.Contains(lower, "go package") || strings.Contains(lower, "go routine") ||
+		strings.Contains(lower, "in python") || strings.Contains(lower, "in typescript") ||
+		strings.Contains(lower, "goroutine") || strings.Contains(lower, "concurrency") ||
+		strings.Contains(lower, "worker pool") || strings.Contains(lower, "waitgroup") ||
+		strings.Contains(lower, "channel") || strings.Contains(lower, "mutex") ||
+		strings.Contains(lower, "rest api") || strings.Contains(lower, "api endpoint") ||
+		strings.Contains(lower, "dockerfile") || strings.Contains(lower, "unit test") ||
+		strings.Contains(lower, "compiler error") || strings.Contains(lower, "stack trace") ||
+		strings.Contains(lower, "pull request") || strings.Contains(lower, "byzantine") ||
+		strings.Contains(lower, "distributed consensus") || strings.Contains(lower, "software architecture") ||
+		strings.Contains(lower, "system architecture") || strings.Contains(lower, "programming") ||
+		strings.Contains(lower, "function") || strings.Contains(lower, "script") ||
+		strings.Contains(lower, "algorithm") {
 		comp := ComplexityMedium
-		if strings.Contains(lower, "architecture") || strings.Contains(lower, "distributed") || strings.Contains(lower, "concurrency") || strings.Contains(lower, "consensus") {
+		if strings.Contains(lower, "distributed") || strings.Contains(lower, "concurrency") || strings.Contains(lower, "consensus") || strings.Contains(lower, "architecture") || strings.Contains(lower, "high-throughput") {
 			comp = ComplexityHigh
 		}
 		return IntentCoding, comp
 	}
 
-	// Live Web Research & Literature
-	if strings.Contains(lower, "search") || strings.Contains(lower, "latest") ||
-		strings.Contains(lower, "who is") || strings.Contains(lower, "news") ||
-		strings.Contains(lower, "find information") || strings.Contains(lower, "research") ||
-		strings.Contains(lower, "current price") || strings.Contains(lower, "news today") ||
-		strings.Contains(lower, "price today") || strings.Contains(lower, "today's") {
-		return IntentResearch, ComplexityMedium
-	}
-
-	// UI/UX & Frontend Design
-	if (strings.Contains(lower, "design") && (strings.Contains(lower, "ui") || strings.Contains(lower, "ux") || strings.Contains(lower, "frontend") || strings.Contains(lower, "interface") || strings.Contains(lower, "layout") || strings.Contains(lower, "color") || strings.Contains(lower, "theme"))) ||
-		strings.Contains(lower, "css") || strings.Contains(lower, "wireframe") || strings.Contains(lower, "color scheme") || strings.Contains(lower, "figma") {
-		return IntentDesign, ComplexityMedium
-	}
-
-	// Mathematical & Rigorous Logic
-	if strings.Contains(lower, "calculate") || strings.Contains(lower, "proof") ||
-		strings.Contains(lower, "math") || strings.Contains(lower, "formula") ||
-		strings.Contains(lower, "equation") || strings.Contains(lower, "algorithm complexity") {
-		return IntentMathLogic, ComplexityHigh
-	}
-
-	// Deep Analysis & Synthesis
+	// 7. Deep Analysis & Synthesis
 	if strings.Contains(lower, "compare") || strings.Contains(lower, "analyze") ||
 		strings.Contains(lower, "evaluate") || strings.Contains(lower, "pros and cons") ||
 		strings.Contains(lower, "assessment") || contextItemsCount > 5 {
@@ -519,120 +578,42 @@ func (ar *AutonomousRouter) SelectModelWithFilter(ctx context.Context, intent Ta
 		}, nil
 	}
 
-	// 2. Autonomous Selection Matrix
-	type candidateScore struct {
-		model ModelCapability
-		score int
-	}
-
-	all := ar.registry.ListModels()
-	candidates := make([]candidateScore, 0, len(all))
-
-	for _, m := range all {
-		if !m.Available || !ar.registry.IsProviderHealthy(m.ProviderID) {
-			continue
-		}
-		if isAllowed != nil && !isAllowed(m.ProviderID, m.ModelID) {
-			continue
-		}
-		// Calculate fit score for this intent with specialist model prioritization
-		var fit int
-		switch intent {
-		case IntentCoding:
-			fit = m.CodingScore*4 + m.ReasoningScore*2
-			if m.ModelID == ModelGPT41 {
-				fit += 500
-			}
-		case IntentResearch:
-			fit = m.ResearchScore*4 + m.ReasoningScore
-			if m.ModelID == ModelSonarPro {
-				fit += 500
-			}
-		case IntentDesign:
-			fit = m.DesignScore*4 + m.CodingScore*2
-			if m.ModelID == ModelClaudeHaiku {
-				fit += 500
-			}
-		case IntentMathLogic:
-			fit = m.ReasoningScore*4 + m.CodingScore
-			if m.ModelID == ModelDeepSeekFlash {
-				fit += 500
-			}
-		case IntentAnalysis:
-			fit = m.ReasoningScore*3 + m.ResearchScore*2
-			if m.ModelID == ModelDeepSeekFlash || m.ModelID == ModelGPT41 {
-				fit += 200
-			}
-		case IntentComplexProject:
-			fit = m.CodingScore*3 + m.ReasoningScore*2 + m.DesignScore
-			if m.ModelID == ModelGPT41 {
-				fit += 300
-			}
-		default: // IntentGeneral
-			if complexity == ComplexityLow {
-				costPenalty := int(m.InputCostPerM / 100)
-				fit = 100 - costPenalty + int(m.ReliabilityScore*20)
-				if m.ModelID == ModelGeminiFlash {
-					fit += 500
-				}
-			} else {
-				fit = m.ReasoningScore*2 + m.CodingScore
-				if m.ModelID == ModelGeminiFlash {
-					fit += 500
-				}
-			}
-		}
-
-		// Complexity modifier
-		if complexity == ComplexityHigh && m.ContextLimit >= 200000 {
-			fit += 25
-		}
-
-		candidates = append(candidates, candidateScore{model: m, score: fit})
-	}
-
-	// Sort candidates by score descending
-	for i := 0; i < len(candidates); i++ {
-		for j := i + 1; j < len(candidates); j++ {
-			if candidates[j].score > candidates[i].score {
-				candidates[i], candidates[j] = candidates[j], candidates[i]
-			}
-		}
-	}
-
-	// Fallback to sandbox if no candidates
-	if len(candidates) == 0 {
+	// 2. Autonomous Selection Matrix (Strict Specialist Assignment: NO silent substitution)
+	reqProvider, reqModel := RequiredSpecialistForIntent(intent)
+	winner, ok := ar.registry.GetModel(reqProvider, reqModel)
+	if !ok {
 		return RoutingDecision{
-			SelectedProvider: "sandbox",
-			SelectedModel:    "koda-sandbox-v1",
-			Reason:           "No external cloud providers available; falling back to Diagnostic Sandbox.",
+			SelectedProvider: reqProvider,
+			SelectedModel:    reqModel,
 			TaskIntent:       intent,
 			Complexity:       complexity,
-			Alternatives:     []string{},
-			EstimatedCost:    0,
-			Capabilities:     []string{"offline", "sandbox"},
-			FallbackOptions:  []string{},
-			ConfidenceScore:  0.5,
 			Timestamp:        time.Now().UTC(),
-		}, nil
+		}, fmt.Errorf("required specialist model %s/%s for %s intent is not registered: %w", reqProvider, reqModel, intent, ErrUnsupportedModel)
 	}
 
-	winner := candidates[0].model
-	alts := make([]string, 0, 3)
-	for i := 1; i < len(candidates) && i <= 3; i++ {
-		alts = append(alts, fmt.Sprintf("%s (%s)", candidates[i].model.DisplayName, candidates[i].model.ProviderID))
+	if !winner.Available || !ar.registry.IsProviderHealthy(reqProvider) {
+		return RoutingDecision{
+			SelectedProvider: reqProvider,
+			SelectedModel:    reqModel,
+			TaskIntent:       intent,
+			Complexity:       complexity,
+			Timestamp:        time.Now().UTC(),
+		}, fmt.Errorf("required specialist model %s/%s for %s intent is currently unavailable: silent substitution is disabled", reqProvider, reqModel, intent)
 	}
 
-	fallbacks := make([]string, 0, 2)
-	for i := 1; i < len(candidates) && i <= 2; i++ {
-		fallbacks = append(fallbacks, fmt.Sprintf("%s/%s", candidates[i].model.ProviderID, candidates[i].model.ModelID))
-	}
-	if len(fallbacks) == 0 {
-		fallbacks = append(fallbacks, "sandbox/koda-sandbox-v1")
+	if isAllowed != nil && !isAllowed(reqProvider, reqModel) {
+		return RoutingDecision{
+			SelectedProvider: reqProvider,
+			SelectedModel:    reqModel,
+			TaskIntent:       intent,
+			Complexity:       complexity,
+			Timestamp:        time.Now().UTC(),
+		}, fmt.Errorf("required specialist model %s/%s for %s intent is not configured or disabled in settings: silent substitution is disabled", reqProvider, reqModel, intent)
 	}
 
-	reason := fmt.Sprintf("Autonomous Engine matched %s based on %s intent (score %d/100, latency-cost optimized).",
-		winner.DisplayName, strings.ToUpper(string(intent)), candidates[0].score)
+	alts := ar.suggestAlternatives(intent)
+	reason := fmt.Sprintf("Autonomous Engine strictly assigned specialist %s (%s) for %s intent.",
+		winner.DisplayName, winner.ProviderID, strings.ToUpper(string(intent)))
 
 	estTokens := int64(1500)
 	if complexity == ComplexityHigh {
@@ -649,8 +630,8 @@ func (ar *AutonomousRouter) SelectModelWithFilter(ctx context.Context, intent Ta
 		Alternatives:     alts,
 		EstimatedCost:    estCost,
 		Capabilities:     winner.Tags,
-		FallbackOptions:  fallbacks,
-		ConfidenceScore:  0.94,
+		FallbackOptions:  []string{},
+		ConfidenceScore:  0.98,
 		Timestamp:        time.Now().UTC(),
 	}, nil
 }

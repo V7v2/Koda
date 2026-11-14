@@ -1169,6 +1169,10 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 	noSandboxFallback := targetProvider != "sandbox" && targetProvider != "koda-sandbox"
 	execDecision, resp, execErr := s.engine.ExecuteChatTurnWithAdapter(r.Context(), body.Prompt, conv.Messages, engine.ModeManual, targetProvider, targetModel, noSandboxFallback, adapterOverride, onDelta)
 	if execErr != nil {
+		if errors.Is(execErr, context.Canceled) || r.Context().Err() != nil {
+			// Client cancelled the request or disconnected (e.g. Stop button pressed)
+			return
+		}
 		friendlyErr := formatProviderError(targetProvider, execErr)
 		if isSSE {
 			errData, _ := json.Marshal(map[string]any{

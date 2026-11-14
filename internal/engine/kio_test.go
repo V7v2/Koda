@@ -633,3 +633,51 @@ func TestKIO_15_ExactSelectedVsInvokedModelConsistency(t *testing.T) {
 		})
 	}
 }
+
+// 16. Disambiguation and Anti-Silent Substitution Verification
+func TestKIO_16_DisambiguationAndAntiSilentSubstitution(t *testing.T) {
+	caps := NewCapabilityRegistry()
+	router := NewAutonomousRouter(caps)
+
+	// 1. General conversation / explanation prompt must route to Gemini 3.5 Flash
+	genPrompt := "Explain Koda's capabilities and how it chooses AI models."
+	genIntent, _ := router.AnalyzeIntent(genPrompt, 0)
+	if genIntent != IntentGeneral {
+		t.Fatalf("expected IntentGeneral for capabilities explanation, got: %s", genIntent)
+	}
+	genDecision, err := router.SelectModel(context.Background(), genIntent, ComplexityLow, ModeAutonomous, "", "")
+	if err != nil {
+		t.Fatalf("SelectModel failed for IntentGeneral: %v", err)
+	}
+	if genDecision.SelectedProvider != ProviderGemini || genDecision.SelectedModel != ModelGeminiFlash {
+		t.Fatalf("expected %s/%s for general explanation, got: %s/%s", ProviderGemini, ModelGeminiFlash, genDecision.SelectedProvider, genDecision.SelectedModel)
+	}
+
+	// 2. Landing page prompt must route to Claude Haiku 5.5
+	designPrompt := "Design a landing page for our new SaaS product."
+	designIntent, _ := router.AnalyzeIntent(designPrompt, 0)
+	if designIntent != IntentDesign {
+		t.Fatalf("expected IntentDesign for landing page prompt, got: %s", designIntent)
+	}
+	designDecision, err := router.SelectModel(context.Background(), designIntent, ComplexityMedium, ModeAutonomous, "", "")
+	if err != nil {
+		t.Fatalf("SelectModel failed for IntentDesign: %v", err)
+	}
+	if designDecision.SelectedProvider != ProviderClaude || designDecision.SelectedModel != ModelClaudeHaiku {
+		t.Fatalf("expected %s/%s for landing page, got: %s/%s", ProviderClaude, ModelClaudeHaiku, designDecision.SelectedProvider, designDecision.SelectedModel)
+	}
+
+	// 3. Silent Substitution Rejection:
+	// If required model for design (Claude Haiku 5.5) is disallowed or disabled, router MUST return an error
+	// and never silently substitute another model or fall back to sandbox.
+	_, subErr := router.SelectModelWithFilter(context.Background(), IntentDesign, ComplexityMedium, ModeAutonomous, "", "", func(provID, modID string) bool {
+		// Simulate Claude being disabled
+		return provID != ProviderClaude
+	})
+	if subErr == nil {
+		t.Fatalf("expected error when required model is unavailable, but got nil")
+	}
+	if !strings.Contains(subErr.Error(), "silent substitution is disabled") {
+		t.Fatalf("expected error to enforce no silent substitution, got: %v", subErr)
+	}
+}

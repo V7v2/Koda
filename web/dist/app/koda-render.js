@@ -440,21 +440,63 @@ export function renderMarkdownSafe(text) {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:inherit;background:transparent;padding:0 2px;">${inlineCodes[idx]}</code>`;
   });
 
-  // 12. Restore code blocks with SVG detection, filename labeling, and direct download buttons
+  // 12. Restore code blocks with HTML live preview, SVG detection, filename labeling, and direct download buttons
   s = s.replace(/@@KODA_CODE_BLOCK_(\d+)@@/g, (_, idx) => {
     const item = codeBlocks[idx];
     const lang = (item.lang || "code").toLowerCase();
     const filename = item.filename || "file.txt";
+    const rawCode = item.code
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&");
+
     const isSvg = (lang === "svg" || lang === "xml" || lang === "html") && (item.code.includes("&lt;svg") || item.code.includes("<svg"));
+    const isHtml = (lang === "html" || filename.endsWith(".html") || rawCode.includes("<!DOCTYPE") || rawCode.includes("<html") || (rawCode.includes("<body") && rawCode.includes("</div>")));
+
+    // Interactive Live Visual Preview for HTML Landing Pages / UI Designs
+    if (!isSvg && isHtml) {
+      const safeSrcdoc = rawCode.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+      return `
+      <div class="code-wrapper is-preview-card" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:18px 0;background:rgba(20,20,26,0.95);border:1px solid rgba(255,255,255,0.14);border-radius:10px;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,0.45);">
+        <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:9px 14px;background:rgba(255,255,255,0.06);border-bottom:1px solid rgba(255,255,255,0.1);flex-wrap:wrap;gap:8px;">
+          <div style="display:inline-flex;align-items:center;gap:6px;">
+            <button type="button" class="btn-view-tab is-active" data-action="toggle-code-view" data-view="preview" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+              <span>Visual Preview</span>
+            </button>
+            <button type="button" class="btn-view-tab" data-action="toggle-code-view" data-view="code" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:transparent;color:var(--text-muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span>Code (${esc(lang)})</span>
+            </button>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:6px;">
+            <button type="button" class="btn-zoom-graphic" data-action="toggle-preview-zoom" title="Expand / contract preview" style="display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 9px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              <span>Expand</span>
+            </button>
+            <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download ${esc(filename)}</span>
+            </button>
+            <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              <span>Copy code</span>
+            </button>
+          </div>
+        </div>
+        <div class="code-preview-pane" style="background:#fff;border-radius:0;overflow:hidden;position:relative;height:520px;transition:height 0.25s ease;">
+          <iframe class="preview-iframe" sandbox="allow-scripts allow-modals" style="width:100%;height:100%;border:none;display:block;" srcdoc="${safeSrcdoc}"></iframe>
+        </div>
+        <div class="code-text-pane" style="display:none;">
+          <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
+        </div>
+      </div>`;
+    }
 
     if (isSvg) {
-      const rawSvg = item.code
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&amp;/g, "&");
-      const svgMatch = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
+      const svgMatch = rawCode.match(/<svg[\s\S]*?<\/svg>/i);
       if (svgMatch) {
         let cleanSvg = svgMatch[0]
           .replace(/<script[\s\S]*?<\/script>/gi, "")
@@ -565,8 +607,8 @@ export function renderMarkdownSafe(text) {
     </div>`;
   });
 
-  // 14. If code files were produced, prepend the Plug & Play Project Files Hub
-  if (codeBlocks.length >= 1) {
+  // 14. If multiple code files were produced, prepend the Plug & Play Project Files Hub
+  if (codeBlocks.length >= 2) {
     const bundleBanner = `
     <div class="koda-project-bundle-card" style="margin:8px 0 16px 0;padding:12px 16px;background:linear-gradient(135deg, rgba(255,85,0,0.09) 0%, rgba(20,20,26,0.96) 100%);border:1px solid rgba(255,85,0,0.32);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.4);">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
@@ -1190,10 +1232,20 @@ function renderConversationMessage(m) {
       </div>`;
     } else {
       errHTML = `
-      <div style="margin-bottom:12px;background:rgba(239,68,68,0.05);border:1px solid rgba(239,68,68,0.28);border-radius:10px;padding:12px;" role="alert">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="status-indicator status-indicator--rejected"></span>
-          <span class="type-data">${esc(m.error_code || "PROVIDER_ERROR")}</span>: ${esc(m.error_msg || "Generation failed")}
+      <div style="margin-bottom:14px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.32);border-radius:10px;padding:14px;" role="alert">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="status-indicator status-indicator--rejected"></span>
+            <strong style="color:#ef4444;font-size:13px;">Generation Interrupted</strong>
+            <span class="type-data" style="font-size:11px;color:var(--text-muted);background:rgba(239,68,68,0.12);padding:2px 6px;border-radius:4px;">${esc(m.error_code || "REQUEST_FAILED")}</span>
+          </div>
+          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:4px 12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;" data-action="retry-message" data-msg-id="${esc(m.id)}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+            <span>Retry</span>
+          </button>
+        </div>
+        <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;">
+          ${esc(m.error_msg || "Stream connection closed before completion.")}
         </div>
       </div>`;
     }
@@ -1209,7 +1261,21 @@ function renderConversationMessage(m) {
   }
 
   const caret = m.isStreaming ? `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>` : "";
-  const bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
+  let bodyHTML = "";
+  if (m.content) {
+    if (isErrored) {
+      bodyHTML = `
+      <div style="margin-top:8px;padding-top:10px;border-top:1px dashed rgba(255,255,255,0.12);">
+        <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Partial response preserved before stream error:</span>
+        </div>
+        <div class="message-card__body">${renderMarkdownSafe(m.content || "")}</div>
+      </div>`;
+    } else {
+      bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
+    }
+  }
 
   const footerHTML = (isComplete && m.content) ? `
     <div class="message-card__footer" style="display:flex;align-items:center;justify-content:flex-end;margin-top:8px;">
@@ -3651,6 +3717,38 @@ function handleClick(e) {
       btn.innerHTML = isExpanded
         ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Contract</span>`
         : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Expand</span>`;
+      break;
+    }
+    case "toggle-preview-zoom": {
+      const btn = e.target.closest("[data-action='toggle-preview-zoom']");
+      const wrapper = btn?.closest(".code-wrapper");
+      if (!wrapper) break;
+      const previewPane = wrapper.querySelector(".code-preview-pane");
+      const isExpanded = wrapper.classList.toggle("is-expanded");
+      if (previewPane) {
+        previewPane.style.height = isExpanded ? "850px" : "520px";
+      }
+      btn.innerHTML = isExpanded
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Contract</span>`
+        : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Expand</span>`;
+      break;
+    }
+    case "retry-message": {
+      const s = getState();
+      const messages = s.messages || [];
+      let lastUserPrompt = "";
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === "user" && messages[i].content) {
+          lastUserPrompt = messages[i].content;
+          break;
+        }
+      }
+      if (lastUserPrompt && typeof window.kodaDispatchUserPrompt === "function") {
+        showToast("Retrying generation...", "ok", 1500);
+        window.kodaDispatchUserPrompt(lastUserPrompt);
+      } else {
+        showToast("Unable to automatically retry. Please re-enter your message.", "warn", 3000);
+      }
       break;
     }
     case "quick-generate-photo": {

@@ -1014,6 +1014,12 @@ export const kodaAPI = {
         }
       }
     }
+    if (!donePayload) {
+      const truncErr = new Error("Stream connection closed before response completed.");
+      truncErr.code = "STREAM_TRUNCATED";
+      if (onError) onError({ code: "STREAM_TRUNCATED", error: "Stream connection closed before response completed." });
+      throw truncErr;
+    }
     return donePayload;
   },
 
