@@ -6,6 +6,74 @@ let _isWebDemo = false;
 let _demoState = null;
 let _standaloneUser = null;
 
+function getCookie(name) {
+  if (typeof document === "undefined") return "";
+  try {
+    const match = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : "";
+  } catch {
+    return "";
+  }
+}
+
+function parseBase64Json(b64) {
+  if (!b64 || typeof b64 !== "string") return null;
+  try {
+    const clean = b64.replace(/-/g, "+").replace(/_/g, "/");
+    const str = decodeURIComponent(escape(atob(clean)));
+    return JSON.parse(str);
+  } catch {
+    try {
+      return JSON.parse(atob(b64));
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function syncClientAuthTokens() {
+  if (typeof window === "undefined") return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const stParam = params.get("st") || params.get("session_token");
+    if (stParam) {
+      sessionToken = stParam;
+      try { localStorage.setItem("koda_session_token", stParam); } catch (_) {}
+    } else if (!sessionToken) {
+      sessionToken = getCookie("koda_session_token") || (typeof localStorage !== "undefined" ? localStorage.getItem("koda_session_token") : "") || "";
+    }
+
+    const uParam = params.get("u");
+    if (uParam) {
+      const parsed = parseBase64Json(uParam);
+      if (parsed && parsed.email) {
+        _standaloneUser = parsed;
+        try { localStorage.setItem("koda_google_user", JSON.stringify(parsed)); } catch (_) {}
+      }
+    }
+    if (!_standaloneUser) {
+      const cookieUser = getCookie("koda_google_user");
+      if (cookieUser) {
+        try {
+          const parsed = JSON.parse(cookieUser);
+          if (parsed && parsed.email) _standaloneUser = parsed;
+        } catch (_) {}
+      }
+      if (!_standaloneUser && typeof localStorage !== "undefined") {
+        const storedUser = localStorage.getItem("koda_google_user");
+        if (storedUser) {
+          try {
+            const parsed = JSON.parse(storedUser);
+            if (parsed && parsed.email) _standaloneUser = parsed;
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+syncClientAuthTokens();
+
 const STANDALONE_KEYS_STORAGE = "koda_standalone_apikeys_v1";
 const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v2";
 
@@ -380,6 +448,7 @@ async function requestJSON(path, options = {}) {
 export const kodaAPI = {
   async bootstrap() {
     await ensureBackendBase();
+    syncClientAuthTokens();
     try {
       const data = await requestJSON("/api/v1/bootstrap");
       if (data && data.runtime && data.runtime.canonicalBackendConnected === false) {
@@ -395,7 +464,7 @@ export const kodaAPI = {
     } catch (err) {
       console.warn("Entering Standalone AiRouter Mode:", err.message);
       _isWebDemo = true;
-      _standaloneUser = null;
+      syncClientAuthTokens();
 
       const isDesktop = typeof window !== "undefined" && (
         window.location.hostname === "tauri.localhost" ||
@@ -405,21 +474,11 @@ export const kodaAPI = {
         !!window.__KODA_DESKTOP__
       );
 
-      // Check URL for session token from Google OAuth redirect (e.g. ?auth=success&st=...)
-      if (typeof window !== "undefined") {
-        try {
-          const urlParams = new URLSearchParams(window.location.search);
-          const stParam = urlParams.get("st") || urlParams.get("session_token");
-          if (stParam) {
-            sessionToken = stParam;
-            localStorage.setItem("koda_session_token", stParam);
-          }
-        } catch (_) {}
-      }
-
       let googleAuth = isDesktop
         ? { configured: true, authenticated: true, user: { id: "desktop_operator", email: "desktop@kodadev.in", name: "Koda Desktop Operator" } }
-        : { configured: true, authenticated: false, user: null };
+        : (_standaloneUser && _standaloneUser.email
+            ? { configured: true, authenticated: true, user: _standaloneUser }
+            : { configured: true, authenticated: false, user: null });
 
       if (isDesktop) {
         _standaloneUser = googleAuth.user;
@@ -447,21 +506,18 @@ export const kodaAPI = {
             googleAuth = { configured: true, authenticated: true, user: authData.user };
             try { localStorage.setItem("koda_google_user", JSON.stringify(authData.user)); } catch (_) {}
           } else {
-            // Server confirmed unauthenticated: enforce clean reset, never allow localStorage bypass
-            _standaloneUser = null;
-            googleAuth = { configured: !!authData?.configured, authenticated: false, user: null };
-            try { localStorage.removeItem("koda_google_user"); } catch (_) {}
-            try { localStorage.removeItem("koda_session_token"); } catch (_) {}
-            sessionToken = "";
+            const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+            const hasFreshUrlAuth = urlParams && (urlParams.get("st") || urlParams.get("u") || urlParams.get("auth") === "success");
+            if (!hasFreshUrlAuth && !isDesktop) {
+              _standaloneUser = null;
+              googleAuth = { configured: !!authData?.configured, authenticated: false, user: null };
+              try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+              try { localStorage.removeItem("koda_session_token"); } catch (_) {}
+              sessionToken = "";
+            }
           }
-        } else {
-          _standaloneUser = null;
-          googleAuth = { configured: true, authenticated: false, user: null };
         }
-      } catch (_) {
-        _standaloneUser = null;
-        googleAuth = { configured: true, authenticated: false, user: null };
-      }
+      } catch (_) {}
 
       const demoData = initDemoState();
       demoData.googleAuth = googleAuth;

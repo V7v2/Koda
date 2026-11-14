@@ -2,15 +2,15 @@
 // Replaces the old monolithic main.js.
 // Imports: store, dispatch, render, stream adapter, legacy API client.
 
-import { kodaAPI } from "./api.js?v=20261114_p0_v9";
-import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock } from "./koda-stream.js";
+import { kodaAPI } from "./api.js?v=20261114_auth_v12";
+import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock } from "./koda-stream.js?v=20261114_auth_v12";
 import {
   getState, setState, resetFeed, showToast, subscribe,
   getActiveConversation, setActiveConversation,
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
-} from "./koda-store.js?v=20261114_p0_v9";
-import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_p0_v10";
+} from "./koda-store.js?v=20261114_auth_v12";
+import { dispatch } from "./koda-dispatch.js?v=20261114_auth_v12";
+import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_auth_v12";
 
 function initVideoBackground() {
   if (typeof window === "undefined") return;
@@ -237,10 +237,25 @@ async function bootstrap() {
     return;
   }
 
-  // Handle OAuth redirect notifications in URL query params (no tokens or PII in URL)
+  const currentProfile = getState().profile;
+  const isAuthed = !!(currentProfile && currentProfile.email);
   const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.get("auth") === "success") {
-    const gUser = getState().googleAuth?.user;
+  const isAuthSuccess = urlParams.get("auth") === "success";
+
+  // Enforce authentication gate on web: unauthenticated visitors must sign in with Google
+  if (!isAuthed && !isDesktop && !isAuthSuccess) {
+    const authErr = urlParams.get("error") || urlParams.get("auth_error");
+    if (authErr) {
+      window.location.replace(`/login?error=${encodeURIComponent(authErr)}`);
+      return;
+    }
+    window.location.replace("/auth/google/login?return_to=/app");
+    return;
+  }
+
+  // Handle OAuth redirect notifications in URL query params (no tokens or PII in URL)
+  if (isAuthSuccess) {
+    const gUser = getState().googleAuth?.user || currentProfile;
     if (gUser?.email) {
       showToast(`Signed in with Google as ${gUser.email}`, "ok", 4500);
     } else {

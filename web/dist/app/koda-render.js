@@ -2,8 +2,8 @@
 // All UI is rendered here. Each section is a function that writes innerHTML.
 // Call render() after any state change to reconcile.
 
-import { getState, setState, updateTurn, participantLabel, accountLabel, showToast } from "./koda-store.js";
-import { kodaAPI, resolveURL } from "./api.js";
+import { getState, setState, updateTurn, participantLabel, accountLabel, showToast } from "./koda-store.js?v=20261114_auth_v12";
+import { kodaAPI, resolveURL } from "./api.js?v=20261114_auth_v12";
 
 // ─── Escape ───────────────────────────────────────────────────────────────────
 function esc(str) {
@@ -720,7 +720,7 @@ function renderTopbar(s) {
         </button>
       `}
       <a href="/settings" class="btn-icon" title="${isAuthed ? 'Account: ' + esc(activeEmail) : 'Settings'}" aria-label="Settings">
-        ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}
+        ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : (activeEmail ? `<div style="width:24px;height:24px;border-radius:50%;background:#2563eb;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;text-transform:uppercase;">${esc(activeEmail[0])}</div>` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`)}
       </a>
     </div>
   </header>`;

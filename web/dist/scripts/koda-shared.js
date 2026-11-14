@@ -173,9 +173,19 @@ export async function initAuthCta() {
   const signupBtns = document.querySelectorAll('.nav-signup-btn, a[href^="/login?"]');
   if (!tryBtns.length && !signinBtns.length) return;
 
+  function getCookie(name) {
+    if (typeof document === "undefined") return "";
+    try {
+      const match = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+      return match ? decodeURIComponent(match[1]) : "";
+    } catch {
+      return "";
+    }
+  }
+
   let isAuthenticated = false;
   try {
-    const tok = typeof localStorage !== "undefined" ? localStorage.getItem("koda_session_token") : null;
+    const tok = (typeof localStorage !== "undefined" ? localStorage.getItem("koda_session_token") : "") || getCookie("koda_session_token") || "";
     const url = tok ? `/api/v1/auth/status?st=${encodeURIComponent(tok)}` : "/api/v1/auth/status";
     const headers = tok ? { "X-Koda-Session-Token": tok, "Authorization": `Bearer ${tok}` } : {};
     const resp = await fetch(url, { credentials: "include", headers });

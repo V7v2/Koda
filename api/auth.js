@@ -45,7 +45,13 @@ export function parseCookies(req) {
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
   }
   return out;
 }
@@ -143,11 +149,14 @@ export default async function handler(req, res) {
       bearerToken,
       cookies[SESSION_COOKIE],
       cookies.koda_session,
+      cookies.koda_session_token,
     ].filter(Boolean);
 
     let session = null;
     let validToken = "";
-    for (const cand of candidates) {
+    for (const rawCand of candidates) {
+      const cand = typeof rawCand === "string" ? rawCand.trim().replace(/^"(.*)"$/, "$1") : "";
+      if (!cand) continue;
       const parsed = verifySignedCookie(cand);
       if (parsed && parsed.email) {
         session = parsed;
@@ -162,9 +171,18 @@ export default async function handler(req, res) {
     }
 
     const isSecure = getOrigin(req).startsWith("https://");
+    const clientUser = JSON.stringify({
+      id: session.sub || session.email,
+      email: session.email,
+      name: session.name || session.email,
+      picture: session.picture || "",
+    });
+
     res.setHeader("Set-Cookie", [
       makeCookie(SESSION_COOKIE, validToken, SESSION_TTL_SECONDS, isSecure),
       makeCookie("koda_session", validToken, SESSION_TTL_SECONDS, isSecure),
+      makeClientCookie("koda_session_token", validToken, SESSION_TTL_SECONDS, isSecure),
+      makeClientCookie("koda_google_user", clientUser, SESSION_TTL_SECONDS, isSecure),
     ]);
 
     res.status(200).json({
@@ -300,20 +318,22 @@ export default async function handler(req, res) {
     res.setHeader("Set-Cookie", [
       makeCookie(SESSION_COOKIE, sessionToken, SESSION_TTL_SECONDS, isSecure),
       makeCookie("koda_session", sessionToken, SESSION_TTL_SECONDS, isSecure),
+      makeClientCookie("koda_session_token", sessionToken, SESSION_TTL_SECONDS, isSecure),
       makeClientCookie("koda_google_user", clientUser, SESSION_TTL_SECONDS, isSecure),
       makeCookie(STATE_COOKIE, "", 0, isSecure),
     ]);
     const returnTarget = safeReturnTo(parsedState.returnTo);
     let redirTarget = returnTarget;
+    const uPayload = b64url(Buffer.from(clientUser, "utf8"));
     try {
       const u = new URL(returnTarget, origin);
       u.searchParams.set("auth", "success");
       u.searchParams.set("st", sessionToken);
+      u.searchParams.set("u", uPayload);
       redirTarget = u.pathname + u.search + u.hash;
     } catch (_) {
-      redirTarget = returnTarget.includes("?")
-        ? `${returnTarget}&auth=success&st=${encodeURIComponent(sessionToken)}`
-        : `${returnTarget}?auth=success&st=${encodeURIComponent(sessionToken)}`;
+      const q = `auth=success&st=${encodeURIComponent(sessionToken)}&u=${encodeURIComponent(uPayload)}`;
+      redirTarget = returnTarget.includes("?") ? `${returnTarget}&${q}` : `${returnTarget}?${q}`;
     }
     res.writeHead(302, { Location: redirTarget });
     res.end();
