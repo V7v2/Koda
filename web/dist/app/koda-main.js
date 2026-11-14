@@ -10,7 +10,7 @@ import {
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
 } from "./koda-store.js";
 import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll } from "./koda-render.js?v=20261114_kio_v2";
+import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_ux_v3";
 
 function initVideoBackground() {
   if (typeof window === "undefined") return;
@@ -531,6 +531,7 @@ function attachGlobalHandlers() {
     if (feed) feed.scrollTop = feed.scrollHeight;
 
     const abortCtrl = new AbortController();
+    let streamRafPending = false;
     setState({
       closeStream: () => abortCtrl.abort()
     });
@@ -560,10 +561,20 @@ function attachGlobalHandlers() {
           },
           onDelta: (text) => {
             appendActiveAssistantDelta(assistantMsgId, text);
-            render();
-            autoScroll();
+            if (!streamRafPending) {
+              streamRafPending = true;
+              requestAnimationFrame(() => {
+                streamRafPending = false;
+                const patched = fastPatchStreamingCard(assistantMsgId);
+                if (!patched) {
+                  render();
+                }
+                autoScroll();
+              });
+            }
           },
           onDone: (doneData = {}) => {
+            streamRafPending = false;
             const finalMsg = doneData.assistantMessage || {};
             if (doneData.conversationTitle) {
               updateConversationTitle(activeConv.id, doneData.conversationTitle);
@@ -685,9 +696,18 @@ function attachGlobalHandlers() {
     resetComposerUI();
     const s = getState();
     if (typeof s.closeStream === "function") {
-      s.closeStream();
-      setState({ closeStream: null, composer: { ...s.composer, state: "ready" }, conn: "closed" });
+      try { s.closeStream(); } catch (_) {}
     }
+    const conv = getActiveConversation();
+    if (conv && conv.messages) {
+      const lastMsg = conv.messages[conv.messages.length - 1];
+      if (lastMsg && lastMsg.role === "assistant" && lastMsg.isStreaming) {
+        updateActiveMessage(lastMsg.id, { isStreaming: false, isInterrupted: true });
+      }
+    }
+    setState({ closeStream: null, composer: { ...s.composer, state: "ready" }, conn: "closed" });
+    render();
+    showToast("Generation stopped", "ok", 2500);
   });
 }
 

@@ -177,6 +177,126 @@ export function inferFilename(code, lang, index = 0) {
   return `file_${index + 1}.txt`;
 }
 
+// ─── Math Formula Typography Formatter ───────────────────────────────────────
+export function formatMathFormula(raw, isDisplay) {
+  if (!raw) return "";
+  let s = String(raw).trim();
+
+  // Strip bounding delimiters
+  s = s.replace(/^\\\(([\s\S]*)\\\)$/, "$1")
+       .replace(/^\\\[([\s\S]*)\\\]$/, "$1")
+       .replace(/^\$\$([\s\S]*)\$\$$/, "$1")
+       .replace(/^\$([^$]*)\$$/, "$1").trim();
+
+  // Decode standard HTML entities inside math formula
+  s = s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+
+  // Greek letters
+  const greek = {
+    alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε",
+    zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ", iota: "ι", kappa: "κ",
+    lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ",
+    tau: "τ", upsilon: "υ", phi: "φ", varphi: "ϕ", chi: "χ", psi: "ψ", omega: "ω",
+    Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π",
+    Sigma: "Σ", Upsilon: "Υ", Phi: "Φ", Psi: "Ψ", Omega: "Ω"
+  };
+  for (const [k, v] of Object.entries(greek)) {
+    s = s.replace(new RegExp(`\\\\${k}\\b`, "g"), v);
+  }
+
+  // Operators & relational symbols
+  s = s.replace(/\\approx/g, "≈")
+       .replace(/\\times/g, "×")
+       .replace(/\\cdot/g, "·")
+       .replace(/\\pm/g, "±")
+       .replace(/\\mp/g, "∓")
+       .replace(/\\div/g, "÷")
+       .replace(/\\le(?:q)?\b/g, "≤")
+       .replace(/\\ge(?:q)?\b/g, "≥")
+       .replace(/\\neq\b/g, "≠")
+       .replace(/\\equiv\b/g, "≡")
+       .replace(/\\sim\b/g, "∼")
+       .replace(/\\infty\b/g, "∞")
+       .replace(/\\partial\b/g, "∂")
+       .replace(/\\nabla\b/g, "∇")
+       .replace(/\\(?:to|rightarrow)\b/g, "→")
+       .replace(/\\leftarrow\b/g, "←")
+       .replace(/\\implies\b/g, "⟹")
+       .replace(/\\iff\b/g, "⟺")
+       .replace(/\\in\b/g, "∈")
+       .replace(/\\notin\b/g, "∉")
+       .replace(/\\subset\b/g, "⊂")
+       .replace(/\\subseteq\b/g, "⊆")
+       .replace(/\\cup\b/g, "∪")
+       .replace(/\\cap\b/g, "∩")
+       .replace(/\\emptyset\b/g, "∅")
+       .replace(/\\forall\b/g, "∀")
+       .replace(/\\exists\b/g, "∃")
+       .replace(/\\quad\b/g, "&nbsp;&nbsp;")
+       .replace(/\\qquad\b/g, "&nbsp;&nbsp;&nbsp;&nbsp;")
+       .replace(/\\,/g, "&nbsp;")
+       .replace(/\\;/g, "&nbsp;")
+       .replace(/\\!/g, "");
+
+  // Fonts / wrappers
+  s = s.replace(/\\(?:text|mathrm|mathbf|mathit|textbf)\{([^{}]+)\}/g, "$1");
+  s = s.replace(/\\left\(/g, "(").replace(/\\right\)/g, ")")
+       .replace(/\\left\[/g, "[").replace(/\\right\]/g, "]")
+       .replace(/\\left\\\{/g, "{").replace(/\\right\\\}/g, "}")
+       .replace(/\\\{/g, "{").replace(/\\\}/g, "}");
+
+  // Integrals & sums
+  s = s.replace(/\\int(?:_\{([^{}]+)\})?(?:\^\{([^{}]+)\})?/g, (_, sub, sup) => {
+    let out = "∫";
+    if (sub) out += `<sub>${sub}</sub>`;
+    if (sup) out += `<sup>${sup}</sup>`;
+    return out + " ";
+  });
+  s = s.replace(/\\sum(?:_\{([^{}]+)\})?(?:\^\{([^{}]+)\})?/g, (_, sub, sup) => {
+    let out = "∑";
+    if (sub) out += `<sub>${sub}</sub>`;
+    if (sup) out += `<sup>${sup}</sup>`;
+    return out + " ";
+  });
+  s = s.replace(/\\prod(?:_\{([^{}]+)\})?(?:\^\{([^{}]+)\})?/g, (_, sub, sup) => {
+    let out = "∏";
+    if (sub) out += `<sub>${sub}</sub>`;
+    if (sup) out += `<sup>${sup}</sup>`;
+    return out + " ";
+  });
+  s = s.replace(/\\lim(?:_\{([^{}]+)\})?/g, (_, sub) => {
+    return sub ? `lim<sub>${sub}</sub> ` : "lim ";
+  });
+
+  // Vertical stacked fractions (nested pass)
+  for (let p = 0; p < 3; p++) {
+    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, num, den) => {
+      return `<span class="math-fraction" style="display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;padding:0 3px;font-size:0.92em;line-height:1.05;"><span class="num" style="border-bottom:1px solid currentColor;padding-bottom:1px;">${num.trim()}</span><span class="den" style="padding-top:1px;">${den.trim()}</span></span>`;
+    });
+  }
+
+  // Square roots
+  s = s.replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, '<span style="white-space:nowrap;"><sup style="font-size:0.7em;">$1</sup>√( <span style="border-top:1px solid currentColor;padding-top:1px;">$2</span> )</span>');
+  s = s.replace(/\\sqrt\{([^{}]+)\}/g, '<span style="white-space:nowrap;">√( <span style="border-top:1px solid currentColor;padding-top:1px;">$1</span> )</span>');
+
+  // Exponents & Subscripts
+  s = s.replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>");
+  s = s.replace(/\^([0-9a-zA-Z\+\-]+)/g, "<sup>$1</sup>");
+  s = s.replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>");
+  s = s.replace(/_([0-9a-zA-Z])/g, "<sub>$1</sub>");
+
+  // Boxed final result with nested markup support
+  s = s.replace(/\\boxed\{((?:[^{}]|<[^>]+>|\{[^{}]*\})*)\}/g, (_, inner) => {
+    return `<div class="math-final-answer" style="display:inline-block;margin:10px 0;padding:8px 16px;background:rgba(96,165,250,0.12);border:1.5px solid rgba(96,165,250,0.5);border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,0.25);"><div style="font-size:10px;font-weight:700;color:#60a5fa;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:3px;">Final Result</div><strong style="color:#f8fafc;font-family:var(--font-mono);font-size:14.5px;">${inner.trim()}</strong></div>`;
+  });
+
+  if (isDisplay) {
+    return `<div class="math-block" style="margin:14px 0;padding:12px 18px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-left:3px solid #60a5fa;border-radius:8px;font-family:var(--font-mono);font-size:14px;color:#f1f5f9;overflow-x:auto;-webkit-overflow-scrolling:touch;line-height:1.75;display:block;">${s}</div>`;
+  } else {
+    return `<span class="math-inline" style="font-family:var(--font-mono);font-size:0.95em;color:#93c5fd;background:rgba(96,165,250,0.08);padding:1px 6px;border-radius:4px;border:1px solid rgba(96,165,250,0.18);white-space:nowrap;">${s}</span>`;
+  }
+}
+
 // ─── Safe Markdown Renderer ───────────────────────────────────────────────────
 export function renderMarkdownSafe(text) {
   if (!text) return "";
@@ -233,76 +353,44 @@ export function renderMarkdownSafe(text) {
     return `@@KODA_INLINE_CODE_${idx}@@`;
   });
 
+  // 5b. Extract and protect LaTeX math expressions before markdown parsing
+  const mathTokens = [];
+  // Display math: $$...$$ and \[...\]
+  s = s.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g, (match) => {
+    const idx = mathTokens.length;
+    mathTokens.push({ raw: match, isDisplay: true });
+    return `@@KODA_MATH_BLOCK_${idx}@@`;
+  });
+  // Inline math: $...$ and \(...\) (must have at least one non-$ character)
+  s = s.replace(/(\$[^$\n]+\$|\\\([\s\S]*?\\\))/g, (match) => {
+    const idx = mathTokens.length;
+    mathTokens.push({ raw: match, isDisplay: false });
+    return `@@KODA_MATH_INLINE_${idx}@@`;
+  });
+
   // 6. Standard Markdown links: [text](url) - parsed after images to avoid conflicts
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/gi, (_, label, url) => {
     return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;text-decoration:underline;text-underline-offset:3px;">${label}</a>`;
   });
 
-  // 5. Headings (###, ##, #)
+  // 7. Headings (###, ##, #)
   s = s.replace(/^### (.*$)/gim, '<h4 style="font-size:13px;font-weight:700;margin:10px 0 4px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h4>');
   s = s.replace(/^## (.*$)/gim, '<h3 style="font-size:14px;font-weight:700;margin:12px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h3>');
   s = s.replace(/^# (.*$)/gim, '<h2 style="font-size:15px;font-weight:700;margin:14px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h2>');
 
-  // 6. Blockquotes (> ...)
+  // 8. Blockquotes (> ...)
   s = s.replace(/^\&gt; (.*$)/gim, '<blockquote style="border-left:2px solid var(--panel-border);padding-left:12px;margin:8px 0;color:var(--text-muted);font-style:italic;">$1</blockquote>');
 
-  // 7. Strong / bold (**text** or __text__)
+  // 9. Strong / bold (**text** or __text__)
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
   s = s.replace(/__([^_]+)__/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
 
-  // 8. Emphasis / italic (*text* or _text_)
+  // 10. Emphasis / italic (*text* or _text_)
   s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--text-muted);">$1</em>');
   s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--text-muted);">$1</em>');
 
-  // 8b. Format and humanize LaTeX math expressions into clean readable typography
-  s = s.replace(/\\approx/g, "≈");
-  s = s.replace(/\\times/g, "×");
-  s = s.replace(/\\cdot/g, "·");
-  s = s.replace(/\\pm/g, "±");
-  s = s.replace(/\\le(?:q)?\b/g, "≤");
-  s = s.replace(/\\ge(?:q)?\b/g, "≥");
-  s = s.replace(/\\neq\b/g, "≠");
-  s = s.replace(/\\infty\b/g, "∞");
-  s = s.replace(/\\gamma\b/g, "γ");
-  s = s.replace(/\\mu\b/g, "μ");
-  s = s.replace(/\\pi\b/g, "π");
-  s = s.replace(/\\alpha\b/g, "α");
-  s = s.replace(/\\beta\b/g, "β");
-  s = s.replace(/\\theta\b/g, "θ");
-  s = s.replace(/\\lambda\b/g, "λ");
-  s = s.replace(/\\omega\b/g, "ω");
-  s = s.replace(/\\Omega\b/g, "Ω");
-  s = s.replace(/\\Delta\b/g, "Δ");
-  s = s.replace(/\\Sigma\b/g, "Σ");
-  s = s.replace(/\\oplus\b/g, "⊕ (Earth)");
-  s = s.replace(/\\odot\b/g, "⊙ (Sun)");
-  s = s.replace(/\\quad\b/g, " ");
-  s = s.replace(/\\qquad\b/g, "  ");
-  s = s.replace(/\\rm\b/g, "");
-
-  // Fractions: \frac{a}{b} -> (a / b)
-  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1 / $2)");
-  // Square roots: \sqrt{x} -> √(x)
-  s = s.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
-  // Boxed highlights: \boxed{x} -> [ x ]
-  s = s.replace(/\\boxed\{([^{}]+)\}/g, '<span style="display:inline-block;padding:2px 8px;border-radius:5px;background:rgba(96,165,250,0.15);border:1px solid rgba(96,165,250,0.4);color:#93c5fd;font-weight:600;font-family:var(--font-mono);margin:2px 0;">[ $1 ]</span>');
-  // Text and mathrm: \text{...} or \mathrm{...}
-  s = s.replace(/\\(?:text|mathrm)\{([^{}]+)\}/g, "$1");
-
-  // Display math blocks: \[ ... \] or $$ ... $$
-  s = s.replace(/\\\[([\s\S]*?)\\\]/g, (_, formula) => {
-    return `<div class="math-block" style="margin:12px 0;padding:12px 16px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-left:3px solid #60a5fa;border-radius:6px;font-family:var(--font-mono);font-size:13.5px;color:#e2e8f0;overflow-x:auto;line-height:1.6;">${formula.trim()}</div>`;
-  });
-  s = s.replace(/\$\$([\s\S]*?)\$\$/g, (_, formula) => {
-    return `<div class="math-block" style="margin:12px 0;padding:12px 16px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-left:3px solid #60a5fa;border-radius:6px;font-family:var(--font-mono);font-size:13.5px;color:#e2e8f0;overflow-x:auto;line-height:1.6;">${formula.trim()}</div>`;
-  });
-
-  // Inline math spans: \( ... \)
-  s = s.replace(/\\\(([\s\S]*?)\\\)/g, (_, formula) => {
-    return `<code style="font-family:var(--font-mono);font-size:13px;color:#93c5fd;background:rgba(255,255,255,0.04);padding:1px 5px;border-radius:3px;">${formula.trim()}</code>`;
-  });
-
-  // 8c. Parse Markdown Tables (| col1 | col2 | \n | --- | --- | \n | val1 | val2 |)
+  // 11. Parse Markdown Tables (| col1 | col2 | \n | --- | --- | \n | val1 | val2 |)
+  // Protected with responsive wrapper and min-width to prevent squishing on side pane expansion
   s = s.replace(/((?:^|\n)\|[^\n]+\|\r?\n\|[-:\s|]+\|\r?\n(?:\|[^\n]+\|\r?\n?)+)/g, (tableText) => {
     const rawLines = tableText.trim().split("\n").map(l => l.trim()).filter(Boolean);
     if (rawLines.length < 2) return tableText;
@@ -314,23 +402,23 @@ export function renderMarkdownSafe(text) {
     if (!sepLine.includes("-")) return tableText;
 
     const bodyLines = rawLines.slice(2);
-    const theadHTML = `<thead><tr style="border-bottom:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);">${headerCells.map(c => `<th style="text-align:left;padding:10px 14px;font-weight:600;font-size:12.5px;color:var(--text);letter-spacing:0.02em;">${c}</th>`).join("")}</tr></thead>`;
+    const theadHTML = `<thead><tr style="border-bottom:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);">${headerCells.map(c => `<th style="text-align:left;padding:10px 14px;font-weight:600;font-size:12.5px;color:var(--text);letter-spacing:0.02em;white-space:nowrap;">${c}</th>`).join("")}</tr></thead>`;
 
     const tbodyHTML = `<tbody>${bodyLines.map(rowLine => {
       const cells = rowLine.split("|").slice(1, -1).map(c => c.trim());
-      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);transition:background 0.15s ease;">${cells.map(c => `<td style="padding:10px 14px;font-size:13px;line-height:1.55;color:var(--text);">${c}</td>`).join("")}</tr>`;
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);transition:background 0.15s ease;">${cells.map(c => `<td style="padding:10px 14px;font-size:13px;line-height:1.55;color:var(--text);min-width:120px;">${c}</td>`).join("")}</tr>`;
     }).join("")}</tbody>`;
 
     return `
-    <div class="table-wrapper" style="margin:16px 0;overflow-x:auto;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);">
-      <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
+    <div class="table-wrapper" style="margin:16px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);box-shadow:0 2px 10px rgba(0,0,0,0.2);">
+      <table style="width:100%;min-width:620px;border-collapse:collapse;font-size:13px;text-align:left;">
         ${theadHTML}
         ${tbodyHTML}
       </table>
     </div>`;
   });
 
-  // 9. Numbered lists (1. item) & Bullet points (- item or * item)
+  // 12. Numbered lists (1. item) & Bullet points (- item or * item)
   s = s.replace(/^\s*(\d+)\.\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);font-weight:600;flex-shrink:0;min-width:18px;">$1.</span><span>$2</span></div>');
   s = s.replace(/^\s*[\*\-]\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
 
@@ -368,9 +456,24 @@ export function renderMarkdownSafe(text) {
         .replace(/&amp;/g, "&");
       const svgMatch = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
       if (svgMatch) {
-        const cleanSvg = svgMatch[0]
+        let cleanSvg = svgMatch[0]
           .replace(/<script[\s\S]*?<\/script>/gi, "")
           .replace(/\bon\w+\s*=\s*(['"]).*?\1/gi, "");
+
+        if (!cleanSvg.includes("viewBox") && cleanSvg.includes("width=") && cleanSvg.includes("height=")) {
+          const wMatch = cleanSvg.match(/width=["']?(\d+)["']?/i);
+          const hMatch = cleanSvg.match(/height=["']?(\d+)["']?/i);
+          if (wMatch && hMatch) {
+            cleanSvg = cleanSvg.replace(/<svg\b/i, `<svg viewBox="0 0 ${wMatch[1]} ${hMatch[1]}" `);
+          }
+        }
+        cleanSvg = cleanSvg.replace(/<svg\b([^>]*?)>/i, (match, attrs) => {
+          if (attrs.includes("style=")) {
+            return match.replace(/style=["']([^"']*)["']/i, 'style="$1;width:100%;height:auto;min-height:260px;max-height:560px;display:block;"');
+          } else {
+            return `<svg ${attrs} style="width:100%;height:auto;min-height:260px;max-height:560px;display:block;">`;
+          }
+        });
 
         return `
         <div class="code-wrapper is-graphic-card" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.12);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
@@ -386,6 +489,10 @@ export function renderMarkdownSafe(text) {
               </button>
             </div>
             <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-zoom-graphic" data-action="toggle-graphic-zoom" title="Toggle graphic size" style="display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 9px;border-radius:5px;transition:all 0.15s ease;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span>Expand</span>
+              </button>
               <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>Download ${esc(filename)}</span>
@@ -396,8 +503,8 @@ export function renderMarkdownSafe(text) {
               </button>
             </div>
           </div>
-          <div class="code-preview-pane" style="display:flex;justify-content:center;align-items:center;padding:24px;background:radial-gradient(circle at center, rgba(255,255,255,0.05) 0%, rgba(13,13,17,0.98) 100%);min-height:260px;overflow:hidden;">
-            <div style="max-width:100%;max-height:480px;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+          <div class="code-preview-pane" style="display:flex;justify-content:center;align-items:center;padding:24px;background:radial-gradient(circle at center, rgba(255,255,255,0.05) 0%, rgba(13,13,17,0.98) 100%);min-height:260px;max-height:540px;overflow:auto;transition:max-height 0.25s ease;">
+            <div style="width:100%;max-width:100%;display:flex;align-items:center;justify-content:center;">
               ${cleanSvg}
             </div>
           </div>
@@ -496,6 +603,16 @@ export function renderMarkdownSafe(text) {
     </div>`;
     s = bundleBanner + s;
   }
+
+  // 15. Restore LaTeX math blocks and inline formulas
+  s = s.replace(/@@KODA_MATH_BLOCK_(\d+)@@/g, (_, idx) => {
+    const item = mathTokens[idx];
+    return item ? formatMathFormula(item.raw, true) : "";
+  });
+  s = s.replace(/@@KODA_MATH_INLINE_(\d+)@@/g, (_, idx) => {
+    const item = mathTokens[idx];
+    return item ? formatMathFormula(item.raw, false) : "";
+  });
 
   return s;
 }
@@ -1082,6 +1199,15 @@ function renderConversationMessage(m) {
     }
   }
 
+  let interruptedHTML = "";
+  if (m.isInterrupted) {
+    interruptedHTML = `
+    <div style="margin:8px 0;display:inline-flex;align-items:center;gap:6px;padding:3px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;font-size:11.5px;color:var(--text-muted);">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      <span>Generation stopped by user</span>
+    </div>`;
+  }
+
   const caret = m.isStreaming ? `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>` : "";
   const bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
 
@@ -1094,11 +1220,12 @@ function renderConversationMessage(m) {
 
   const headHTML = renderAssistantHeader(m);
 
-  const renderedVer = `${m.role}_${m.isStreaming ? 'stream' : 'done'}_${(m.content || '').length}_${m.modelId || ''}_${m.error_code || ''}`;
+  const renderedVer = `${m.role}_${m.isStreaming ? 'stream' : 'done'}_${(m.content || '').length}_${m.modelId || ''}_${m.error_code || ''}_${m.isInterrupted ? 'interrupted' : ''}`;
   return `
   <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" data-rendered-ver="${esc(renderedVer)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
     ${headHTML}
     ${errHTML}
+    ${interruptedHTML}
     ${orchestrationHTML}
     ${bodyHTML}
     ${footerHTML}
@@ -2733,6 +2860,21 @@ function _patchFeed(s) {
   }
 }
 
+export function fastPatchStreamingCard(msgId) {
+  const card = document.querySelector(`[data-msg-id="${msgId}"]`);
+  if (!card) return false;
+  const s = getState();
+  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId);
+  const msg = conv?.messages?.find(m => m.id === msgId);
+  if (!msg) return false;
+  const body = card.querySelector(".message-card__body") || card.querySelector(".turn-card__body");
+  if (body) {
+    body.innerHTML = renderMarkdownSafe(msg.content || "") + `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>`;
+    return true;
+  }
+  return false;
+}
+
 function _patchFeedRounds(s) {
   const feed = document.getElementById("koda-feed");
   if (!feed) return;
@@ -2861,8 +3003,8 @@ function _patchComposer(s) {
       : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
   }
 
-  // If user is focused on the textarea or model dropdown, or has typed text, NEVER replace composer DOM!
-  if (isFocused || isSelectFocused || (taVal && taVal.length > 0)) {
+  // When streaming or focused or typing, NEVER replace composer DOM!
+  if (isSending || isFocused || isSelectFocused || (taVal && taVal.length > 0)) {
     return;
   }
 
@@ -3495,6 +3637,20 @@ function handleClick(e) {
         if (previewPane) previewPane.style.display = "none";
         if (textPane) textPane.style.display = "block";
       }
+      break;
+    }
+    case "toggle-graphic-zoom": {
+      const btn = e.target.closest("[data-action='toggle-graphic-zoom']");
+      const wrapper = btn?.closest(".code-wrapper");
+      if (!wrapper) break;
+      const previewPane = wrapper.querySelector(".code-preview-pane");
+      const isExpanded = wrapper.classList.toggle("is-expanded");
+      if (previewPane) {
+        previewPane.style.maxHeight = isExpanded ? "900px" : "540px";
+      }
+      btn.innerHTML = isExpanded
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Contract</span>`
+        : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Expand</span>`;
       break;
     }
     case "quick-generate-photo": {

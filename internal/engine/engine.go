@@ -231,8 +231,22 @@ func (e *Engine) ExecuteChatTurnWithAdapter(ctx context.Context, prompt string, 
 		CreatedAt: time.Now().UTC(),
 	})
 
-	sysPrompt := fmt.Sprintf("You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: %s. Model Selected: %s.",
-		intent, decision.SelectedModel)
+	var formattingGuidance string
+	switch intent {
+	case IntentGeneral:
+		formattingGuidance = " Provide direct, clear, articulate natural language explanations. Do not generate code blocks or programmatic templates unless the user explicitly requested code."
+	case IntentResearch:
+		formattingGuidance = " Provide thorough, structured, and factual analysis with clear headings and balanced comparative tables where helpful."
+	case IntentMathLogic:
+		formattingGuidance = " Present clear step-by-step mathematical derivations with standard LaTeX formatting ($...$ for inline math, $$...$$ for display equations) and highlight your final result with \\boxed{}."
+	case IntentDesign:
+		formattingGuidance = " Deliver polished, modern visual designs and clean frontend specifications with high aesthetic standards."
+	case IntentCoding:
+		formattingGuidance = " Write production-grade, well-commented, reliable code with context cancellation, error handling, and clear architectural explanations."
+	}
+
+	sysPrompt := fmt.Sprintf("You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: %s. Model Selected: %s.%s",
+		intent, decision.SelectedModel, formattingGuidance)
 
 	req := ProviderRequest{
 		ProviderID:        decision.SelectedProvider,

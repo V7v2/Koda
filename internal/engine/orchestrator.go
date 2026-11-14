@@ -364,10 +364,13 @@ func (o *Orchestrator) ApprovePendingAction(ctx context.Context, taskID, approva
 
 // executeSingleStage executes an individual stage with context chaining, tool dispatch, and LLM turns.
 func (o *Orchestrator) executeSingleStage(ctx context.Context, task *TaskRecord, stageIdx int, completedOutputs map[string]string, outputsMu *sync.Mutex, onDelta func(chunk string) error) error {
+	stageCtx, stageCancel := context.WithTimeout(ctx, 120*time.Second)
+	defer stageCancel()
+
 	stageNow := time.Now().UTC()
 
 	o.mu.Lock()
-	if task.Status == StatusCancelled {
+	if task.Status == StatusCancelled || ctx.Err() != nil {
 		o.mu.Unlock()
 		return errors.New("task execution cancelled")
 	}
@@ -528,11 +531,12 @@ func (o *Orchestrator) executeSingleStage(ctx context.Context, task *TaskRecord,
 	var resp *ProviderResponse
 	var execErr error
 	for attempt := 0; attempt <= MaxProviderRetries; attempt++ {
-		resp, execErr = o.providerAPI.ExecuteTurn(ctx, provReq)
+		resp, execErr = o.providerAPI.ExecuteTurn(stageCtx, provReq)
 		if execErr == nil && resp != nil {
 			break
 		}
-		if ctx.Err() != nil {
+		if stageCtx.Err() != nil {
+			execErr = stageCtx.Err()
 			break
 		}
 		time.Sleep(time.Duration(attempt*500) * time.Millisecond)
