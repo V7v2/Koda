@@ -10,7 +10,7 @@ import {
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
 } from "./koda-store.js";
 import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll } from "./koda-render.js?v=20261113_photo_engine_v3";
+import { render, autoScroll } from "./koda-render.js?v=20261114_kio_v1";
 import { initVideoBackground } from "../scripts/koda-shared.js";
 
 export async function reloadBootstrap(silent = true) {
@@ -127,12 +127,6 @@ export async function reloadBootstrap(silent = true) {
       authMethod: isNativeAuthed ? "koda_native" : "",
       user: isNativeAuthed ? data.nativeAuth.user : null,
       emailProviderConfigured: !!data.nativeAuth?.emailProviderConfigured,
-      canonicalBackendRequired: false,
-    },
-      authenticated: false,
-      authMethod: "",
-      user: null,
-      emailProviderConfigured: false,
       canonicalBackendRequired: false,
     },
     accounts,

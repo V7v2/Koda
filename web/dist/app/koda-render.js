@@ -3096,13 +3096,16 @@ function handleClick(e) {
     }
     case "desktop-continue-operator": {
       try { localStorage.setItem("koda_desktop_operator", "true"); } catch (_) {}
-      if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
-        await window.__kodaReloadBootstrap(false);
-      }
-      const app = document.getElementById("koda-app");
-      if (app) app.dataset.rendered = "";
-      render();
-      showToast("Entered workspace as Local Operator", "ok", 3000);
+      const runReload = async () => {
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(false);
+        }
+        const app = document.getElementById("koda-app");
+        if (app) app.dataset.rendered = "";
+        render();
+        showToast("Entered workspace as Local Operator", "ok", 3000);
+      };
+      runReload();
       break;
     }
     case "user-logout": {
