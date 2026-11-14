@@ -3516,18 +3516,6 @@ function handleClick(e) {
       });
       break;
     }
-      kodaAPI.deleteUserAPIKey(provId).then(res => {
-        setState({
-          userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
-          airouterConfigured: !!res?.airouterConfigured,
-          hasConfiguredProviders: !!res?.hasConfiguredProviders,
-          executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
-        });
-        showToast(`Disconnected ${provId}`, "ok", 2000);
-        render();
-      }).catch(err => showToast("Remove failed: " + err.message, "err", 3000));
-      break;
-    }
     case "toggle-model-menu": {
       setState({ modelMenuOpen: !getState().modelMenuOpen });
       render();

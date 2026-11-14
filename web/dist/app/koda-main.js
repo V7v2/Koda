@@ -2,15 +2,15 @@
 // Replaces the old monolithic main.js.
 // Imports: store, dispatch, render, stream adapter, legacy API client.
 
-import { kodaAPI } from "./api.js?v=20261114_p0_v8";
+import { kodaAPI } from "./api.js?v=20261114_p0_v9";
 import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock } from "./koda-stream.js";
 import {
   getState, setState, resetFeed, showToast, subscribe,
   getActiveConversation, setActiveConversation,
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
-} from "./koda-store.js?v=20261114_p0_v8";
+} from "./koda-store.js?v=20261114_p0_v9";
 import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_p0_v8";
+import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_p0_v9";
 
 function initVideoBackground() {
   if (typeof window === "undefined") return;
