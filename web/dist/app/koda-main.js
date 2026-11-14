@@ -10,8 +10,15 @@ import {
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
 } from "./koda-store.js";
 import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll } from "./koda-render.js?v=20261114_kio_v1";
-import { initVideoBackground } from "../scripts/koda-shared.js";
+import { render, autoScroll } from "./koda-render.js?v=20261114_kio_v2";
+
+function initVideoBackground() {
+  if (typeof window === "undefined") return;
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if ((navigator.connection && navigator.connection.saveData) || window.innerWidth <= 480) return;
+  const videoLayer = document.querySelector(".video-layer");
+  if (!videoLayer) return;
+}
 
 export async function reloadBootstrap(silent = true) {
   let data;
