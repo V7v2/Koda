@@ -56,27 +56,27 @@ function getOrigin(req) {
   return `${proto}://${host}`;
 }
 
-function makeCookie(name, value, maxAgeSeconds) {
+function makeCookie(name, value, maxAgeSeconds, isSecure = true) {
   const parts = [
     `${name}=${encodeURIComponent(value)}`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
-    "Secure",
   ];
+  if (isSecure) parts.push("Secure");
   if (typeof maxAgeSeconds === "number") {
     parts.push(`Max-Age=${maxAgeSeconds}`);
   }
   return parts.join("; ");
 }
 
-function makeClientCookie(name, value, maxAgeSeconds) {
+function makeClientCookie(name, value, maxAgeSeconds, isSecure = true) {
   const parts = [
     `${name}=${encodeURIComponent(value)}`,
     "Path=/",
     "SameSite=Lax",
-    "Secure",
   ];
+  if (isSecure) parts.push("Secure");
   if (typeof maxAgeSeconds === "number") {
     parts.push(`Max-Age=${maxAgeSeconds}`);
   }
@@ -100,7 +100,10 @@ export default async function handler(req, res) {
 
   if (action === "status") {
     const cookies = parseCookies(req);
-    const session = verifySignedCookie(cookies[SESSION_COOKIE]) || verifySignedCookie(req.headers["x-koda-session-token"]);
+    const authHeader = req.headers.authorization || "";
+    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const tokenCandidate = cookies[SESSION_COOKIE] || cookies.koda_session || req.headers["x-koda-session-token"] || bearerToken;
+    const session = verifySignedCookie(tokenCandidate);
     if (!session || !session.email) {
       res.status(200).json({ configured, authenticated: false, user: null });
       return;
@@ -108,6 +111,7 @@ export default async function handler(req, res) {
     res.status(200).json({
       configured,
       authenticated: true,
+      sessionToken: tokenCandidate,
       user: {
         id: session.sub || session.email,
         email: session.email,
@@ -119,16 +123,18 @@ export default async function handler(req, res) {
   }
 
   if (action === "logout") {
+    const isSecure = getOrigin(req).startsWith("https://");
     res.setHeader("Set-Cookie", [
-      makeCookie(SESSION_COOKIE, "", 0),
-      makeClientCookie("koda_google_user", "", 0),
-      makeCookie(STATE_COOKIE, "", 0),
+      makeCookie(SESSION_COOKIE, "", 0, isSecure),
+      makeCookie("koda_session", "", 0, isSecure),
+      makeClientCookie("koda_google_user", "", 0, isSecure),
+      makeCookie(STATE_COOKIE, "", 0, isSecure),
     ]);
     if (req.method === "POST") {
       res.status(200).json({ ok: true });
       return;
     }
-    res.writeHead(302, { Location: "/login" });
+    res.writeHead(302, { Location: "/login?auth=logged_out" });
     res.end();
     return;
   }
@@ -231,28 +237,51 @@ export default async function handler(req, res) {
       picture: userInfo.picture || "",
     });
 
+    const isSecure = origin.startsWith("https://");
     res.setHeader("Set-Cookie", [
-      makeCookie(SESSION_COOKIE, sessionToken, SESSION_TTL_SECONDS),
-      makeClientCookie("koda_google_user", clientUser, SESSION_TTL_SECONDS),
-      makeCookie(STATE_COOKIE, "", 0),
+      makeCookie(SESSION_COOKIE, sessionToken, SESSION_TTL_SECONDS, isSecure),
+      makeCookie("koda_session", sessionToken, SESSION_TTL_SECONDS, isSecure),
+      makeClientCookie("koda_google_user", clientUser, SESSION_TTL_SECONDS, isSecure),
+      makeCookie(STATE_COOKIE, "", 0, isSecure),
     ]);
     const returnTarget = safeReturnTo(parsedState.returnTo);
-    res.writeHead(302, { Location: returnTarget });
+    let redirTarget = returnTarget;
+    try {
+      const u = new URL(returnTarget, origin);
+      u.searchParams.set("auth", "success");
+      u.searchParams.set("st", sessionToken);
+      redirTarget = u.pathname + u.search + u.hash;
+    } catch (_) {
+      redirTarget = returnTarget.includes("?")
+        ? `${returnTarget}&auth=success&st=${encodeURIComponent(sessionToken)}`
+        : `${returnTarget}?auth=success&st=${encodeURIComponent(sessionToken)}`;
+    }
+    res.writeHead(302, { Location: redirTarget });
     res.end();
     return;
   }
 
-  if (action === "detect-key") {
+  if (action === "detect-key" || action === "verify-key") {
     if (req.method !== "POST") {
       res.status(405).json({ ok: false, error: "POST required" });
       return;
     }
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
     const apiKey = String(body.apiKey || "").trim();
+    let requestedProv = String(body.providerId || "").trim().toLowerCase();
+    if (requestedProv === "chatgpt") requestedProv = "openai";
+    if (requestedProv === "claude") requestedProv = "anthropic";
+
     const customBase = String(body.baseUrl || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "").replace(/\/+$/, "");
     if (!apiKey) {
       res.status(400).json({ ok: false, error: "API key cannot be empty." });
       return;
+    }
+
+    function maskSecret(sec) {
+      const s = String(sec || "").trim();
+      if (s.length <= 8) return "••••••••";
+      return s.slice(0, 4) + "••••" + s.slice(-4);
     }
 
     async function probeOpenAI(baseUrl, providerId, label) {
@@ -260,74 +289,166 @@ export default async function handler(req, res) {
         const r = await fetch(`${baseUrl}/models`, {
           method: "GET",
           headers: { Authorization: `Bearer ${apiKey}` },
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(5000),
         });
-        if (r.ok) return { ok: true, providerId, baseUrl, label };
-        return { ok: false, status: r.status };
-      } catch {
-        return { ok: false, status: 0 };
+        if (r.ok) return { ok: true, providerId, baseUrl, label, status: "connected", maskedSecret: maskSecret(apiKey), lastVerified: new Date().toISOString() };
+        let msg = `HTTP ${r.status}`;
+        try {
+          const d = await r.json();
+          if (d?.error?.message) msg = d.error.message;
+        } catch (_) {}
+        return { ok: false, status: r.status, error: msg };
+      } catch (e) {
+        return { ok: false, status: 0, error: e.message || "Network unreachable" };
       }
     }
 
+    async function probeAnthropic() {
+      try {
+        const r = await fetch("https://api.anthropic.com/v1/models", {
+          headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (r.ok) return { ok: true, providerId: "anthropic", baseUrl: "https://api.anthropic.com/v1", label: "Anthropic Claude", status: "connected", maskedSecret: maskSecret(apiKey), lastVerified: new Date().toISOString() };
+        let msg = `HTTP ${r.status}`;
+        try {
+          const d = await r.json();
+          if (d?.error?.message) msg = d.error.message;
+        } catch (_) {}
+        return { ok: false, error: `Anthropic rejected this key: ${msg}` };
+      } catch (e) {
+        return { ok: false, error: `Anthropic unreachable: ${e.message}` };
+      }
+    }
+
+    async function probeGemini() {
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (r.ok) return { ok: true, providerId: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", label: "Google Gemini", status: "connected", maskedSecret: maskSecret(apiKey), lastVerified: new Date().toISOString() };
+        let msg = `HTTP ${r.status}`;
+        try {
+          const d = await r.json();
+          if (d?.error?.message) msg = d.error.message;
+        } catch (_) {}
+        return { ok: false, error: `Google Gemini rejected this key: ${msg}` };
+      } catch (e) {
+        return { ok: false, error: `Google Gemini unreachable: ${e.message}` };
+      }
+    }
+
+    async function probePerplexity() {
+      const res = await probeOpenAI("https://api.perplexity.ai", "perplexity", "Perplexity");
+      if (res.ok) return res;
+      return { ok: false, error: `Perplexity rejected this key: ${res.error}` };
+    }
+
+    if (requestedProv === "airouter") {
+      const aiRouterCandidates = [
+        ["https://api.airouter.in/v1", "airouter", "AiRouter (api.airouter.in)"],
+        ["https://airouter.one/v1", "airouter", "AiRouter (airouter.one)"],
+        ["https://api.airouter.io/v1", "airouter", "AiRouter (api.airouter.io)"],
+        ["https://openrouter.ai/api/v1", "airouter", "OpenRouter"],
+      ];
+      if (customBase) {
+        aiRouterCandidates.unshift([customBase, "airouter", `Custom (${new URL(customBase).host})`]);
+      }
+      let lastErr = "";
+      for (const [u, p, l] of aiRouterCandidates) {
+        const r = await probeOpenAI(u, p, l);
+        if (r.ok) { res.status(200).json(r); return; }
+        lastErr = r.error || lastErr;
+      }
+      res.status(400).json({ ok: false, error: `AiRouter rejected this API key: ${lastErr || "invalid key or unauthorized"}` });
+      return;
+    }
+
+    // Direct provider requested
+    if (requestedProv === "openai") {
+      const r = await probeOpenAI("https://api.openai.com/v1", "openai", "OpenAI");
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json({ ok: false, error: `OpenAI rejected this API key: ${r.error}` });
+      return;
+    }
+    if (requestedProv === "anthropic") {
+      const r = await probeAnthropic();
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json(r);
+      return;
+    }
+    if (requestedProv === "gemini") {
+      const r = await probeGemini();
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json(r);
+      return;
+    }
+    if (requestedProv === "deepseek") {
+      const r = await probeOpenAI("https://api.deepseek.com/v1", "deepseek", "DeepSeek");
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json({ ok: false, error: `DeepSeek rejected this API key: ${r.error}` });
+      return;
+    }
+    if (requestedProv === "perplexity") {
+      const r = await probePerplexity();
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json(r);
+      return;
+    }
+
+    // Custom base URL provided
     if (customBase) {
       const result = await probeOpenAI(customBase, "airouter", `Custom (${new URL(customBase).host})`);
       if (result.ok) {
         res.status(200).json(result);
         return;
       }
-      res.status(400).json({ ok: false, error: `Key was rejected by ${customBase} (HTTP ${result.status || "unreachable"}).` });
+      res.status(400).json({ ok: false, error: `Key was rejected by ${customBase}: ${result.error || "unreachable"}` });
       return;
     }
 
+    // Prefix heuristics
     if (apiKey.startsWith("sk-air-")) {
-      res.status(200).json({ ok: true, providerId: "airouter", baseUrl: "https://api.airouter.in/v1", label: "AiRouter (airouter.in)" });
+      const candidates = [
+        ["https://api.airouter.in/v1", "airouter", "AiRouter (api.airouter.in)"],
+        ["https://airouter.one/v1", "airouter", "AiRouter (airouter.one)"],
+        ["https://api.airouter.io/v1", "airouter", "AiRouter (api.airouter.io)"],
+      ];
+      let lastErr = "";
+      for (const [u, p, l] of candidates) {
+        const r = await probeOpenAI(u, p, l);
+        if (r.ok) { res.status(200).json(r); return; }
+        lastErr = r.error || lastErr;
+      }
+      res.status(400).json({ ok: false, error: `AiRouter rejected this API key: ${lastErr || "invalid key or unauthorized"}` });
       return;
     }
     if (apiKey.startsWith("sk-or-")) {
       const r = await probeOpenAI("https://openrouter.ai/api/v1", "airouter", "OpenRouter");
       if (r.ok) { res.status(200).json(r); return; }
-      res.status(400).json({ ok: false, error: "OpenRouter rejected this API key." });
+      res.status(400).json({ ok: false, error: `OpenRouter rejected this API key: ${r.error}` });
       return;
     }
     if (apiKey.startsWith("sk-ant-")) {
-      try {
-        const r = await fetch("https://api.anthropic.com/v1/models", {
-          headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-          signal: AbortSignal.timeout(4000),
-        });
-        if (r.ok) { res.status(200).json({ ok: true, providerId: "anthropic", baseUrl: "https://api.anthropic.com/v1", label: "Anthropic Claude" }); return; }
-      } catch {}
-      res.status(400).json({ ok: false, error: "Anthropic rejected this API key." });
+      const r = await probeAnthropic();
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json(r);
       return;
     }
     if (apiKey.startsWith("AIza")) {
-      try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
-          signal: AbortSignal.timeout(4000),
-        });
-        if (r.ok) { res.status(200).json({ ok: true, providerId: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", label: "Google Gemini" }); return; }
-      } catch {}
-      res.status(400).json({ ok: false, error: "Google Gemini rejected this API key." });
-      return;
-    }
-    if (apiKey.startsWith("gsk_")) {
-      const r = await probeOpenAI("https://api.groq.com/openai/v1", "meta", "Groq (Llama)");
+      const r = await probeGemini();
       if (r.ok) { res.status(200).json(r); return; }
-      res.status(400).json({ ok: false, error: "Groq rejected this API key." });
-      return;
-    }
-    if (apiKey.startsWith("xai-")) {
-      const r = await probeOpenAI("https://api.x.ai/v1", "grok", "xAI Grok");
-      if (r.ok) { res.status(200).json(r); return; }
-      res.status(400).json({ ok: false, error: "xAI Grok rejected this API key." });
+      res.status(400).json(r);
       return;
     }
     if (apiKey.startsWith("pplx-")) {
-      res.status(200).json({ ok: true, providerId: "perplexity", baseUrl: "https://api.perplexity.ai", label: "Perplexity" });
+      const r = await probePerplexity();
+      if (r.ok) { res.status(200).json(r); return; }
+      res.status(400).json(r);
       return;
     }
 
-    // Generic sk-... key: probe AiRouter, OpenRouter, OpenAI, and DeepSeek in parallel
+    // Generic key: probe AiRouter, OpenRouter, OpenAI, and DeepSeek in parallel
     const candidates = [
       ["https://airouter.one/v1", "airouter", "AiRouter (airouter.one)"],
       ["https://api.airouter.io/v1", "airouter", "AiRouter (api.airouter.io)"],
@@ -343,7 +464,7 @@ export default async function handler(req, res) {
     }
     res.status(400).json({
       ok: false,
-      error: "Invalid API key: rejected by AiRouter, OpenRouter, OpenAI, and DeepSeek. Check your key or expand Advanced Base URL.",
+      error: "Invalid API key: rejected by AiRouter, OpenRouter, OpenAI, and DeepSeek. Please verify your key.",
     });
     return;
   }

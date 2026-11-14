@@ -2651,7 +2651,12 @@ let _lastRenderedConn = null;
 let _lastRoundCount   = -1;
 
 function checkIsDesktop() {
-  return typeof window !== "undefined" && (
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname || "";
+  if (host === "koda-genesis.vercel.app" || host.endsWith(".vercel.app") || host.endsWith(".kodadev.in")) {
+    return false;
+  }
+  return (
     window.location.hostname === "tauri.localhost" ||
     window.location.protocol === "tauri:" ||
     !!window.__TAURI_INTERNALS__ ||
@@ -3375,8 +3380,11 @@ function handleClick(e) {
         showToast("Please enter an API key first", "err", 2500);
         break;
       }
-      if (btn) { btn.disabled = true; btn.textContent = "Connecting..."; }
-      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: false }).then(res => {
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `Testing...`;
+      }
+      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: true }).then(res => {
         if (keyInput) keyInput.value = "";
         setState({
           userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
@@ -3385,11 +3393,22 @@ function handleClick(e) {
           executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
           userModelPreferences: res?.preferences || getState().userModelPreferences,
         });
-        showToast(`${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} connected!`, "ok", 3000);
+        showToast(`✓ ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} connected and verified!`, "ok", 4000);
         render();
       }).catch(err => {
-        showToast("Failed to save API key: " + err.message, "err", 4000);
-        if (btn) { btn.disabled = false; btn.textContent = "Connect"; }
+        showToast(`✗ Connection failed: ${err.message}`, "err", 5000);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = provId === "airouter" ? "Connect" : "Save";
+        }
+        kodaAPI.listUserAPIKeys().then(summary => {
+          setState({
+            userApiKeys: summary?.apiKeys || [],
+            airouterConfigured: !!summary?.airouterConfigured,
+            hasConfiguredProviders: !!summary?.hasConfiguredProviders,
+          });
+          render();
+        }).catch(() => render());
       });
       break;
     }
@@ -3400,16 +3419,26 @@ function handleClick(e) {
       const baseInput = provId === "airouter" ? document.getElementById("airouter-base-url-input") : null;
       const apiKey = keyInput?.value?.trim() || "";
       const baseUrl = baseInput?.value?.trim() || "";
-      if (btn) { btn.disabled = true; btn.textContent = "Testing..."; }
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `Testing...`;
+      }
       kodaAPI.validateUserAPIKey(provId, apiKey, baseUrl).then(res => {
         if (res?.valid) {
-          showToast("API key verified with upstream!", "ok", 3000);
+          showToast(`✓ ${res?.label || provId.toUpperCase()} verified with upstream!`, "ok", 3500);
         } else {
-          showToast("Verification failed: " + (res?.error || "Invalid key"), "err", 4000);
+          showToast(`✗ Verification failed: ${res?.error || "Invalid API key"}`, "err", 5000);
         }
-        if (btn) { btn.disabled = false; btn.textContent = "Test"; }
+        kodaAPI.listUserAPIKeys().then(summary => {
+          setState({
+            userApiKeys: summary?.apiKeys || [],
+            airouterConfigured: !!summary?.airouterConfigured,
+            hasConfiguredProviders: !!summary?.hasConfiguredProviders,
+          });
+          render();
+        });
       }).catch(err => {
-        showToast("Test error: " + err.message, "err", 3500);
+        showToast("Test error: " + err.message, "err", 4000);
         if (btn) { btn.disabled = false; btn.textContent = "Test"; }
       });
       break;
@@ -3418,6 +3447,20 @@ function handleClick(e) {
       const btn = e.target.closest("[data-action='delete-user-apikey']");
       const provId = btn?.dataset.provider || "";
       if (!provId) break;
+      kodaAPI.deleteUserAPIKey(provId).then(res => {
+        setState({
+          userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
+          airouterConfigured: !!res?.airouterConfigured,
+          hasConfiguredProviders: !!res?.hasConfiguredProviders,
+          executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
+        });
+        showToast(`${provId.toUpperCase()} disconnected`, "ok", 3000);
+        render();
+      }).catch(err => {
+        showToast("Failed to disconnect: " + err.message, "err", 3000);
+      });
+      break;
+    }
       kodaAPI.deleteUserAPIKey(provId).then(res => {
         setState({
           userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
@@ -5166,17 +5209,15 @@ function renderAPIKeysModal(s) {
   const keys = Array.isArray(s.userApiKeys) ? s.userApiKeys : [];
   const keyMap = new Map(keys.map(k => [k.providerId, k]));
   const aiRouterRec = keyMap.get("airouter");
-  const aiRouterReady = !!s.airouterConfigured || !!aiRouterRec?.configured;
+  const aiRouterFailed = aiRouterRec?.status === "failed";
+  const aiRouterReady = (!!s.airouterConfigured || !!aiRouterRec?.configured) && !aiRouterFailed;
 
   const directProviders = [
-    { id: "openai", name: "OpenAI (ChatGPT)", placeholder: "sk-..." },
-    { id: "anthropic", name: "Anthropic (Claude)", placeholder: "sk-ant-..." },
-    { id: "gemini", name: "Google Gemini", placeholder: "AIza..." },
-    { id: "deepseek", name: "DeepSeek", placeholder: "sk-..." },
-    { id: "grok", name: "xAI Grok", placeholder: "xai-..." },
-    { id: "mistral", name: "Mistral AI", placeholder: "..." },
-    { id: "perplexity", name: "Perplexity", placeholder: "pplx-..." },
-    { id: "meta", name: "Groq / Llama", placeholder: "gsk_..." },
+    { id: "gemini", name: "Google Gemini", role: "General Conversation", placeholder: "AIza..." },
+    { id: "anthropic", name: "Anthropic Claude", role: "Design & UI/UX", placeholder: "sk-ant-..." },
+    { id: "openai", name: "OpenAI ChatGPT", role: "Programming", placeholder: "sk-proj-..." },
+    { id: "deepseek", name: "DeepSeek", role: "Mathematics & Reasoning", placeholder: "sk-..." },
+    { id: "perplexity", name: "Perplexity", role: "Research & Web Search", placeholder: "pplx-..." },
   ];
 
   return `
@@ -5186,30 +5227,35 @@ function renderAPIKeysModal(s) {
       <!-- Modal Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:14px;">
         <div>
-          <h2 style="font-size:17px;font-weight:700;margin:0;">AiRouter &amp; API Keys</h2>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Connect your AiRouter API key (or direct provider keys). The backend automatically selects the best model for each task.</div>
+          <h2 style="font-size:17px;font-weight:700;margin:0;">AiRouter &amp; Provider API Keys</h2>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Connect your unified AiRouter key or individual provider keys. Keys are validated upstream before displaying Connected.</div>
         </div>
         <button type="button" class="btn-icon" data-action="close-apikeys-modal" title="Close" aria-label="Close" style="font-size:18px;width:32px;height:32px;">&times;</button>
       </div>
 
       <!-- Primary Card: AiRouter -->
-      <div style="padding:18px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.14)'};border-radius:12px;margin-bottom:20px;">
+      <div style="padding:18px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : (aiRouterFailed ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.14)')};border-radius:12px;margin-bottom:20px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
           <div>
             <div style="display:flex;align-items:center;gap:8px;">
               <strong style="font-size:15px;">AiRouter Unified Key</strong>
-              <span style="font-size:10.5px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : 'rgba(245,158,11,0.15)'};color:${aiRouterReady ? '#10b981' : '#f59e0b'};">
-                ${aiRouterReady ? 'CONNECTED' : 'NOT CONNECTED'}
+              <span style="font-size:10.5px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : (aiRouterFailed ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.15)')};color:${aiRouterReady ? '#10b981' : (aiRouterFailed ? '#ef4444' : '#f59e0b')};font-weight:700;">
+                ${aiRouterReady ? '✓ CONNECTED · VERIFIED' : (aiRouterFailed ? '✗ CONNECTION FAILED' : 'NOT CONFIGURED')}
               </span>
             </div>
             <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
-              One key unlocks Claude, GPT-4o, Gemini, DeepSeek &amp; more with automatic task-based routing.
+              Single unified gateway: unlocks Claude, GPT-4.1, Gemini, DeepSeek &amp; Sonar Pro with automatic task-based routing.
             </div>
+            ${aiRouterFailed && aiRouterRec?.error ? `
+              <div style="margin-top:6px;font-size:11.5px;color:#ef4444;font-family:var(--font-mono);">
+                Error: ${esc(aiRouterRec.error)}
+              </div>
+            ` : ""}
           </div>
           ${aiRouterRec ? `
             <div style="display:flex;align-items:center;gap:8px;">
               <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);">${esc(aiRouterRec.maskedSecret)}</span>
-              <button type="button" class="btn btn-secondary" data-action="validate-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">Test</button>
+              <button type="button" class="btn btn-secondary" data-action="validate-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">${aiRouterFailed ? 'Retry Test' : 'Test Connection'}</button>
               <button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
             </div>
           ` : ""}
@@ -5217,10 +5263,10 @@ function renderAPIKeysModal(s) {
 
         <div style="display:grid;gap:10px;margin-top:12px;">
           <div>
-            <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Paste your API Key (AiRouter, OpenRouter, OpenAI, Claude, Gemini, DeepSeek, Groq)</label>
+            <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Paste your API Key (AiRouter, OpenRouter, OpenAI, Claude, Gemini, DeepSeek)</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <input type="password" id="airouter-api-key-input" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
-              <button type="button" class="btn btn--primary" data-action="save-user-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect</button>
+              <button type="button" class="btn btn--primary" data-action="save-user-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect &amp; Verify</button>
             </div>
           </div>
           <details style="margin-top:2px;">
@@ -5241,22 +5287,52 @@ function renderAPIKeysModal(s) {
 
       <!-- Direct Provider API Keys -->
       <div>
-        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Direct Provider API Keys (Optional)</h3>
+        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Direct Specialist Provider Keys</h3>
         <div style="display:grid;gap:8px;">
           ${directProviders.map(p => {
             const rec = keyMap.get(p.id);
+            const isFailed = rec?.status === "failed";
+            const isConn = (rec?.configured || rec?.status === "connected") && !isFailed;
+            let statusLabel = "Not configured";
+            let statusColor = "var(--text-muted)";
+            let badgeBg = "rgba(255,255,255,0.06)";
+            let badgeText = "NOT CONFIGURED";
+
+            if (isConn) {
+              statusLabel = "Connected · " + esc(rec.maskedSecret);
+              statusColor = "#10b981";
+              badgeBg = "rgba(16,185,129,0.18)";
+              badgeText = "✓ CONNECTED";
+            } else if (isFailed) {
+              statusLabel = "Connection failed: " + esc(rec.error || "Rejected upstream");
+              statusColor = "#ef4444";
+              badgeBg = "rgba(239,68,68,0.18)";
+              badgeText = "✗ FAILED";
+            }
+
             return `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.025);border:1px solid var(--panel-border);border-radius:10px;flex-wrap:wrap;">
-              <div style="min-width:150px;">
-                <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
-                <div style="font-size:11px;font-family:var(--font-mono);color:${rec?.configured ? '#10b981' : 'var(--text-muted)'};">
-                  ${rec?.configured ? 'Connected · ' + esc(rec.maskedSecret) : 'Not configured'}
+            <div style="padding:12px;background:rgba(255,255,255,0.025);border:1px solid ${isConn ? 'rgba(16,185,129,0.35)' : (isFailed ? 'rgba(239,68,68,0.35)' : 'var(--panel-border)')};border-radius:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
+                    <span style="font-size:10px;font-family:var(--font-mono);padding:1px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:var(--text-muted);">${esc(p.role)}</span>
+                    <span style="font-size:10px;font-family:var(--font-mono);padding:2px 7px;border-radius:999px;background:${badgeBg};color:${statusColor};font-weight:700;">${badgeText}</span>
+                  </div>
+                  <div style="font-size:11px;font-family:var(--font-mono);color:${statusColor};margin-top:2px;">
+                    ${statusLabel}
+                  </div>
                 </div>
+                ${rec?.apiKey ? `
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" class="btn btn-secondary" data-action="validate-user-apikey" data-provider="${esc(p.id)}" style="font-size:11px;padding:4px 10px;">${isFailed ? 'Retry' : 'Test'}</button>
+                    <button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="${esc(p.id)}" style="font-size:11px;padding:4px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
+                  </div>
+                ` : ""}
               </div>
-              <div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end;flex-wrap:wrap;">
-                <input type="password" id="byok-key-${esc(p.id)}" placeholder="${esc(p.placeholder)}" style="width:200px;padding:6px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
-                <button type="button" class="btn btn-secondary" data-action="save-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 12px;">Save</button>
-                ${rec?.configured ? `<button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Remove</button>` : ""}
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <input type="password" id="byok-key-${esc(p.id)}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+                <button type="button" class="btn btn-secondary" data-action="save-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:7px 14px;">Save &amp; Verify</button>
               </div>
             </div>`;
           }).join("")}

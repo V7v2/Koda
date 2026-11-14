@@ -865,8 +865,8 @@ function attachEvents() {
         return;
       }
       saveKeyBtn.disabled = true;
-      saveKeyBtn.textContent = "Connecting...";
-      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: false }).then(res => {
+      saveKeyBtn.textContent = "Connecting & Verifying...";
+      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: true }).then(res => {
         if (keyEl) keyEl.value = "";
         window.__koda_user_apikeys = Array.isArray(res?.apiKeys) ? res.apiKeys : [];
         window.__koda_airouter_configured = !!res?.airouterConfigured;
@@ -878,12 +878,17 @@ function attachEvents() {
             preferredManualModel: res.preferences.preferredManualModel || "",
           });
         }
-        showToast(`${provId === "airouter" ? "AiRouter" : provId.toUpperCase()} API key connected!`, "ok");
+        showToast(`✓ ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} connected and verified!`, "ok");
         render();
       }).catch(err => {
-        showToast("Failed to save API key: " + err.message, "err");
+        showToast(`✗ Connection failed: ${err.message}`, "err");
         saveKeyBtn.disabled = false;
-        saveKeyBtn.textContent = provId === "airouter" ? "Connect AiRouter" : "Save";
+        saveKeyBtn.textContent = provId === "airouter" ? "Connect" : "Save";
+        kodaAPI.listUserAPIKeys().then(summary => {
+          window.__koda_user_apikeys = summary?.apiKeys || [];
+          window.__koda_airouter_configured = !!summary?.airouterConfigured;
+          render();
+        }).catch(() => render());
       });
       return;
     }
@@ -897,8 +902,13 @@ function attachEvents() {
       valKeyBtn.disabled = true;
       valKeyBtn.textContent = "Testing...";
       kodaAPI.validateUserAPIKey(provId, keyEl?.value?.trim() || "", baseEl?.value?.trim() || "").then(res => {
-        if (res?.valid) showToast("API key verified with upstream!", "ok");
-        else showToast("Verification failed: " + (res?.error || "Invalid key"), "err");
+        if (res?.valid) showToast(`✓ ${res?.label || provId.toUpperCase()} verified with upstream!`, "ok");
+        else showToast(`✗ Verification failed: ${res?.error || "Invalid key"}`, "err");
+        kodaAPI.listUserAPIKeys().then(summary => {
+          window.__koda_user_apikeys = summary?.apiKeys || [];
+          window.__koda_airouter_configured = !!summary?.airouterConfigured;
+          render();
+        });
         valKeyBtn.disabled = false;
         valKeyBtn.textContent = "Test";
       }).catch(err => {
@@ -1047,8 +1057,11 @@ function attachEvents() {
 // ─── Initialization ───────────────────────────────────────────────────────────
 
 export function initSettings() {
-  try { localStorage.removeItem("koda_google_user"); } catch (_) {}
   const urlParams = new URLSearchParams(window.location.search);
+  const st = urlParams.get("st");
+  if (st) {
+    try { localStorage.setItem("koda_session_token", st); } catch (_) {}
+  }
   if (urlParams.get("auth") === "success") {
     window.history.replaceState({}, document.title, window.location.pathname);
     showToast("Signed in successfully!", "ok");

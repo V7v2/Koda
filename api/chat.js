@@ -366,7 +366,13 @@ export default async function handler(req, res) {
   let userEmail = "guest";
   if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     const cookies = parseCookies(req);
-    const session = verifySignedCookie(cookies.koda_google_session) || verifySignedCookie(req.headers["x-koda-session-token"]);
+    const authHeader = req.headers.authorization || "";
+    const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const session = verifySignedCookie(cookies.koda_google_session) ||
+      verifySignedCookie(cookies.koda_session) ||
+      verifySignedCookie(req.headers["x-koda-session-token"]) ||
+      verifySignedCookie(bearerToken);
+
     if (session && session.email) {
       userEmail = session.email;
     } else {
@@ -379,7 +385,7 @@ export default async function handler(req, res) {
       if (clientHasKey) {
         userEmail = "byoa_operator";
       } else {
-        res.status(401).json({ code: "UNAUTHORIZED", error: "Sign in with Google or connect your AiRouter key to use Koda." });
+        res.status(401).json({ code: "UNAUTHORIZED", error: "Authentication required. Please sign in with Google or connect your AiRouter key to use Koda." });
         return;
       }
     }

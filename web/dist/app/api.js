@@ -55,21 +55,25 @@ function saveStandaloneAPIKeys(map) {
 
 function buildStandaloneKeySummary() {
   const map = loadStandaloneAPIKeys();
-  const airouterConfigured = !!(map.airouter && map.airouter.apiKey);
+  const airouterRec = map.airouter;
+  const airouterConfigured = !!(airouterRec && airouterRec.apiKey && airouterRec.status !== "failed");
   const apiKeys = Object.entries(map).map(([providerId, rec]) => ({
     providerId,
     baseUrl: rec.baseUrl || "",
     label: rec.label || providerId,
     maskedSecret: maskStandaloneSecret(rec.apiKey),
     enabled: true,
-    configured: !!rec.apiKey,
+    configured: !!(rec.apiKey && rec.status !== "failed"),
+    status: rec.status || (rec.apiKey ? "connected" : "not_configured"),
+    error: rec.error || "",
+    lastVerified: rec.lastVerified || rec.updatedAt || new Date().toISOString(),
     updatedAt: rec.updatedAt || new Date().toISOString(),
   }));
+  const hasConfiguredProviders = airouterConfigured || apiKeys.some(k => k.configured);
   const executableModels = STANDALONE_MODEL_CATALOG.map(m => {
-    const configured = airouterConfigured || !!(map[m.providerId] && map[m.providerId].apiKey);
+    const configured = airouterConfigured || !!(map[m.providerId] && map[m.providerId].apiKey && map[m.providerId].status !== "failed");
     return { ...m, configured, executable: configured, available: true };
   });
-  const hasConfiguredProviders = airouterConfigured || apiKeys.some(k => k.configured);
   let prefs = { routingMode: "auto", preferredManualModel: "", enabledModels: executableModels.filter(m => m.executable).map(m => m.key) };
   try {
     const savedPrefs = localStorage.getItem(STANDALONE_PREFS_STORAGE);
@@ -397,6 +401,18 @@ export const kodaAPI = {
         !!window.__KODA_DESKTOP__
       );
 
+      // Check URL for session token from Google OAuth redirect (e.g. ?auth=success&st=...)
+      if (typeof window !== "undefined") {
+        try {
+          const urlParams = new URLSearchParams(window.location.search);
+          const stParam = urlParams.get("st") || urlParams.get("session_token");
+          if (stParam) {
+            sessionToken = stParam;
+            localStorage.setItem("koda_session_token", stParam);
+          }
+        } catch (_) {}
+      }
+
       let googleAuth = isDesktop
         ? { configured: true, authenticated: true, user: { id: "desktop_operator", email: "desktop@kodadev.in", name: "Koda Desktop Operator" } }
         : { configured: true, authenticated: false, user: null };
@@ -406,41 +422,37 @@ export const kodaAPI = {
       }
 
       try {
-        const authResp = await fetch(resolveURL("/api/v1/auth/status"), { credentials: "include" });
+        const headers = {};
+        if (sessionToken) headers["X-Koda-Session-Token"] = sessionToken;
+        const authResp = await fetch(resolveURL("/api/v1/auth/status"), {
+          credentials: "include",
+          headers,
+        });
         if (authResp.ok) {
           const authData = await authResp.json();
           if (authData && authData.authenticated && authData.user) {
             _standaloneUser = authData.user;
+            if (authData.sessionToken) {
+              sessionToken = authData.sessionToken;
+              try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+            }
             googleAuth = { configured: true, authenticated: true, user: authData.user };
             try { localStorage.setItem("koda_google_user", JSON.stringify(authData.user)); } catch (_) {}
-          } else if (authData && !isDesktop) {
-            // Check fallback in localStorage
-            try {
-              const savedUserStr = localStorage.getItem("koda_google_user");
-              if (savedUserStr) {
-                const u = JSON.parse(savedUserStr);
-                if (u && u.email) {
-                  _standaloneUser = u;
-                  googleAuth = { configured: true, authenticated: true, user: u };
-                }
-              }
-            } catch (_) {}
-            if (!googleAuth.authenticated) {
-              googleAuth = { configured: !!authData.configured, authenticated: false, user: null };
-            }
+          } else {
+            // Server confirmed unauthenticated: enforce clean reset, never allow localStorage bypass
+            _standaloneUser = null;
+            googleAuth = { configured: !!authData?.configured, authenticated: false, user: null };
+            try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+            try { localStorage.removeItem("koda_session_token"); } catch (_) {}
+            sessionToken = "";
           }
+        } else {
+          _standaloneUser = null;
+          googleAuth = { configured: true, authenticated: false, user: null };
         }
       } catch (_) {
-        try {
-          const savedUserStr = localStorage.getItem("koda_google_user");
-          if (savedUserStr) {
-            const u = JSON.parse(savedUserStr);
-            if (u && u.email) {
-              _standaloneUser = u;
-              googleAuth = { configured: true, authenticated: true, user: u };
-            }
-          }
-        } catch (_) {}
+        _standaloneUser = null;
+        googleAuth = { configured: true, authenticated: false, user: null };
       }
 
       const demoData = initDemoState();
@@ -453,16 +465,28 @@ export const kodaAPI = {
         authStatus: "google_oauth",
       } : null;
 
-      // Restore user-scoped conversation history
+      // Restore user-scoped conversation history with strict multi-user isolation
       try {
-        const userEmail = _standaloneUser?.email || "guest";
-        const saved = localStorage.getItem(`koda_conversations_v2_${userEmail}`);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            demoData.conversations = parsed;
-            _demoState.conversations = parsed;
+        if (_standaloneUser?.email) {
+          const userEmail = _standaloneUser.email;
+          const saved = localStorage.getItem(`koda_conversations_v2_${userEmail}`);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              demoData.conversations = parsed;
+              _demoState.conversations = parsed;
+            } else {
+              demoData.conversations = [];
+              if (_demoState) _demoState.conversations = [];
+            }
+          } else {
+            demoData.conversations = [];
+            if (_demoState) _demoState.conversations = [];
           }
+        } else {
+          // Unauthenticated user: empty conversation list, strict isolation
+          demoData.conversations = [];
+          if (_demoState) _demoState.conversations = [];
         }
       } catch (_) {}
 
@@ -1620,30 +1644,67 @@ export const kodaAPI = {
       if (!apiKey) throw new Error("API key cannot be empty");
 
       let provId = String(payload?.providerId || "airouter").trim().toLowerCase();
+      if (provId === "chatgpt") provId = "openai";
+      if (provId === "claude") provId = "anthropic";
+
       let baseUrl = customBaseUrl;
       let label = provId === "airouter" ? "AiRouter" : provId;
 
-      if (provId === "airouter" || provId === "auto") {
-        try {
-          const detResp = await fetch(resolveURL("/api/auth?action=detect-key"), {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ apiKey, baseUrl: customBaseUrl }),
-          });
-          const detData = await detResp.json().catch(() => ({}));
-          if (detResp.ok && detData.ok) {
-            provId = detData.providerId || "airouter";
-            baseUrl = detData.baseUrl || customBaseUrl;
-            label = detData.label || provId;
-          }
-        } catch (_) {}
+      // Always perform live upstream connection verification before saving as connected
+      let verifyOk = false;
+      let verifyError = "";
+      try {
+        const detResp = await fetch(resolveURL("/api/auth?action=detect-key"), {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+          },
+          body: JSON.stringify({ providerId: provId, apiKey, baseUrl: customBaseUrl }),
+        });
+        const detData = await detResp.json().catch(() => ({}));
+        if (detResp.ok && detData.ok) {
+          provId = detData.providerId || provId;
+          baseUrl = detData.baseUrl || customBaseUrl;
+          label = detData.label || label;
+          verifyOk = true;
+        } else {
+          verifyError = detData.error || `HTTP ${detResp.status}: Connection test failed`;
+        }
+      } catch (e) {
+        verifyError = e.message || "Network error while connecting to provider";
       }
 
       const map = loadStandaloneAPIKeys();
-      map[provId] = { apiKey, baseUrl, label, updatedAt: new Date().toISOString() };
-      saveStandaloneAPIKeys(map);
-      return { ...buildStandaloneKeySummary(), detectedLabel: label };
+      if (verifyOk) {
+        map[provId] = {
+          apiKey,
+          baseUrl,
+          label,
+          status: "connected",
+          error: "",
+          lastVerified: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAPIKeys(map);
+        return { ...buildStandaloneKeySummary(), detectedLabel: label, verified: true };
+      } else {
+        // Record failed state so UI reflects it immediately
+        map[provId] = {
+          apiKey,
+          baseUrl,
+          label,
+          status: "failed",
+          error: verifyError,
+          lastVerified: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAPIKeys(map);
+        const err = new Error(verifyError);
+        err.code = "CONNECTION_FAILED";
+        throw err;
+      }
     }
     return requestJSON("/api/v1/user/api-keys", {
       method: "PUT",
@@ -1660,7 +1721,9 @@ export const kodaAPI = {
       !!window.__KODA_DESKTOP__
     );
     if (_isWebDemo && !isDesktop) {
-      const provId = String(providerId || "").trim().toLowerCase();
+      let provId = String(providerId || "").trim().toLowerCase();
+      if (provId === "chatgpt") provId = "openai";
+      if (provId === "claude") provId = "anthropic";
       const map = loadStandaloneAPIKeys();
       delete map[provId];
       saveStandaloneAPIKeys(map);
@@ -1680,11 +1743,51 @@ export const kodaAPI = {
       !!window.__KODA_DESKTOP__
     );
     if (_isWebDemo && !isDesktop) {
-      const provId = String(providerId || "airouter").trim().toLowerCase();
+      let provId = String(providerId || "airouter").trim().toLowerCase();
+      if (provId === "chatgpt") provId = "openai";
+      if (provId === "claude") provId = "anthropic";
+
       const map = loadStandaloneAPIKeys();
       const key = String(apiKey || map[provId]?.apiKey || "").trim();
+      const bUrl = String(baseUrl || map[provId]?.baseUrl || "").trim();
       if (!key) return { valid: false, providerId: provId, error: "No API key provided" };
-      return { valid: true, providerId: provId };
+
+      try {
+        const resp = await fetch(resolveURL("/api/auth?action=detect-key"), {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+          },
+          body: JSON.stringify({ providerId: provId, apiKey: key, baseUrl: bUrl }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.ok) {
+          map[provId] = {
+            ...(map[provId] || {}),
+            apiKey: key,
+            baseUrl: data.baseUrl || bUrl,
+            label: data.label || provId,
+            status: "connected",
+            error: "",
+            lastVerified: new Date().toISOString()
+          };
+          saveStandaloneAPIKeys(map);
+          return { valid: true, providerId: provId, label: data.label };
+        }
+        map[provId] = {
+          ...(map[provId] || {}),
+          apiKey: key,
+          status: "failed",
+          error: data.error || `HTTP ${resp.status}: Verification failed`,
+          lastVerified: new Date().toISOString()
+        };
+        saveStandaloneAPIKeys(map);
+        return { valid: false, providerId: provId, error: data.error || `HTTP ${resp.status}: Verification failed` };
+      } catch (e) {
+        return { valid: false, providerId: provId, error: e.message || "Network error while connecting" };
+      }
     }
     return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}/validate`, {
       method: "POST",

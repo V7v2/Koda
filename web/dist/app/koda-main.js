@@ -2,15 +2,15 @@
 // Replaces the old monolithic main.js.
 // Imports: store, dispatch, render, stream adapter, legacy API client.
 
-import { kodaAPI } from "./api.js?v=20261114_ux_v6";
+import { kodaAPI } from "./api.js?v=20261114_p0_v7";
 import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock } from "./koda-stream.js";
 import {
   getState, setState, resetFeed, showToast, subscribe,
   getActiveConversation, setActiveConversation,
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
-} from "./koda-store.js?v=20261114_ux_v6";
+} from "./koda-store.js?v=20261114_p0_v7";
 import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_ux_v6";
+import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_p0_v7";
 
 function initVideoBackground() {
   if (typeof window === "undefined") return;
@@ -72,28 +72,12 @@ export async function reloadBootstrap(silent = true) {
     activeProfile = data.profile;
   }
 
-  if (!activeProfile && typeof localStorage !== "undefined") {
-    try {
-      const savedUserStr = localStorage.getItem("koda_google_user");
-      if (savedUserStr) {
-        const u = JSON.parse(savedUserStr);
-        if (u && u.email) {
-          activeProfile = {
-            id: u.id || u.email,
-            name: u.name || u.email,
-            email: u.email,
-            picture: u.picture || "",
-            authStatus: "google_authenticated"
-          };
-        }
-      }
-    } catch (_) {}
-  }
-
   const isAuthed = !!activeProfile;
 
   if (activeProfile && activeProfile.email && typeof localStorage !== "undefined") {
     try { localStorage.setItem("koda_google_user", JSON.stringify(activeProfile)); } catch (_) {}
+  } else if (!isAuthed && typeof localStorage !== "undefined") {
+    try { localStorage.removeItem("koda_google_user"); } catch (_) {}
   }
 
   const mergedMap = new Map();

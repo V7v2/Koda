@@ -1622,36 +1622,41 @@ function renderUsageSection(s) {
   const aiRouterRec = keyMap.get("airouter");
   const aiRouterReady = !!s.airouterConfigured || !!aiRouterRec?.configured;
 
+  const aiRouterFailed = aiRouterRec?.status === "failed";
+  const aiRouterReady = (!!s.airouterConfigured || !!aiRouterRec?.configured) && !aiRouterFailed;
+
   const directProviders = [
-    { id: "openai", name: "OpenAI (ChatGPT)", placeholder: "sk-..." },
-    { id: "anthropic", name: "Anthropic (Claude)", placeholder: "sk-ant-..." },
-    { id: "gemini", name: "Google Gemini", placeholder: "AIza..." },
-    { id: "deepseek", name: "DeepSeek", placeholder: "sk-..." },
-    { id: "grok", name: "xAI Grok", placeholder: "xai-..." },
-    { id: "mistral", name: "Mistral AI", placeholder: "..." },
-    { id: "perplexity", name: "Perplexity", placeholder: "pplx-..." },
-    { id: "meta", name: "Groq / Llama", placeholder: "gsk_..." },
+    { id: "gemini", name: "Google Gemini", role: "General Conversation", placeholder: "AIza..." },
+    { id: "anthropic", name: "Anthropic Claude", role: "Design & UI/UX", placeholder: "sk-ant-..." },
+    { id: "openai", name: "OpenAI ChatGPT", role: "Programming", placeholder: "sk-proj-..." },
+    { id: "deepseek", name: "DeepSeek", role: "Mathematics & Reasoning", placeholder: "sk-..." },
+    { id: "perplexity", name: "Perplexity", role: "Research & Web Search", placeholder: "pplx-..." },
   ];
 
   return `
   <div class="settings-group">
-    <div style="padding:20px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : 'var(--panel-border)'};border-radius:12px;margin-bottom:22px;">
+    <div style="padding:20px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : (aiRouterFailed ? 'rgba(239,68,68,0.45)' : 'var(--panel-border)')};border-radius:12px;margin-bottom:22px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
         <div>
           <div style="display:flex;align-items:center;gap:8px;">
             <strong style="font-size:15px;color:var(--text);">AiRouter Unified API Key</strong>
-            <span style="font-size:11px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : 'rgba(245,158,11,0.15)'};color:${aiRouterReady ? '#10b981' : '#f59e0b'};">
-              ${aiRouterReady ? 'CONNECTED' : 'NOT CONNECTED'}
+            <span style="font-size:11px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : (aiRouterFailed ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.15)')};color:${aiRouterReady ? '#10b981' : (aiRouterFailed ? '#ef4444' : '#f59e0b')};font-weight:700;">
+              ${aiRouterReady ? '✓ CONNECTED · VERIFIED' : (aiRouterFailed ? '✗ CONNECTION FAILED' : 'NOT CONFIGURED')}
             </span>
           </div>
           <p style="font-size:12px;color:var(--text-muted);margin:4px 0 0;">
-            Enter your AiRouter API key once to unlock all cloud models. Koda's backend automatically chooses the best model based on the task.
+            Enter your AiRouter API key once to unlock all 5 required models (Claude, GPT-4.1, Gemini, DeepSeek, Sonar Pro) with automatic task-based routing.
           </p>
+          ${aiRouterFailed && aiRouterRec?.error ? `
+            <div style="margin-top:6px;font-size:11.5px;color:#ef4444;font-family:var(--font-mono);">
+              Error: ${esc(aiRouterRec.error)}
+            </div>
+          ` : ""}
         </div>
         ${aiRouterRec ? `
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);">${esc(aiRouterRec.maskedSecret)}</span>
-            <button type="button" class="btn btn-secondary" data-action="validate-settings-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">Test</button>
+            <button type="button" class="btn btn-secondary" data-action="validate-settings-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">${aiRouterFailed ? 'Retry Test' : 'Test'}</button>
             <button type="button" class="btn btn-secondary" data-action="delete-settings-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
           </div>
         ` : ""}
@@ -1662,11 +1667,11 @@ function renderUsageSection(s) {
           <label for="settings-airouter-key" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">AiRouter API Key</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <input type="password" id="settings-airouter-key" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
-            <button type="button" class="btn btn-primary" data-action="save-settings-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect AiRouter</button>
+            <button type="button" class="btn btn-primary" data-action="save-settings-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect &amp; Verify</button>
           </div>
         </div>
         <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:gap;gap:6px;">
             <label for="settings-airouter-baseurl" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
             <div style="display:flex;gap:6px;">
               <button type="button" class="btn btn-secondary" data-action="preset-settings-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
@@ -1679,22 +1684,52 @@ function renderUsageSection(s) {
     </div>
 
     <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;">
-      <h4 style="font-size:14px;color:var(--text);margin:0 0 12px;">Direct Provider API Keys (Optional)</h4>
+      <h4 style="font-size:14px;color:var(--text);margin:0 0 12px;">Direct Specialist Provider Keys</h4>
       <div style="display:grid;gap:8px;">
         ${directProviders.map(p => {
           const rec = keyMap.get(p.id);
+          const isFailed = rec?.status === "failed";
+          const isConn = (rec?.configured || rec?.status === "connected") && !isFailed;
+          let statusLabel = "Not configured";
+          let statusColor = "var(--text-muted)";
+          let badgeBg = "rgba(255,255,255,0.06)";
+          let badgeText = "NOT CONFIGURED";
+
+          if (isConn) {
+            statusLabel = "Connected · " + esc(rec.maskedSecret);
+            statusColor = "#10b981";
+            badgeBg = "rgba(16,185,129,0.18)";
+            badgeText = "✓ CONNECTED";
+          } else if (isFailed) {
+            statusLabel = "Connection failed: " + esc(rec.error || "Rejected upstream");
+            statusColor = "#ef4444";
+            badgeBg = "rgba(239,68,68,0.18)";
+            badgeText = "✗ FAILED";
+          }
+
           return `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:rgba(255,255,255,0.025);border:1px solid var(--panel-border);border-radius:10px;flex-wrap:wrap;">
-            <div style="min-width:150px;">
-              <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
-              <div style="font-size:11px;font-family:var(--font-mono);color:${rec?.configured ? '#10b981' : 'var(--text-muted)'};">
-                ${rec?.configured ? 'Connected · ' + esc(rec.maskedSecret) : 'Not configured'}
+          <div style="padding:12px;background:rgba(255,255,255,0.025);border:1px solid ${isConn ? 'rgba(16,185,129,0.35)' : (isFailed ? 'rgba(239,68,68,0.35)' : 'var(--panel-border)')};border-radius:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
+                  <span style="font-size:10px;font-family:var(--font-mono);padding:1px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:var(--text-muted);">${esc(p.role)}</span>
+                  <span style="font-size:10px;font-family:var(--font-mono);padding:2px 7px;border-radius:999px;background:${badgeBg};color:${statusColor};font-weight:700;">${badgeText}</span>
+                </div>
+                <div style="font-size:11px;font-family:var(--font-mono);color:${statusColor};margin-top:2px;">
+                  ${statusLabel}
+                </div>
               </div>
+              ${rec?.apiKey ? `
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary" data-action="validate-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11px;padding:4px 10px;">${isFailed ? 'Retry' : 'Test'}</button>
+                  <button type="button" class="btn btn-secondary" data-action="delete-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11px;padding:4px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
+                </div>
+              ` : ""}
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end;flex-wrap:wrap;">
-              <input type="password" id="settings-byok-${esc(p.id)}" placeholder="${esc(p.placeholder)}" style="width:200px;padding:6px 10px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
-              <button type="button" class="btn btn-secondary" data-action="save-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 12px;">Save</button>
-              ${rec?.configured ? `<button type="button" class="btn btn-secondary" data-action="delete-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:6px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Remove</button>` : ""}
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <input type="password" id="settings-byok-${esc(p.id)}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:rgba(0,0,0,0.45);border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+              <button type="button" class="btn btn-secondary" data-action="save-settings-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:7px 14px;">Save &amp; Verify</button>
             </div>
           </div>`;
         }).join("")}
