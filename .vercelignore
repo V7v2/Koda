@@ -1,7 +1,23 @@
 Serby/
 *.exe
+*.exe~
 .koda/
 .git/
 .venv/
 __pycache__/
 .pytest_cache/
+node_modules/
+**/node_modules/
+target/
+**/target/
+src-tauri/
+remotion/
+SUNDAY - Copy/
+*.dll
+*.so
+*.dylib
+*.task
+*.lnk
+internal/
+cmd/
+scripts/
