@@ -10,8 +10,8 @@ const STANDALONE_KEYS_STORAGE = "koda_standalone_apikeys_v1";
 const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v2";
 
 function standaloneKeysStorageKey() {
-  if (!_standaloneUser || !_standaloneUser.id) return "";
-  return `${STANDALONE_KEYS_STORAGE}:${_standaloneUser.id}`;
+  const userId = _standaloneUser?.id || _standaloneUser?.email || "guest";
+  return `${STANDALONE_KEYS_STORAGE}:${userId}`;
 }
 
 const STANDALONE_MODEL_CATALOG = [
@@ -30,17 +30,27 @@ function maskStandaloneSecret(sec) {
 
 function loadStandaloneAPIKeys() {
   const k = standaloneKeysStorageKey();
-  if (!k) return {};
   try {
-    const raw = localStorage.getItem(k);
+    let raw = localStorage.getItem(k);
+    if (!raw && _standaloneUser) {
+      // Migrate guest keys if available
+      raw = localStorage.getItem(`${STANDALONE_KEYS_STORAGE}:guest`);
+      if (raw) {
+        localStorage.setItem(k, raw);
+      }
+    }
     return raw ? JSON.parse(raw) : {};
   } catch { return {}; }
 }
 
 function saveStandaloneAPIKeys(map) {
   const k = standaloneKeysStorageKey();
-  if (!k) return;
-  try { localStorage.setItem(k, JSON.stringify(map || {})); } catch {}
+  try {
+    localStorage.setItem(k, JSON.stringify(map || {}));
+    if (!_standaloneUser) {
+      localStorage.setItem(`${STANDALONE_KEYS_STORAGE}:guest`, JSON.stringify(map || {}));
+    }
+  } catch {}
 }
 
 function buildStandaloneKeySummary() {
@@ -402,11 +412,36 @@ export const kodaAPI = {
           if (authData && authData.authenticated && authData.user) {
             _standaloneUser = authData.user;
             googleAuth = { configured: true, authenticated: true, user: authData.user };
+            try { localStorage.setItem("koda_google_user", JSON.stringify(authData.user)); } catch (_) {}
           } else if (authData && !isDesktop) {
-            googleAuth = { configured: !!authData.configured, authenticated: false, user: null };
+            // Check fallback in localStorage
+            try {
+              const savedUserStr = localStorage.getItem("koda_google_user");
+              if (savedUserStr) {
+                const u = JSON.parse(savedUserStr);
+                if (u && u.email) {
+                  _standaloneUser = u;
+                  googleAuth = { configured: true, authenticated: true, user: u };
+                }
+              }
+            } catch (_) {}
+            if (!googleAuth.authenticated) {
+              googleAuth = { configured: !!authData.configured, authenticated: false, user: null };
+            }
           }
         }
-      } catch (_) {}
+      } catch (_) {
+        try {
+          const savedUserStr = localStorage.getItem("koda_google_user");
+          if (savedUserStr) {
+            const u = JSON.parse(savedUserStr);
+            if (u && u.email) {
+              _standaloneUser = u;
+              googleAuth = { configured: true, authenticated: true, user: u };
+            }
+          }
+        } catch (_) {}
+      }
 
       const demoData = initDemoState();
       demoData.googleAuth = googleAuth;
@@ -1580,29 +1615,29 @@ export const kodaAPI = {
       !!window.__KODA_DESKTOP__
     );
     if (_isWebDemo && !isDesktop) {
-      if (!_standaloneUser) throw new Error("Sign in with Google to save API keys.");
       const apiKey = String(payload?.apiKey || "").trim();
       const customBaseUrl = String(payload?.baseUrl || "").trim();
       if (!apiKey) throw new Error("API key cannot be empty");
 
       let provId = String(payload?.providerId || "airouter").trim().toLowerCase();
       let baseUrl = customBaseUrl;
-      let label = provId;
+      let label = provId === "airouter" ? "AiRouter" : provId;
 
       if (provId === "airouter" || provId === "auto") {
-        const detResp = await fetch(resolveURL("/api/auth?action=detect-key"), {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ apiKey, baseUrl: customBaseUrl }),
-        });
-        const detData = await detResp.json().catch(() => ({}));
-        if (!detResp.ok || !detData.ok) {
-          throw new Error(detData.error || `API key rejected (HTTP ${detResp.status})`);
-        }
-        provId = detData.providerId || "airouter";
-        baseUrl = detData.baseUrl || customBaseUrl;
-        label = detData.label || provId;
+        try {
+          const detResp = await fetch(resolveURL("/api/auth?action=detect-key"), {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ apiKey, baseUrl: customBaseUrl }),
+          });
+          const detData = await detResp.json().catch(() => ({}));
+          if (detResp.ok && detData.ok) {
+            provId = detData.providerId || "airouter";
+            baseUrl = detData.baseUrl || customBaseUrl;
+            label = detData.label || provId;
+          }
+        } catch (_) {}
       }
 
       const map = loadStandaloneAPIKeys();
@@ -1625,7 +1660,6 @@ export const kodaAPI = {
       !!window.__KODA_DESKTOP__
     );
     if (_isWebDemo && !isDesktop) {
-      if (!_standaloneUser) throw new Error("Sign in with Google to manage API keys.");
       const provId = String(providerId || "").trim().toLowerCase();
       const map = loadStandaloneAPIKeys();
       delete map[provId];

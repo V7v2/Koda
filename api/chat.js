@@ -353,25 +353,36 @@ export default async function handler(req, res) {
     return;
   }
 
-  // 2. Google OAuth session when configured
-  let userEmail = "guest";
-  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
-    const cookies = parseCookies(req);
-    const session = verifySignedCookie(cookies.koda_google_session);
-    if (!session || !session.email) {
-      res.status(401).json({ code: "UNAUTHORIZED", error: "Sign in with Google to use Koda." });
-      return;
-    }
-    userEmail = session.email;
-  }
-
-  // 3. Body Parsing & Payload Size Limits
+  // 2. Body Parsing & Payload Size Limits
   let body;
   try {
     body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
   } catch (err) {
     res.status(400).json({ code: "INVALID_JSON", error: "Malformed JSON payload in request body." });
     return;
+  }
+
+  // 3. Google OAuth session or BYOA User API Key
+  let userEmail = "guest";
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    const cookies = parseCookies(req);
+    const session = verifySignedCookie(cookies.koda_google_session) || verifySignedCookie(req.headers["x-koda-session-token"]);
+    if (session && session.email) {
+      userEmail = session.email;
+    } else {
+      // Check if user has connected their own AiRouter or provider key
+      const clientHasKey = !!(
+        body?.apiKeys?.airouter?.apiKey ||
+        req.headers["x-koda-api-key"] ||
+        (body?.apiKeys && Object.values(body.apiKeys).some(k => k?.apiKey))
+      );
+      if (clientHasKey) {
+        userEmail = "byoa_operator";
+      } else {
+        res.status(401).json({ code: "UNAUTHORIZED", error: "Sign in with Google or connect your AiRouter key to use Koda." });
+        return;
+      }
+    }
   }
 
   const prompt = String(body.prompt || "").trim();

@@ -70,6 +70,19 @@ function makeCookie(name, value, maxAgeSeconds) {
   return parts.join("; ");
 }
 
+function makeClientCookie(name, value, maxAgeSeconds) {
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    "Path=/",
+    "SameSite=Lax",
+    "Secure",
+  ];
+  if (typeof maxAgeSeconds === "number") {
+    parts.push(`Max-Age=${maxAgeSeconds}`);
+  }
+  return parts.join("; ");
+}
+
 function safeReturnTo(raw) {
   const s = String(raw || "/app").trim();
   if (!s.startsWith("/") || s.startsWith("//") || s.startsWith("/\\")) return "/app";
@@ -87,7 +100,7 @@ export default async function handler(req, res) {
 
   if (action === "status") {
     const cookies = parseCookies(req);
-    const session = verifySignedCookie(cookies[SESSION_COOKIE]);
+    const session = verifySignedCookie(cookies[SESSION_COOKIE]) || verifySignedCookie(req.headers["x-koda-session-token"]);
     if (!session || !session.email) {
       res.status(200).json({ configured, authenticated: false, user: null });
       return;
@@ -108,6 +121,7 @@ export default async function handler(req, res) {
   if (action === "logout") {
     res.setHeader("Set-Cookie", [
       makeCookie(SESSION_COOKIE, "", 0),
+      makeClientCookie("koda_google_user", "", 0),
       makeCookie(STATE_COOKIE, "", 0),
     ]);
     if (req.method === "POST") {
@@ -127,7 +141,7 @@ export default async function handler(req, res) {
     const origin = getOrigin(req);
     const returnTo = safeReturnTo(req.query?.return_to || url.searchParams.get("return_to") || "/app");
     const nonce = crypto.randomBytes(16).toString("hex");
-    const stateToken = signPayload({ nonce, returnTo, exp: Date.now() + 10 * 60 * 1000 });
+    const stateToken = signPayload({ nonce, returnTo, origin, exp: Date.now() + 10 * 60 * 1000 });
 
     res.setHeader("Set-Cookie", makeCookie(STATE_COOKIE, stateToken, 600));
     const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -157,16 +171,15 @@ export default async function handler(req, res) {
       return;
     }
 
-    const cookies = parseCookies(req);
-    const cookieState = cookies[STATE_COOKIE] || "";
     const parsedState = verifySignedCookie(stateParam);
-    if (!code || !stateParam || stateParam !== cookieState || !parsedState) {
+    if (!code || !stateParam || !parsedState) {
       res.writeHead(302, { Location: "/login?error=invalid_oauth_state" });
       res.end();
       return;
     }
 
     const origin = getOrigin(req);
+    const redirectOrigin = parsedState.origin || origin;
     const tokenResp = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -174,13 +187,14 @@ export default async function handler(req, res) {
         code,
         client_id: clientId,
         client_secret: clientSecret,
-        redirect_uri: `${origin}/auth/google/callback`,
+        redirect_uri: `${redirectOrigin}/auth/google/callback`,
         grant_type: "authorization_code",
       }),
     });
 
     if (!tokenResp.ok) {
-      res.writeHead(302, { Location: "/login?error=google_token_exchange_failed" });
+      const errBody = await tokenResp.text().catch(() => "");
+      res.writeHead(302, { Location: `/login?error=google_token_exchange_failed&details=${encodeURIComponent(errBody.slice(0, 100))}` });
       res.end();
       return;
     }
@@ -210,11 +224,20 @@ export default async function handler(req, res) {
       exp: Date.now() + SESSION_TTL_SECONDS * 1000,
     });
 
+    const clientUser = JSON.stringify({
+      id: userInfo.sub || userInfo.email,
+      email: userInfo.email,
+      name: userInfo.name || userInfo.email,
+      picture: userInfo.picture || "",
+    });
+
     res.setHeader("Set-Cookie", [
       makeCookie(SESSION_COOKIE, sessionToken, SESSION_TTL_SECONDS),
+      makeClientCookie("koda_google_user", clientUser, SESSION_TTL_SECONDS),
       makeCookie(STATE_COOKIE, "", 0),
     ]);
-    res.writeHead(302, { Location: safeReturnTo(parsedState.returnTo) });
+    const returnTarget = safeReturnTo(parsedState.returnTo);
+    res.writeHead(302, { Location: returnTarget });
     res.end();
     return;
   }
@@ -223,14 +246,6 @@ export default async function handler(req, res) {
     if (req.method !== "POST") {
       res.status(405).json({ ok: false, error: "POST required" });
       return;
-    }
-    if (configured) {
-      const cookies = parseCookies(req);
-      const session = verifySignedCookie(cookies[SESSION_COOKIE]);
-      if (!session || !session.email) {
-        res.status(401).json({ ok: false, code: "UNAUTHORIZED", error: "Sign in with Google first." });
-        return;
-      }
     }
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
     const apiKey = String(body.apiKey || "").trim();

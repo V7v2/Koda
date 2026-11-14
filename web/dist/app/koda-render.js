@@ -2650,6 +2650,16 @@ function renderSnapshotVerifyModal(s) {
 let _lastRenderedConn = null;
 let _lastRoundCount   = -1;
 
+function checkIsDesktop() {
+  return typeof window !== "undefined" && (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
+}
+
 /**
  * Full render. Called after every state change.
  * The DOM structure is a flat grid that CSS positions into areas.
@@ -2660,13 +2670,7 @@ export function render() {
   const app = document.getElementById("koda-app");
   if (!app) return;
 
-  const isDesktop = typeof window !== "undefined" && (
-    window.location.hostname === "tauri.localhost" ||
-    window.location.protocol === "tauri:" ||
-    !!window.__TAURI_INTERNALS__ ||
-    !!window.__TAURI__ ||
-    !!window.__KODA_DESKTOP__
-  );
+  const isDesktop = checkIsDesktop();
 
   // Enforce auth gate: user must be signed in to access Koda Chat or API Keys
   if (s.bootstrapped && !s.googleAuth?.authenticated) {
@@ -3329,10 +3333,6 @@ function handleClick(e) {
       break;
     }
     case "open-apikeys-modal": {
-      if (!isDesktop && !getState().googleAuth?.authenticated) {
-        showToast("Sign in with Google first", "err", 2500);
-        break;
-      }
       setState({ apiKeysModalOpen: true });
       render();
       kodaAPI.listUserAPIKeys?.().then(res => {
@@ -3365,10 +3365,6 @@ function handleClick(e) {
       break;
     }
     case "save-user-apikey": {
-      if (!isDesktop && !getState().googleAuth?.authenticated) {
-        showToast("Sign in with Google first", "err", 2500);
-        break;
-      }
       const btn = e.target.closest("[data-action='save-user-apikey']");
       const provId = btn?.dataset.provider || "airouter";
       const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
