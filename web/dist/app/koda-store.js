@@ -360,17 +360,12 @@ export function updateActiveMessage(msgId, patch) {
 export function appendActiveAssistantDelta(msgId, chunk) {
   const activeId = _state.activeConversationId;
   if (!activeId) return;
-  const conversations = _state.conversations.map(c => {
-    if (c.id !== activeId) return c;
-    const messages = (c.messages || []).map(m => {
-      if (m.id === msgId) {
-        return { ...m, content: (m.content || "") + chunk };
-      }
-      return m;
-    });
-    return { ...c, messages };
-  });
-  setState({ conversations });
+  const conv = (_state.conversations || []).find(c => c.id === activeId);
+  if (!conv || !conv.messages) return;
+  const msg = conv.messages.find(m => m.id === msgId);
+  if (msg) {
+    msg.content = (msg.content || "") + chunk;
+  }
 }
 
 export function updateConversationTitle(convId, title) {

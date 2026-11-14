@@ -1,6 +1,11 @@
 {
   "outputDirectory": "web/dist",
   "cleanUrls": true,
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     {
       "source": "/auth/google/login",

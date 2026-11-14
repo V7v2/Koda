@@ -1,5 +1,9 @@
 // Vercel Serverless Function: POST /api/chat
 // Performs backend task-based model selection, multi-model pipeline orchestration, and streams completions.
+export const config = {
+  maxDuration: 60,
+};
+
 import { parseCookies, verifySignedCookie } from "./auth.js";
 import {
   logEvent,
@@ -19,7 +23,25 @@ const MODELS = [
 ];
 
 function detectCapabilities(prompt) {
-  const lower = String(prompt || "").toLowerCase();
+  const lower = String(prompt || "").toLowerCase().trim();
+
+  // 0. Priority 0: Conversational, Greetings & Self-Explanation
+  // If the user is asking about Koda's capabilities, architecture, model selection, or greeting,
+  // this is a general conversational inquiry and should route to Gemini 3.5 Flash.
+  if (
+    lower.includes("who are you") || lower.includes("what are you") ||
+    lower.includes("what can you do") || lower.includes("introduce yourself") ||
+    lower.includes("explain what you can do") || lower.includes("explain koda") ||
+    lower.includes("about koda") || lower.includes("koda's architecture") ||
+    lower.includes("how do you choose") || lower.includes("how do you select") ||
+    lower.includes("how koda chooses") || lower.includes("explain your capabilities") ||
+    lower.includes("tell me about yourself") || lower.includes("what is koda") ||
+    lower.includes("hello") || lower.includes("hi koda") || lower.includes("hey koda") ||
+    lower === "hi" || lower === "hey" || lower === "hello" || lower === "help"
+  ) {
+    return [];
+  }
+
   function findEarliestIndex(keywords) {
     let minIdx = -1;
     for (const kw of keywords) {
@@ -72,9 +94,11 @@ function detectCapabilities(prompt) {
 
   // 3. UI/UX & Aesthetic Design -> Claude (claude-haiku-5.5)
   const designIdx = findEarliestIndex([
-    "design", "ui", "ux", "wireframe", "mockup", "layout", "aesthetic", "color scheme",
-    "palette", "typography", "styling", "frontend design", "figma", "landing page design",
-    "theme", "css design", "interface design", "redesign"
+    "landing page", "landingpage", "landing-page", "homepage", "webpage", "website design",
+    "page design", "mockup", "wireframe", "hero section", "ui design", "ux design",
+    "creative ui", "color scheme", "theme design", "figma", "styling", "frontend design",
+    "interface design", "redesign", "design", "ui", "ux", "layout", "aesthetic", "palette", "typography",
+    "theme", "css design"
   ]);
   if (designIdx !== -1) {
     detections.push({
@@ -107,11 +131,24 @@ function detectCapabilities(prompt) {
   }
 
   // 5. Software Engineering & Full Code Implementation -> ChatGPT (gpt-4.1)
-  const codingIdx = findEarliestIndex([
+  // Check if coding is explicitly negated (e.g. "do not generate code", "no code", "without code")
+  const isCodeNegated = /\b(do not|don'?t|no|without|avoid|not include)\s+(generate\s+|write\s+|include\s+|produce\s+)?(any\s+)?(code|coding|scripts?|programs?)\b/.test(lower);
+
+  const codingKeywords = [
     "build the whole thing", "build and design", "build the app", "build an app", "build", "code",
     "program", "develop", "implement", "function", "script", "python", "javascript", "typescript",
     "golang", "sql", "api", "endpoint", "git", "algorithm", "backend", "full app", "write the code"
-  ]);
+  ];
+
+  let codingIdx = -1;
+  if (!isCodeNegated) {
+    codingIdx = findEarliestIndex(codingKeywords);
+  } else {
+    // Exclude generic "code", "script", "function", "program" when negated
+    const nonNegatedKeywords = codingKeywords.filter(k => !["code", "program", "function", "script"].includes(k));
+    codingIdx = findEarliestIndex(nonNegatedKeywords);
+  }
+
   if (codingIdx !== -1) {
     detections.push({
       intent: "coding",
@@ -428,9 +465,11 @@ export default async function handler(req, res) {
   // A. MULTI-MODEL PIPELINE EXECUTION PATH
   // ─────────────────────────────────────────────────────────────
   if (isPipeline) {
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
 
     // Send pipeline meta event immediately
     res.write(`event: meta\ndata: ${JSON.stringify({
@@ -446,6 +485,7 @@ export default async function handler(req, res) {
         roleTitle: s.roleTitle,
       })),
     })}\n\n`);
+    if (typeof res.flush === "function") res.flush();
 
     let accumulatedOutputs = "";
     let fullAggregatedResponse = "";
@@ -455,6 +495,7 @@ export default async function handler(req, res) {
       const stageBanner = `\n\n### ✦ Stage ${i + 1}/${pipelineStages.length} · ${stage.roleTitle} [${stage.displayName}]\n\n`;
       fullAggregatedResponse += stageBanner;
       res.write(`data: ${JSON.stringify({ delta: stageBanner })}\n\n`);
+      if (typeof res.flush === "function") res.flush();
 
       const stageSysPrompt = getStageSystemPrompt(stage, i, pipelineStages.length);
       const stageUserContent = accumulatedOutputs
@@ -513,6 +554,7 @@ export default async function handler(req, res) {
                   stageText += delta;
                   fullAggregatedResponse += delta;
                   res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+                  if (typeof res.flush === "function") res.flush();
                 }
               } catch (_) {}
             }
@@ -522,6 +564,7 @@ export default async function handler(req, res) {
           stageText += errSnippet;
           fullAggregatedResponse += errSnippet;
           res.write(`data: ${JSON.stringify({ delta: errSnippet })}\n\n`);
+          if (typeof res.flush === "function") res.flush();
         }
       } catch (err) {
         logEvent("warn", `Pipeline stage ${i + 1} timed out or failed`, { error: err.message, stage: stage.roleTitle });
@@ -529,6 +572,7 @@ export default async function handler(req, res) {
         stageText += fallbackNote;
         fullAggregatedResponse += fallbackNote;
         res.write(`data: ${JSON.stringify({ delta: fallbackNote })}\n\n`);
+        if (typeof res.flush === "function") res.flush();
       }
 
       accumulatedOutputs += `\n[Stage ${i + 1} · ${stage.roleTitle} Output]:\n${stageText.trim()}\n`;
@@ -537,6 +581,7 @@ export default async function handler(req, res) {
         const divider = "\n\n---\n\n";
         fullAggregatedResponse += divider;
         res.write(`data: ${JSON.stringify({ delta: divider })}\n\n`);
+        if (typeof res.flush === "function") res.flush();
       }
     }
 
@@ -564,6 +609,7 @@ export default async function handler(req, res) {
       assistantMessage: { content: fullAggregatedResponse },
       usage: { InputTokens: 0, OutputTokens: 0, TotalTokens: 0, Reconciled: true },
     })}\n\n`);
+    if (typeof res.flush === "function") res.flush();
     res.end();
     return;
   }
@@ -692,9 +738,11 @@ CRITICAL FORMATTING GUIDELINES:
     return;
   }
 
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
 
   // Send metadata immediately
   res.write(`event: meta\ndata: ${JSON.stringify({
@@ -704,6 +752,7 @@ CRITICAL FORMATTING GUIDELINES:
     reason: decision.reason,
     taskIntent: decision.taskIntent,
   })}\n\n`);
+  if (typeof res.flush === "function") res.flush();
 
   const reader = upstreamResp.body.getReader();
   const decoder = new TextDecoder();
@@ -728,12 +777,14 @@ CRITICAL FORMATTING GUIDELINES:
           if (delta) {
             fullContent += delta;
             res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+            if (typeof res.flush === "function") res.flush();
           }
         } catch (_) {}
       }
     }
   } catch (err) {
     res.write(`event: error\ndata: ${JSON.stringify({ error: err.message, code: "STREAM_ERROR" })}\n\n`);
+    if (typeof res.flush === "function") res.flush();
     res.end();
     return;
   }
@@ -758,5 +809,6 @@ CRITICAL FORMATTING GUIDELINES:
     assistantMessage: { content: fullContent },
     usage: { InputTokens: 0, OutputTokens: 0, TotalTokens: 0, Reconciled: true },
   })}\n\n`);
+  if (typeof res.flush === "function") res.flush();
   res.end();
 }

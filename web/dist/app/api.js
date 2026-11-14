@@ -960,58 +960,71 @@ export const kodaAPI = {
     let buffer = "";
     let donePayload = null;
 
+    function parseFrame(frame) {
+      if (!frame || !frame.trim()) return;
+      const lines = frame.split(/\r?\n/);
+      let eventName = "message";
+      let dataLine = "";
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLine += line.slice(5).trim();
+        }
+      }
+      if (!dataLine) return;
+      let parsed;
+      try {
+        parsed = JSON.parse(dataLine);
+      } catch {
+        return;
+      }
+
+      if (eventName === "delta" || (eventName === "message" && parsed.delta !== undefined)) {
+        if (onDelta) onDelta(parsed.delta || "");
+      } else if (eventName === "done") {
+        donePayload = parsed;
+        if (onMeta) {
+          onMeta({
+            conversationTitle: parsed.conversationTitle,
+            providerId: parsed.provider,
+            modelId: parsed.model,
+            routingMode: parsed.routingMode,
+            usage: parsed.usage,
+          });
+        }
+        if (onDone) onDone(parsed);
+      } else if (eventName === "error") {
+        const errCode = parsed.code || "PROVIDER_EXECUTION_FAILED";
+        const errMsg = parsed.error || "Provider request failed before completing.";
+        if (onError) onError({ code: errCode, error: errMsg, details: parsed });
+        const streamErr = new Error(errMsg);
+        streamErr.code = errCode;
+        streamErr.details = parsed;
+        throw streamErr;
+      } else if (eventName === "meta" && onMeta) {
+        onMeta(parsed);
+      }
+    }
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
 
-      const frames = buffer.split("\n\n");
+      const frames = buffer.split(/\r?\n\r?\n/);
       buffer = frames.pop() || "";
 
       for (const frame of frames) {
-        const lines = frame.split("\n");
-        let eventName = "message";
-        let dataLine = "";
-        for (const line of lines) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice(6).trim();
-          } else if (line.startsWith("data:")) {
-            dataLine += line.slice(5).trim();
-          }
-        }
-        if (!dataLine) continue;
-        let parsed;
-        try {
-          parsed = JSON.parse(dataLine);
-        } catch {
-          continue;
-        }
+        parseFrame(frame);
+      }
+    }
 
-        if (eventName === "delta" || (eventName === "message" && parsed.delta !== undefined)) {
-          if (onDelta) onDelta(parsed.delta || "");
-        } else if (eventName === "done") {
-          donePayload = parsed;
-          if (onMeta) {
-            onMeta({
-              conversationTitle: parsed.conversationTitle,
-              providerId: parsed.provider,
-              modelId: parsed.model,
-              routingMode: parsed.routingMode,
-              usage: parsed.usage,
-            });
-          }
-          if (onDone) onDone(parsed);
-        } else if (eventName === "error") {
-          const errCode = parsed.code || "PROVIDER_EXECUTION_FAILED";
-          const errMsg = parsed.error || "Provider request failed before completing.";
-          if (onError) onError({ code: errCode, error: errMsg, details: parsed });
-          const streamErr = new Error(errMsg);
-          streamErr.code = errCode;
-          streamErr.details = parsed;
-          throw streamErr;
-        } else if (eventName === "meta" && onMeta) {
-          onMeta(parsed);
-        }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const remainingFrames = buffer.split(/\r?\n\r?\n/);
+      for (const frame of remainingFrames) {
+        parseFrame(frame);
       }
     }
     if (!donePayload) {
