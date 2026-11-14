@@ -32,8 +32,10 @@ type persistedState struct {
 	Conversations      []domain.Conversation        `json:"conversations"`
 	ToolApprovals      []domain.ToolApprovalRequest `json:"toolApprovals"`
 	Accounts           []domain.ProviderAccount     `json:"accounts"`
-	AuditLog           []domain.AuditEvent          `json:"auditLog"`
-	Sessions           []domain.UserSession         `json:"sessions,omitempty"`
+	AuditLog           []domain.AuditEvent                    `json:"auditLog"`
+	Sessions           []domain.UserSession                   `json:"sessions,omitempty"`
+	UserPreferences    map[string]domain.UserModelPreferences `json:"userPreferences,omitempty"`
+	UserAPIKeys        map[string]map[string]domain.UserAPIKey `json:"userApiKeys,omitempty"`
 }
 
 // Store provides concurrency-safe, atomic file-backed persistence for Koda workspaces.
@@ -126,15 +128,15 @@ func Open(dataDir string) (*Store, error) {
 	if loaded.RoutingPreferences.DefaultCodingPolicy == "" {
 		loaded.RoutingPreferences = domain.DefaultRoutingPreferences()
 	}
-	if loaded.Profile.Email == "" {
+	if loaded.Profile.ID == "" {
 		loaded.Profile = domain.UserProfile{
 			ID:                 "user_primary",
-			Email:              "aarancooldki@gmail.com",
-			Name:               "Aaran (Founder)",
+			Email:              "",
+			Name:               "Workspace Operator",
 			IsPrimary:          true,
 			LinkedEmails:       []string{},
 			RoutingPreferences: loaded.RoutingPreferences,
-			AuthStatus:         "local_configured",
+			AuthStatus:         "unauthenticated",
 			CreatedAt:          time.Now().UTC(),
 			UpdatedAt:          time.Now().UTC(),
 		}
@@ -279,12 +281,12 @@ func (s *Store) seedInitialWorkspace() {
 		RoutingPreferences: routingPrefs,
 		Profile: domain.UserProfile{
 			ID:                 "user_primary",
-			Email:              "aarancooldki@gmail.com",
-			Name:               "Aaran (Founder)",
+			Email:              "",
+			Name:               "Workspace Operator",
 			IsPrimary:          true,
 			LinkedEmails:       []string{},
 			RoutingPreferences: routingPrefs,
-			AuthStatus:         "local_configured",
+			AuthStatus:         "unauthenticated",
 			CreatedAt:          now,
 			UpdatedAt:          now,
 		},
@@ -867,6 +869,26 @@ func (s *Store) ExportProjectMarkdown(projectID string) (string, error) {
 	return sb.String(), nil
 }
 
+// ListConversationsForUser returns conversations scoped to a specific user (and optional projectID).
+func (s *Store) ListConversationsForUser(userID, projectID string) []domain.Conversation {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []domain.Conversation
+	for _, c := range s.state.Conversations {
+		if projectID != "" && c.ProjectID != projectID {
+			continue
+		}
+		if userID != "" && c.UserID != userID {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out
+}
+
 // ListConversations returns conversations for a project (or all if projectID == "").
 func (s *Store) ListConversations(projectID string) []domain.Conversation {
 	s.mu.RLock()
@@ -955,14 +977,24 @@ func (s *Store) AssignConversationUser(convID, userID string) error {
 	return ErrNotFound
 }
 
-// UpdateConversation updates a conversation's title, providerId, or modelId.
+// UpdateConversation updates a conversation's title, providerId, or modelId, marking user-edited titles as customized.
 func (s *Store) UpdateConversation(convID, title, providerID, modelID string) (domain.Conversation, error) {
+	return s.UpdateConversationWithFlags(convID, title, providerID, modelID, title != "")
+}
+
+// UpdateConversationWithFlags updates a conversation and controls whether TitleCustomized is set or respected.
+func (s *Store) UpdateConversationWithFlags(convID, title, providerID, modelID string, markTitleCustomized bool) (domain.Conversation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.state.Conversations {
 		if s.state.Conversations[i].ID == convID {
 			if title != "" {
-				s.state.Conversations[i].Title = title
+				if markTitleCustomized || !s.state.Conversations[i].TitleCustomized {
+					s.state.Conversations[i].Title = title
+					if markTitleCustomized {
+						s.state.Conversations[i].TitleCustomized = true
+					}
+				}
 			}
 			if providerID != "" {
 				s.state.Conversations[i].ProviderID = providerID
@@ -979,6 +1011,172 @@ func (s *Store) UpdateConversation(convID, title, providerID, modelID string) (d
 		}
 	}
 	return domain.Conversation{}, ErrNotFound
+}
+
+// GetUserModelPreferences retrieves per-user routing and enabled model preferences cleanly isolated by userID.
+func (s *Store) GetUserModelPreferences(userID string, defaultEnabled []string) domain.UserModelPreferences {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	if s.state.UserPreferences != nil {
+		if p, ok := s.state.UserPreferences[userID]; ok {
+			cp := p
+			if cp.RoutingMode != "manual" {
+				cp.RoutingMode = "auto"
+			}
+			if cp.EnabledModels != nil {
+				cp.EnabledModels = append([]string(nil), cp.EnabledModels...)
+			} else {
+				cp.EnabledModels = append([]string(nil), defaultEnabled...)
+			}
+			return cp
+		}
+	}
+	defCopy := append([]string(nil), defaultEnabled...)
+	prefManual := ""
+	if len(defCopy) > 0 {
+		prefManual = defCopy[0]
+	}
+	return domain.UserModelPreferences{
+		RoutingMode:          "auto",
+		EnabledModels:        defCopy,
+		PreferredManualModel: prefManual,
+	}
+}
+
+// UpdateUserModelPreferences persists isolated per-user routing mode and model preferences.
+func (s *Store) UpdateUserModelPreferences(userID string, prefs domain.UserModelPreferences) (domain.UserModelPreferences, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	if s.state.UserPreferences == nil {
+		s.state.UserPreferences = make(map[string]domain.UserModelPreferences)
+	}
+	mode := strings.ToLower(strings.TrimSpace(prefs.RoutingMode))
+	if mode != "manual" {
+		mode = "auto"
+	}
+	seen := make(map[string]bool)
+	var cleaned []string
+	for _, m := range prefs.EnabledModels {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			cleaned = append(cleaned, m)
+		}
+	}
+	next := domain.UserModelPreferences{
+		RoutingMode:          mode,
+		EnabledModels:        cleaned,
+		PreferredManualModel: strings.TrimSpace(prefs.PreferredManualModel),
+		UpdatedAt:            time.Now().UTC(),
+	}
+	s.state.UserPreferences[userID] = next
+	s.recordAuditLocked(userID, "user.model_preferences_updated", userID,
+		fmt.Sprintf("Updated model preferences (mode=%s, enabled=%d)", next.RoutingMode, len(next.EnabledModels)))
+	if err := s.saveLocked(); err != nil {
+		return domain.UserModelPreferences{}, err
+	}
+	return next, nil
+}
+
+// SetUserAPIKey stores or updates an encrypted API key for a user and provider.
+func (s *Store) SetUserAPIKey(userID, providerID, baseURL, encryptedSecret, maskedSecret string) (domain.UserAPIKeyView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	prov := strings.ToLower(strings.TrimSpace(providerID))
+	if prov == "" {
+		return domain.UserAPIKeyView{}, fmt.Errorf("providerId is required")
+	}
+	if s.state.UserAPIKeys == nil {
+		s.state.UserAPIKeys = make(map[string]map[string]domain.UserAPIKey)
+	}
+	if s.state.UserAPIKeys[userID] == nil {
+		s.state.UserAPIKeys[userID] = make(map[string]domain.UserAPIKey)
+	}
+	rec := domain.UserAPIKey{
+		ProviderID:      prov,
+		BaseURL:         strings.TrimSpace(baseURL),
+		EncryptedSecret: encryptedSecret,
+		MaskedSecret:    maskedSecret,
+		Enabled:         true,
+		UpdatedAt:       time.Now().UTC(),
+	}
+	s.state.UserAPIKeys[userID][prov] = rec
+	s.recordAuditLocked(userID, "user.api_key_saved", prov, fmt.Sprintf("Saved API key for provider %s", prov))
+	if err := s.saveLocked(); err != nil {
+		return domain.UserAPIKeyView{}, err
+	}
+	return domain.UserAPIKeyView{
+		ProviderID:   rec.ProviderID,
+		BaseURL:      rec.BaseURL,
+		MaskedSecret: rec.MaskedSecret,
+		Enabled:      rec.Enabled,
+		Configured:   true,
+		UpdatedAt:    rec.UpdatedAt,
+	}, nil
+}
+
+// DeleteUserAPIKey removes a user's stored API key for a provider.
+func (s *Store) DeleteUserAPIKey(userID, providerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	prov := strings.ToLower(strings.TrimSpace(providerID))
+	if s.state.UserAPIKeys != nil && s.state.UserAPIKeys[userID] != nil {
+		delete(s.state.UserAPIKeys[userID], prov)
+		s.recordAuditLocked(userID, "user.api_key_deleted", prov, fmt.Sprintf("Removed API key for provider %s", prov))
+		return s.saveLocked()
+	}
+	return nil
+}
+
+// GetUserAPIKey retrieves a user's stored encrypted API key record for a provider.
+func (s *Store) GetUserAPIKey(userID, providerID string) (domain.UserAPIKey, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	prov := strings.ToLower(strings.TrimSpace(providerID))
+	if s.state.UserAPIKeys == nil || s.state.UserAPIKeys[userID] == nil {
+		return domain.UserAPIKey{}, false
+	}
+	rec, ok := s.state.UserAPIKeys[userID][prov]
+	return rec, ok && rec.Enabled && rec.EncryptedSecret != ""
+}
+
+// ListUserAPIKeys returns safe, non-secret views of all API keys saved by a user.
+func (s *Store) ListUserAPIKeys(userID string) []domain.UserAPIKeyView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		userID = "user_primary"
+	}
+	if s.state.UserAPIKeys == nil || s.state.UserAPIKeys[userID] == nil {
+		return []domain.UserAPIKeyView{}
+	}
+	out := make([]domain.UserAPIKeyView, 0, len(s.state.UserAPIKeys[userID]))
+	for _, rec := range s.state.UserAPIKeys[userID] {
+		out = append(out, domain.UserAPIKeyView{
+			ProviderID:   rec.ProviderID,
+			BaseURL:      rec.BaseURL,
+			MaskedSecret: rec.MaskedSecret,
+			Enabled:      rec.Enabled,
+			Configured:   rec.Enabled && rec.EncryptedSecret != "",
+			UpdatedAt:    rec.UpdatedAt,
+		})
+	}
+	return out
 }
 
 // DeleteConversation deletes a conversation by ID.
@@ -1410,6 +1608,31 @@ func (s *Store) DeleteSession(sessionID string) error {
 		kept = append(kept, sess)
 	}
 	if !found {
+		return nil
+	}
+	s.state.Sessions = kept
+	return s.saveLocked()
+}
+
+// DeleteSessionsForUser revokes every persisted session belonging to userID.
+func (s *Store) DeleteSessionsForUser(userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var kept []domain.UserSession
+	changed := false
+	for _, sess := range s.state.Sessions {
+		uid := strings.TrimSpace(sess.UserID)
+		if uid == "" {
+			uid = strings.TrimSpace(sess.GoogleSub)
+		}
+		if uid == userID {
+			changed = true
+			continue
+		}
+		kept = append(kept, sess)
+	}
+	if !changed {
 		return nil
 	}
 	s.state.Sessions = kept

@@ -2,82 +2,86 @@
 // Replaces the old monolithic main.js.
 // Imports: store, dispatch, render, stream adapter, legacy API client.
 
-import { kodaAPI } from "./api.js";
-import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock } from "./koda-stream.js";
+import { kodaAPI } from "./api.js?v=20261114_auth_v12";
+import { setStreamToken, openKodaStream, openMockStream, openSplitConsensusMock } from "./koda-stream.js?v=20261114_auth_v12";
 import {
   getState, setState, resetFeed, showToast, subscribe,
   getActiveConversation, setActiveConversation,
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
-} from "./koda-store.js";
-import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll } from "./koda-render.js";
-import { initVideoBackground } from "../scripts/koda-shared.js";
+} from "./koda-store.js?v=20261114_auth_v12";
+import { dispatch } from "./koda-dispatch.js?v=20261114_auth_v12";
+import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_auth_v12";
 
-// ─── Bootstrap ────────────────────────────────────────────────────────────────
-async function bootstrap() {
-  // Mount boot screen immediately
-  const root = document.getElementById("koda-app");
-  if (!root) return;
-  root.innerHTML = `
-    <div class="boot-screen">
-      <div class="boot-spinner"></div>
-      <p class="boot-label">KODA · INITIALIZING</p>
-    </div>`;
+function initVideoBackground() {
+  if (typeof window === "undefined") return;
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if ((navigator.connection && navigator.connection.saveData) || window.innerWidth <= 480) return;
+  const videoLayer = document.querySelector(".video-layer");
+  if (!videoLayer) return;
+}
 
+export async function reloadBootstrap(silent = true) {
   let data;
   try {
     data = await kodaAPI.bootstrap();
   } catch (e) {
-    root.innerHTML = `
-      <div class="boot-screen">
-        <p class="boot-label" style="color:var(--err);">BOOT FAILED: ${e.message || "Network error"}</p>
-        <button class="btn btn--primary" onclick="location.reload()">Retry</button>
-      </div>`;
-    return;
+    if (!silent) throw e;
+    return false;
   }
 
   const tok = data.sessionToken || "";
   setStreamToken(tok);
   kodaAPI.setSessionToken(tok);
 
-  // Populate store from bootstrap (with BYOA accounts)
-  let savedGoogleUser = null;
-  try {
-    const raw = localStorage.getItem("koda_google_user");
-    if (raw) savedGoogleUser = JSON.parse(raw);
-  } catch (_) {}
+  const isDesktop = typeof window !== "undefined" && (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
 
-  let savedAccounts = [];
-  try {
-    const raw = localStorage.getItem("koda_byoa_accounts");
-    if (raw) savedAccounts = JSON.parse(raw);
-  } catch (_) {}
+  const isNativeAuthed = !!(data.nativeAuth && data.nativeAuth.authenticated && data.nativeAuth.user && data.nativeAuth.user.email);
+  const isGoogleServerAuthed = !!(data.googleAuth && data.googleAuth.authenticated && data.googleAuth.user && data.googleAuth.user.email);
+  const isOperatorOptedIn = isDesktop && (typeof localStorage !== "undefined" && localStorage.getItem("koda_desktop_operator") === "true");
 
-  if (savedGoogleUser && !savedAccounts.some(a => a.providerId === "gemini")) {
-    savedAccounts.unshift({
-      id: "acct_gemini_" + (savedGoogleUser.sub || "primary"),
-      provider: "gemini",
-      providerId: "gemini",
-      label: "Google Gemini (BYOA)",
-      email: savedGoogleUser.email,
-      accountTier: "Google Workspace / AI Account",
-      authType: "oauth_bearer",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected",
-      maskedSecret: "byoa_google_oidc_verified",
-      statusNote: "Connected via Google OIDC Account Session",
-      isPrimary: true,
-      createdAt: new Date().toISOString()
-    });
-    try {
-      localStorage.setItem("koda_byoa_accounts", JSON.stringify(savedAccounts));
-    } catch (_) {}
+  let activeProfile = null;
+  if (isNativeAuthed) {
+    activeProfile = {
+      id: data.nativeAuth.user.id,
+      name: data.nativeAuth.user.displayName || data.nativeAuth.user.email,
+      email: data.nativeAuth.user.email,
+      authStatus: "native_authenticated"
+    };
+  } else if (isGoogleServerAuthed) {
+    activeProfile = {
+      id: data.googleAuth.user.id,
+      name: data.googleAuth.user.name,
+      email: data.googleAuth.user.email,
+      picture: data.googleAuth.user.picture || "",
+      authStatus: "google_authenticated"
+    };
+  } else if (isOperatorOptedIn) {
+    activeProfile = {
+      id: "desktop_operator",
+      name: "Local Operator",
+      email: "operator@local",
+      authStatus: "desktop_local"
+    };
+  } else if (data.profile && data.profile.email && data.profile.authStatus !== "unauthenticated") {
+    activeProfile = data.profile;
+  }
+
+  const isAuthed = !!(activeProfile && activeProfile.email);
+
+  if (activeProfile && activeProfile.email && typeof localStorage !== "undefined") {
+    try { localStorage.setItem("koda_google_user", JSON.stringify(activeProfile)); } catch (_) {}
+  } else if (!isAuthed && typeof localStorage !== "undefined") {
+    try { localStorage.removeItem("koda_google_user"); } catch (_) {}
   }
 
   const mergedMap = new Map();
   for (const a of (data.accounts || [])) { if (a && a.id) mergedMap.set(a.id, a); }
-  for (const a of savedAccounts) { if (a && a.id) mergedMap.set(a.id, a); }
 
   const accounts = Array.from(mergedMap.values()).map(a => ({
     ...a,
@@ -104,34 +108,35 @@ async function bootstrap() {
 
   const conversations = data.conversations || [];
   const projects = data.projects || [];
-  const initialConv = conversations.length > 0 ? conversations[0] : null;
-try {
-    const raw = localStorage.getItem("koda_google_user");
-    if (raw) savedGoogleUser = JSON.parse(raw);
-  } catch (_) {}
+  // Opening Koda or refreshing a tab defaults directly to a fresh new chat unless explicitly deep-linked with ?thread=id
+  const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  const requestedThread = urlParams?.get("thread");
+  const initialConv = requestedThread ? (conversations.find(c => c.id === requestedThread) || null) : null;
 
   setState({
     bootstrapped: true,
     isWebDemo: !!data.isWebDemo,
     sessionToken: tok,
-    profile: data.profile || (savedGoogleUser ? {
-      id: `user_google_${savedGoogleUser.sub}`,
-      email: savedGoogleUser.email,
-      name: savedGoogleUser.name,
-      authStatus: "google_authenticated",
-      isPrimary: true,
-      linkedEmails: [savedGoogleUser.email],
-      googleIdentity: savedGoogleUser
-    } : null),
-    googleAuth: (data.googleAuth && data.googleAuth.user) ? data.googleAuth : (savedGoogleUser ? {
+    profile: activeProfile,
+    googleAuth: {
       configured: true,
-      authenticated: true,
-      user: savedGoogleUser
-    } : {
-      configured: true,
-      authenticated: false,
-      user: null
-    }),
+      authenticated: isAuthed,
+      canonicalBackendRequired: false,
+      user: activeProfile ? {
+        id: activeProfile.id,
+        name: activeProfile.name || "Operator",
+        email: activeProfile.email || "",
+        picture: activeProfile.picture || "",
+      } : null,
+    },
+    nativeAuth: data.nativeAuth || {
+      enabled: true,
+      authenticated: isNativeAuthed,
+      authMethod: isNativeAuthed ? "koda_native" : "",
+      user: isNativeAuthed ? data.nativeAuth.user : null,
+      emailProviderConfigured: !!data.nativeAuth?.emailProviderConfigured,
+      canonicalBackendRequired: false,
+    },
     accounts,
     conversations,
     providers,
@@ -147,72 +152,129 @@ try {
     evidenceLedger: data.evidenceLedger || [],
     activeProjectId: (projects && projects[0]?.id) || "proj_genesis01",
     activeConversationId: initialConv ? initialConv.id : null,
-    selectedProviderId: initialConv?.providerId || "auto",
-    selectedModelId: initialConv?.modelId || "auto",
+    routingMode: (data.userModelPreferences?.routingMode === "manual") ? "manual" : "auto",
+    router: { ...getState().router, mode: (data.userModelPreferences?.routingMode === "manual") ? "manual" : "auto" },
+    executableModels: Array.isArray(data.executableModels) ? data.executableModels : [],
+    userModelPreferences: data.userModelPreferences || { routingMode: "auto", preferredManualModel: "", enabledModels: [] },
+    hasConfiguredProviders: !!data.hasConfiguredProviders,
+    airouterConfigured: !!data.airouterConfigured,
+    userApiKeys: Array.isArray(data.userApiKeys) ? data.userApiKeys : [],
+    selectedProviderId: (() => {
+      const prefs = data.userModelPreferences || {};
+      if (prefs.routingMode !== "manual") return "auto";
+      const execs = (data.executableModels || []).filter(m => m.executable && (prefs.enabledModels || []).includes(m.key));
+      if (prefs.preferredManualModel && execs.some(m => m.key === prefs.preferredManualModel)) {
+        return prefs.preferredManualModel.split("/")[0];
+      }
+      return execs[0]?.providerId || "";
+    })(),
+    selectedModelId: (() => {
+      const prefs = data.userModelPreferences || {};
+      if (prefs.routingMode !== "manual") return "auto";
+      const execs = (data.executableModels || []).filter(m => m.executable && (prefs.enabledModels || []).includes(m.key));
+      if (prefs.preferredManualModel && execs.some(m => m.key === prefs.preferredManualModel)) {
+        return prefs.preferredManualModel.split("/")[1];
+      }
+      return execs[0]?.modelId || "";
+    })(),
     composer: { draft: "", state: "empty", queued: 0 },
     conn: "closed",
   });
 
-  // Handle OAuth redirect notifications in URL query params
-  const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.get("auth") === "success") {
-    let googleUser = null;
-    const gAuthParam = urlParams.get("google_auth");
-    if (gAuthParam) {
-      try {
-        googleUser = JSON.parse(atob(gAuthParam.replace(/-/g, "+").replace(/_/g, "/")));
-        localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
-      } catch (e) {
-        try {
-          googleUser = JSON.parse(decodeURIComponent(gAuthParam));
-          localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
-        } catch (_) {}
+  // Hydrate user API keys & model preferences asynchronously
+  await Promise.all([
+    kodaAPI.listUserAPIKeys().catch(() => null),
+    kodaAPI.getUserPreferences().catch(() => null),
+  ]).then(([keysRes, userPrefsRes]) => {
+    const patch = {};
+    if (keysRes) {
+      if (Array.isArray(keysRes.apiKeys)) patch.userApiKeys = keysRes.apiKeys;
+      if (typeof keysRes.airouterConfigured === "boolean") patch.airouterConfigured = keysRes.airouterConfigured;
+      if (Array.isArray(keysRes.executableModels)) patch.executableModels = keysRes.executableModels;
+      if (typeof keysRes.hasConfiguredProviders === "boolean") patch.hasConfiguredProviders = keysRes.hasConfiguredProviders;
+    }
+    if (userPrefsRes && userPrefsRes.preferences) {
+      const prefs = userPrefsRes.preferences;
+      patch.userModelPreferences = prefs;
+      patch.routingMode = prefs.routingMode === "manual" ? "manual" : "auto";
+      if (Array.isArray(userPrefsRes.executableModels)) {
+        patch.executableModels = userPrefsRes.executableModels;
+      }
+      if (typeof userPrefsRes.hasConfiguredProviders === "boolean") {
+        patch.hasConfiguredProviders = userPrefsRes.hasConfiguredProviders;
       }
     }
-    if (!googleUser) {
-      try {
-        const stored = localStorage.getItem("koda_google_user");
-        if (stored) googleUser = JSON.parse(stored);
-      } catch (_) {}
+    if (Object.keys(patch).length > 0) {
+      setState(patch);
     }
-    if (googleUser) {
-      setState({
-        profile: {
-          id: `user_google_${googleUser.sub}`,
-          email: googleUser.email,
-          name: googleUser.name,
-          authStatus: "google_authenticated",
-          isPrimary: true,
-          linkedEmails: [googleUser.email],
-          googleIdentity: googleUser
-        },
-        googleAuth: {
-          configured: true,
-          authenticated: true,
-          user: googleUser
-        }
-      });
-      showToast(`Signed in with Google as ${googleUser.email}`, "ok", 4500);
+  });
+  return true;
+}
+
+if (typeof window !== "undefined") {
+  window.__kodaReloadBootstrap = reloadBootstrap;
+}
+
+// ─── Bootstrap ────────────────────────────────────────────────────────────────
+async function bootstrap() {
+  // Mount boot screen immediately
+  const root = document.getElementById("koda-app");
+  if (!root) return;
+  root.innerHTML = `
+    <div class="boot-screen">
+      <div class="boot-spinner"></div>
+      <p class="boot-label">KODA · INITIALIZING</p>
+    </div>`;
+
+  try {
+    await reloadBootstrap(false);
+  } catch (e) {
+    root.innerHTML = `
+      <div class="boot-screen">
+        <p class="boot-label" style="color:var(--err);">BOOT FAILED: ${e.message || "Network error"}</p>
+        <button class="btn btn--primary" onclick="location.reload()">Retry</button>
+      </div>`;
+    return;
+  }
+
+  const currentProfile = getState().profile;
+  const isAuthed = !!(currentProfile && currentProfile.email);
+  const urlParams = new URLSearchParams(window.location.search);
+  const isAuthSuccess = urlParams.get("auth") === "success";
+
+  // Enforce authentication gate on web: unauthenticated visitors must sign in with Google
+  if (!isAuthed && !isDesktop && !isAuthSuccess) {
+    const authErr = urlParams.get("error") || urlParams.get("auth_error");
+    if (authErr) {
+      window.location.replace(`/login?error=${encodeURIComponent(authErr)}`);
+      return;
+    }
+    window.location.replace("/auth/google/login?return_to=/app");
+    return;
+  }
+
+  // Handle OAuth redirect notifications in URL query params (no tokens or PII in URL)
+  if (isAuthSuccess) {
+    const gUser = getState().googleAuth?.user || currentProfile;
+    if (gUser?.email) {
+      showToast(`Signed in with Google as ${gUser.email}`, "ok", 4500);
     } else {
-      showToast("Signed in with Google successfully", "ok", 4000);
-    }
-    const sessionParam = urlParams.get("session");
-    if (sessionParam) {
-      kodaAPI.setSessionToken(sessionParam);
-      setStreamToken(sessionParam);
-      setState({ sessionToken: sessionParam });
+      showToast("Signed in successfully", "ok", 3500);
     }
     window.history.replaceState(null, "", window.location.pathname);
+  } else if (urlParams.get("auth") === "signup" || urlParams.get("auth") === "signin") {
+    const requestedMode = urlParams.get("auth") === "signup" ? "signup" : "entry";
+    setState({ authModalOpen: true, authModalMode: requestedMode, authModalError: "", authModalNotice: "" });
+    window.history.replaceState(null, "", window.location.pathname);
   } else if (urlParams.get("auth") === "logged_out") {
-    localStorage.removeItem("koda_google_user");
     setState({
       googleAuth: {
-        configured: true,
+        configured: !!getState().googleAuth?.configured,
         authenticated: false,
         user: null
       }
     });
-    showToast("Signed out of Google session", "ok", 3000);
+    showToast("Signed out", "ok", 3000);
     window.history.replaceState(null, "", window.location.pathname);
   } else if (urlParams.get("auth_error")) {
     const errCode = urlParams.get("auth_error");
@@ -232,7 +294,6 @@ try {
   // Wire re-render on every state change
   subscribe(() => {
     render();
-    autoScroll();
   });
 
   // Dev: check if we're on the mock stream path
@@ -243,23 +304,115 @@ try {
   }
 
   // Attach global event handlers
-  attachGlobalHandlers(tok);
+  attachGlobalHandlers();
+}
+
+// ─── Smart Conversation Title Generator ─────────────────────────────────────
+export function generateSmartTitle(rawPrompt) {
+  if (!rawPrompt || typeof rawPrompt !== "string") return "Workspace Session";
+  const cleaned = rawPrompt.trim().replace(/\s+/g, " ");
+  const lower = cleaned.toLowerCase();
+
+  // 1. Common greetings & conversational openers
+  if (/^(yo|wsp|wassup|what'?s up|sup|hello|hi|hey|hai|heya|howdy|good morning|good evening|good afternoon)(\s+(koda|bro|twin|dude|there|man))?[!?.]*$/i.test(lower)) {
+    return "Casual Chat";
+  }
+  if (/^(how are you|how'?s life|how is it going|how are things|what are you doing)[!?.]*$/i.test(lower)) {
+    return "Catching Up";
+  }
+  if (lower.startsWith("wait so how much do you know") || lower.startsWith("what do you know about me")) {
+    return "Memory & Preferences";
+  }
+
+  // 2. Remove filler prompt prefixes
+  let core = cleaned
+    .replace(/^(can you (please )?|could you (please )?|please |i want (you )?to |help me (with )?|i need (you )?to |write (me )?a |create a |generate a |give me a |tell me about |what (is|are) |how (do i|to|can i) |look up |search for )/i, "")
+    .trim();
+
+  // Strip trailing punctuation
+  core = core.replace(/[?.!,:;]+$/, "").trim();
+
+  if (!core) return "Workspace Session";
+
+  // Split into words & capitalize
+  const words = core.split(" ");
+  const titleWords = words.slice(0, 5);
+  const lowerWords = new Set(["a", "an", "the", "and", "but", "or", "for", "nor", "on", "at", "to", "from", "by", "with", "in", "of"]);
+  const capitalized = titleWords.map((w, idx) => {
+    const wLower = w.toLowerCase();
+    if (idx > 0 && lowerWords.has(wLower)) return wLower;
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }).join(" ");
+
+  if (capitalized.length > 36) {
+    return capitalized.slice(0, 33).trim() + "…";
+  }
+  return capitalized;
 }
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
-function attachGlobalHandlers(tok) {
+function attachGlobalHandlers() {
+  let _isSendingMessage = false;
+
+  const resetComposerUI = () => {
+    _isSendingMessage = false;
+    const ta = document.getElementById("koda-textarea");
+    if (ta) {
+      ta.disabled = false;
+      ta.placeholder = "Ask Koda";
+      ta.style.opacity = "1";
+      ta.style.cursor = "text";
+    }
+    const sendBtn = document.getElementById("koda-send");
+    if (sendBtn) {
+      sendBtn.dataset.action = "send";
+      sendBtn.title = "Send message (Enter)";
+      sendBtn.setAttribute("aria-label", "Send message");
+      sendBtn.disabled = !ta?.value?.trim();
+      sendBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
+    }
+  };
+
+  // Global helper for prompt dispatch (used by retry-message action)
+  window.kodaDispatchUserPrompt = (promptText) => {
+    if (!promptText || !promptText.trim()) return;
+    document.dispatchEvent(new CustomEvent("koda:send", { detail: { prompt: promptText.trim() } }));
+  };
+
   // Composer send
   document.addEventListener("koda:send", async (e) => {
     const { prompt } = e.detail;
     if (!prompt?.trim()) return;
 
     const s = getState();
+    // Guard: strictly single active stream at any time
+    if (s.conn === "live" || _isSendingMessage) {
+      console.warn("[Koda] Blocked concurrent message send while stream is active");
+      return;
+    }
+    _isSendingMessage = true;
+
     const activeAccounts = (s.accounts || []).filter(a => a._uiState === "ready" || a._uiState === "active" || a.status === "active");
     const requestedProv = e.detail?.providerId || s.selectedProviderId || "auto";
 
-    // Clear draft from textarea
+    // Clear draft from textarea & keep it fully open and editable for the next message
     const ta = document.getElementById("koda-textarea");
-    if (ta) { ta.value = ""; ta.style.height = "auto"; }
+    if (ta) {
+      ta.value = "";
+      ta.style.height = "auto";
+      ta.disabled = false;
+      ta.placeholder = "Ask Koda";
+      ta.style.opacity = "1";
+      ta.style.cursor = "text";
+    }
+    const sendBtn = document.getElementById("koda-send");
+    if (sendBtn) {
+      sendBtn.dataset.action = "stop-stream";
+      sendBtn.title = "Stop stream";
+      sendBtn.setAttribute("aria-label", "Stop stream");
+      sendBtn.disabled = false;
+      sendBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
+    }
 
     setState({ composer: { ...getState().composer, draft: "", state: "sending" } });
 
@@ -317,45 +470,46 @@ function attachGlobalHandlers(tok) {
       return;
     }
 
-    // Standard Single-Conversation Flow
-    const isAutoMode = (s.router && s.router.mode === "auto") || (s.selectedProviderId === "auto") || (!s.selectedProviderId);
-    let provId = e.detail?.providerId || s.selectedProviderId || "auto";
-    let modId = e.detail?.modelId || s.selectedModelId || "auto";
+    // Standard Managed Conversation Flow (Zero local bridges, zero client fake fallbacks)
+    const activeMode = (s.routingMode === "manual") ? "manual" : "auto";
+    let provId = "auto";
+    let modId = "auto";
 
-    const cleanPrompt = (prompt || "").trim().toLowerCase();
-    const isIdentityPrompt = /^(who\s+are\s+you|who\s+r\s+u|what\s+is\s+koda|what\s+are\s+you|who\s+made\s+you|how\s+do\s+i\s+use\s+koda|how\s+to\s+use\s+koda|how\s+to\s+use|help(\s+me)?)$/i.test(cleanPrompt) || cleanPrompt.includes("who are you") || cleanPrompt.includes("what is koda");
-
-    if (isAutoMode) {
-      if (isIdentityPrompt) {
-        provId = "koda-orchestrator";
-        modId = "blueprint";
-      } else {
-        provId = "auto";
-        modId = "auto";
+    if (activeMode === "manual") {
+      provId = e.detail?.providerId || s.selectedProviderId || "";
+      modId = e.detail?.modelId || s.selectedModelId || "";
+      if (!provId || provId === "auto" || !modId || modId === "auto") {
+        showToast("Select an enabled model in Manual mode or switch to Auto.", "warn", 3500);
+        setState({ composer: { ...getState().composer, state: "ready" } });
+        return;
       }
-    } else if (provId === "koda-sandbox") {
-      modId = modId || "koda-diagnostic-v1";
     }
 
     let activeConv = getActiveConversation();
-    if (!activeConv) {
+    const smartTitle = generateSmartTitle(prompt);
+
+    // Ownerless legacy seed conversations cannot be billed/executed on /api/chat -> create a user-owned conversation automatically
+    if (!activeConv || (!activeConv.userId && !kodaAPI.isDemoMode())) {
       const projId = (s.projects && s.projects[0]?.id) || "proj_genesis01";
       try {
         activeConv = await kodaAPI.createConversation({
           projectId: projId,
-          title: prompt.slice(0, 48),
-          providerId: provId,
-          modelId: modId,
+          title: smartTitle,
+          providerId: activeMode === "manual" ? provId : "",
+          modelId: activeMode === "manual" ? modId : "",
         });
         setState({
-          conversations: [...getState().conversations, activeConv],
+          conversations: [activeConv, ...(getState().conversations || []).filter(c => c.id !== activeConv.id)],
           activeConversationId: activeConv.id,
         });
       } catch (err) {
-        showToast("Failed to create conversation: " + err.message, "err");
+        showToast("Failed to start conversation: " + err.message, "err");
+        resetComposerUI();
         setState({ composer: { ...getState().composer, state: "error" } });
         return;
       }
+    } else if (!activeConv.title || ["Workspace Session", "New Workspace", "New Conversation", "New Thread"].includes(activeConv.title)) {
+      updateConversationTitle(activeConv.id, smartTitle);
     }
 
     const userMsgId = "msg_user_" + Date.now();
@@ -371,146 +525,6 @@ function attachGlobalHandlers(tok) {
       createdAt: new Date().toISOString(),
     };
 
-    let plan = null;
-    try {
-      plan = await kodaAPI.planRequest(prompt, {
-        manualProviderId: provId,
-        manualModelId: modId,
-      });
-    } catch (_) {}
-
-    if (plan && plan.isMultiStep) {
-      const assistantMsg = {
-        id: assistantMsgId,
-        conversationId: activeConv.id,
-        role: "assistant",
-        content: "",
-        providerId: "orchestrator",
-        modelId: "multi-agent-dag",
-        simulated: false,
-        isStreaming: true,
-        createdAt: new Date().toISOString(),
-        orchestrationWorkflow: {
-          id: plan.id,
-          summary: plan.summary,
-          state: "RUNNING",
-          currentStepIndex: 0,
-          steps: plan.steps.map(st => ({
-            stepId: st.stepId,
-            title: st.title,
-            providerId: st.providerId,
-            modelId: st.modelId,
-            taskType: st.taskType,
-            rationale: st.rationale,
-            status: "PLANNED",
-            outputArtifactKey: st.outputArtifactKey,
-            requiresApproval: st.requiresApproval,
-            content: ""
-          }))
-        }
-      };
-
-      appendMessageToActive(userMsg);
-      appendMessageToActive(assistantMsg);
-      setState({
-        conn: "live",
-        scrollAtBottom: true,
-        composer: { ...getState().composer, state: "sending" }
-      });
-      render();
-      autoScroll();
-
-      const abortCtrl = new AbortController();
-      setState({ closeStream: () => abortCtrl.abort() });
-
-      try {
-        await kodaAPI.executeWorkflow(plan, {
-          signal: abortCtrl.signal,
-          onStepStart: (step) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
-              if (idx !== -1) {
-                wf.currentStepIndex = idx;
-                wf.steps[idx].status = "RUNNING";
-              }
-            }
-            render();
-            autoScroll();
-          },
-          onStepDelta: (step, chunk, fullText) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
-              if (idx !== -1) {
-                wf.steps[idx].content = fullText;
-              }
-            }
-            render();
-            autoScroll();
-          },
-          onStepDone: (step, content) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              const idx = wf.steps.findIndex(s => s.stepId === step.stepId);
-              if (idx !== -1) {
-                wf.steps[idx].status = "COMPLETED";
-                wf.steps[idx].content = content;
-              }
-            }
-            render();
-            autoScroll();
-          },
-          onWorkflowDone: (wfResult) => {
-            const wf = assistantMsg.orchestrationWorkflow;
-            if (wf) {
-              wf.state = "COMPLETED";
-            }
-            const deliverables = Object.values(wfResult.stepResults || {}).map(res => {
-              return `#### 📦 Deliverable: ${res.stepTitle} (${res.providerId.toUpperCase()})\n\n${res.content}`;
-            }).join("\n\n---\n\n");
-
-            updateActiveMessage(assistantMsgId, {
-              isStreaming: false,
-              content: `### 🎯 Multi-Agent Orchestration Deliverable\n\n${deliverables}`,
-              simulated: false
-            });
-            setState({
-              conn: "closed",
-              closeStream: null,
-              composer: { ...getState().composer, state: "ready" }
-            });
-            render();
-            autoScroll();
-          },
-          onWorkflowError: (err) => {
-            updateActiveMessage(assistantMsgId, {
-              isStreaming: false,
-              isError: true,
-              error_code: "WORKFLOW_FAILED",
-              error_msg: err.message
-            });
-            setState({
-              conn: "closed",
-              closeStream: null,
-              composer: { ...getState().composer, state: "error" }
-            });
-            render();
-          }
-        });
-      } catch (wfErr) {
-        if (!abortCtrl.signal.aborted) {
-          showToast("Workflow notice: " + wfErr.message, "err");
-        }
-      }
-      return;
-    }
-
-    if (isAutoMode && !isIdentityPrompt && plan && plan.steps && plan.steps.length > 0) {
-      provId = plan.steps[0].providerId;
-      modId = plan.steps[0].modelId;
-    }
-
     const assistantMsg = {
       id: assistantMsgId,
       conversationId: activeConv.id,
@@ -523,6 +537,10 @@ function attachGlobalHandlers(tok) {
       createdAt: new Date().toISOString(),
     };
 
+    const priorMessages = (activeConv.messages || [])
+      .filter(m => !m.isError && m.content)
+      .map(m => ({ role: m.role, content: m.content }));
+
     appendMessageToActive(userMsg);
     appendMessageToActive(assistantMsg);
     setState({
@@ -531,9 +549,11 @@ function attachGlobalHandlers(tok) {
       composer: { ...getState().composer, state: "sending" }
     });
     render();
-    autoScroll();
+    const feed = document.getElementById("koda-feed");
+    if (feed) feed.scrollTop = feed.scrollHeight;
 
     const abortCtrl = new AbortController();
+    let streamRafPending = false;
     setState({
       closeStream: () => abortCtrl.abort()
     });
@@ -543,15 +563,18 @@ function attachGlobalHandlers(tok) {
         activeConv.id,
         {
           content: prompt,
+          mode: activeMode,
           providerId: provId,
           modelId: modId,
           confirmedCodingSelection: !!e.detail?.confirmedCodingSelection,
+          messages: priorMessages,
         },
         {
           onMeta: (meta) => {
             updateActiveMessage(assistantMsgId, {
               providerId: meta.providerId || provId,
               modelId: meta.modelId || modId,
+              routingMode: meta.routingMode || undefined,
             });
             if (meta.conversationTitle) {
               updateConversationTitle(activeConv.id, meta.conversationTitle);
@@ -560,28 +583,60 @@ function attachGlobalHandlers(tok) {
           },
           onDelta: (text) => {
             appendActiveAssistantDelta(assistantMsgId, text);
-            render();
-            autoScroll();
+            if (!streamRafPending) {
+              streamRafPending = true;
+              requestAnimationFrame(() => {
+                streamRafPending = false;
+                const patched = fastPatchStreamingCard(assistantMsgId);
+                if (!patched) {
+                  render();
+                }
+                autoScroll();
+              });
+            }
           },
-          onDone: (doneData) => {
+          onDone: (doneData = {}) => {
+            streamRafPending = false;
             const finalMsg = doneData.assistantMessage || {};
             if (doneData.conversationTitle) {
               updateConversationTitle(activeConv.id, doneData.conversationTitle);
             }
             updateActiveMessage(assistantMsgId, {
               isStreaming: false,
-              content: finalMsg.content || undefined,
-              tokens: finalMsg.tokenEstimate || doneData.tokens,
+              providerId: doneData.provider || undefined,
+              modelId: doneData.model || undefined,
+              routingMode: doneData.routingMode || undefined,
+              ...(finalMsg.content ? { content: finalMsg.content } : {}),
+              tokens: doneData.usage?.TotalTokens || finalMsg.tokenEstimate || doneData.tokens,
               latencyMs: doneData.latencyMs,
-              simulated: finalMsg.simulated ?? (provId === "koda-sandbox"),
+              simulated: finalMsg.simulated ?? false,
             });
+            resetComposerUI();
             setState({
               conn: "closed",
               closeStream: null,
               composer: { ...getState().composer, state: "ready" }
             });
             render();
-            autoScroll();
+            const ta = document.getElementById("koda-textarea");
+            if (ta) {
+              ta.focus();
+            }
+
+            // Refresh sidebar conversation titles (including async AI title updates)
+            if (!kodaAPI.isDemoMode()) {
+              setTimeout(() => {
+                kodaAPI.bootstrap().then(b => {
+                  if (b && Array.isArray(b.conversations)) {
+                    const updated = b.conversations.find(c => c.id === activeConv.id);
+                    if (updated && updated.title && !["Workspace Session", "New Workspace", "New Conversation"].includes(updated.title)) {
+                      updateConversationTitle(activeConv.id, updated.title);
+                      render();
+                    }
+                  }
+                }).catch(() => {});
+              }, 2500);
+            }
           },
           onError: (errData) => {
             const isInsufficientBalance = errData.code === "INSUFFICIENT_BALANCE" || (errData.error && errData.error.toLowerCase().includes("insufficient"));
@@ -596,12 +651,17 @@ function attachGlobalHandlers(tok) {
               insufficientBalance: isInsufficientBalance,
             });
             showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
+            resetComposerUI();
             setState({
               conn: "closed",
               closeStream: null,
-              composer: { ...getState().composer, state: "error" }
+              composer: { ...getState().composer, state: "ready" }
             });
             render();
+            const ta = document.getElementById("koda-textarea");
+            if (ta) {
+              ta.focus();
+            }
           }
         },
         abortCtrl.signal
@@ -630,19 +690,28 @@ function attachGlobalHandlers(tok) {
       if (err.name === "AbortError") {
         updateActiveMessage(assistantMsgId, { isStreaming: false, isInterrupted: true });
       } else {
-        const isInsufficientBalance = err.code === "INSUFFICIENT_BALANCE" || (err.message && err.message.toLowerCase().includes("insufficient"));
-        const errorMsg = isInsufficientBalance
-          ? "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue."
-          : (err.message || "Failed to stream message");
-        updateActiveMessage(assistantMsgId, {
-          isStreaming: false,
-          isError: true,
-          error_code: err.code || "REQUEST_FAILED",
-          error_msg: errorMsg,
-          insufficientBalance: isInsufficientBalance,
-        });
-        showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
+        const curMsg = (getActiveConversation()?.messages || []).find(m => m.id === assistantMsgId);
+        // Only populate if not already populated by onError with specific provider code
+        if (!curMsg || !curMsg.isError) {
+          const isInsufficientBalance = err.code === "INSUFFICIENT_BALANCE" || (err.message && err.message.toLowerCase().includes("insufficient"));
+          let rawMsg = err.message || "Failed to stream message";
+          if (rawMsg.includes("Error in input stream") || rawMsg.includes("network error") || rawMsg.includes("Stream connection closed")) {
+            rawMsg = "Stream connection interrupted before the response finished.";
+          }
+          const errorMsg = isInsufficientBalance
+            ? "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue."
+            : rawMsg;
+          updateActiveMessage(assistantMsgId, {
+            isStreaming: false,
+            isError: true,
+            error_code: err.code || "STREAM_INTERRUPTED",
+            error_msg: errorMsg,
+            insufficientBalance: isInsufficientBalance,
+          });
+          showToast(errorMsg, isInsufficientBalance ? "warn" : "err", 4000);
+        }
       }
+      resetComposerUI();
       setState({
         conn: "closed",
         closeStream: null,
@@ -654,11 +723,21 @@ function attachGlobalHandlers(tok) {
 
   // Stop stream
   document.addEventListener("koda:stop-stream", () => {
+    resetComposerUI();
     const s = getState();
     if (typeof s.closeStream === "function") {
-      s.closeStream();
-      setState({ closeStream: null, composer: { ...s.composer, state: "ready" }, conn: "closed" });
+      try { s.closeStream(); } catch (_) {}
     }
+    const conv = getActiveConversation();
+    if (conv && conv.messages) {
+      const lastMsg = conv.messages[conv.messages.length - 1];
+      if (lastMsg && lastMsg.role === "assistant" && lastMsg.isStreaming) {
+        updateActiveMessage(lastMsg.id, { isStreaming: false, isInterrupted: true });
+      }
+    }
+    setState({ closeStream: null, composer: { ...s.composer, state: "ready" }, conn: "closed" });
+    render();
+    showToast("Generation stopped", "ok", 2500);
   });
 }
 
@@ -704,11 +783,13 @@ function launchApp() {
       console.error("Koda bootstrap error:", err);
       const root = document.getElementById("koda-app");
       if (root) {
+        root.className = "";
+        delete root.dataset.rendered;
         root.innerHTML = `
-          <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;background:#F3EDE0;color:#1A1A1A;font-family:sans-serif;text-align:center;padding:20px;">
-            <h2 style="margin-bottom:8px;">Koda Workspace Initialization Notice</h2>
-            <p style="color:#666;max-width:500px;margin-bottom:16px;">${err?.message || "An unexpected error occurred while starting the workspace interface."}</p>
-            <button onclick="location.reload()" style="padding:8px 16px;background:#C85A32;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Reload Workspace</button>
+          <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:100vw;min-height:100vh;background:#09090b;color:#f4f4f5;font-family:sans-serif;text-align:center;padding:24px;box-sizing:border-box;">
+            <h2 style="margin-bottom:8px;font-size:20px;">Koda Workspace Initialization Notice</h2>
+            <p style="color:#a1a1aa;max-width:500px;margin-bottom:16px;font-size:14px;">${err?.message || "An unexpected error occurred while starting the workspace interface."}</p>
+            <button onclick="location.reload()" style="padding:10px 18px;background:#ffffff;color:#000000;border:none;border-radius:9999px;cursor:pointer;font-weight:600;">Reload Workspace</button>
           </div>`;
       }
     });

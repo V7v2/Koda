@@ -157,13 +157,16 @@ func TestRefundAndAdjustment(t *testing.T) {
 
 	_, _ = svc.TopUp(ctx, "user_101", 100, "ord_1", "Seed", nil)
 
-	// Refund 50
-	refTx, err := svc.Refund(ctx, "user_101", 50, "ref_1", "Promotional refund")
+	// Promotional / goodwill credit (distinct from payment refund)
+	gwTx, err := svc.GrantGoodwillCredit(ctx, "user_101", 50, "gw_1", "Promotional goodwill credit")
 	if err != nil {
-		t.Fatalf("refund failed: %v", err)
+		t.Fatalf("goodwill credit failed: %v", err)
 	}
-	if refTx.BalanceAfter != 150 {
-		t.Errorf("expected balance 150, got %d", refTx.BalanceAfter)
+	if gwTx.TransactionType != TxGoodwillCredit {
+		t.Errorf("expected transaction type %s, got %s", TxGoodwillCredit, gwTx.TransactionType)
+	}
+	if gwTx.BalanceAfter != 150 {
+		t.Errorf("expected balance 150, got %d", gwTx.BalanceAfter)
 	}
 
 	// Negative Adjustment
@@ -224,75 +227,101 @@ func TestConcurrentReservationsSafety(t *testing.T) {
 
 func TestPricingEngineCalculations(t *testing.T) {
 	pe := NewPricingEngine()
-
-	// 1. Diagnostic Sandbox: Always 0
-	sbMax := pe.CalculateMaxReservation("koda-sandbox", "koda-diagnostic-v1", 1000)
-	if sbMax != 0 {
-		t.Errorf("expected sandbox max reservation 0, got %d", sbMax)
-	}
-	sbActual, _ := pe.CalculateActualCharge("koda-sandbox", "koda-diagnostic-v1", 1000, 500, 0)
-	if sbActual != 0 {
-		t.Errorf("expected sandbox actual charge 0, got %d", sbActual)
+	fx, err := NewReferenceFXSnapshot(8500, 0, "test_fx") // 1 USD = Rs 85.00
+	if err != nil {
+		t.Fatalf("create fx: %v", err)
 	}
 
-	// 2. Gemini 2.0 Flash: input=100 credits/M, output=400 credits/M, markup=20%
-	// 500 input tokens, 200 output tokens:
-	// input cost: (500 * 100)/1M = 0.05
-	// output cost: (200 * 400)/1M = 0.08
-	// subtotal = 0.13 * 1.20 = 0.156 -> Ceil to 1 credit minimum
-	gCharge, ver := pe.CalculateActualCharge("gemini", "gemini-2.0-flash", 500, 200, 0)
-	if gCharge != 1 {
-		t.Errorf("expected 1 credit minimum charge, got %d", gCharge)
+	// 1. Diagnostic Sandbox: Always 0 (even without FX)
+	sbMax, err := pe.CalculateMaxReservationStrict("koda-sandbox", "koda-diagnostic-v1", 1000, nil)
+	if err != nil || sbMax != 0 {
+		t.Errorf("expected sandbox max reservation 0 and nil err, got %d, %v", sbMax, err)
+	}
+	sbActual, _, _, err := pe.CalculateUsageChargeWithFX("koda-sandbox", "koda-diagnostic-v1", 1000, 500, 0, nil)
+	if err != nil || sbActual != 0 {
+		t.Errorf("expected sandbox actual charge 0 and nil err, got %d, %v", sbActual, err)
+	}
+
+	// 2. Paid model without FX fails closed with ErrFXSnapshotRequired
+	if _, _, _, err := pe.CalculateUsageChargeWithFX("gemini", "gemini-2.0-flash", 500, 200, 0, nil); !errors.Is(err, ErrFXSnapshotRequired) {
+		t.Errorf("expected ErrFXSnapshotRequired when fx is nil, got %v", err)
+	}
+
+	// 3. Gemini 2.0 Flash: input=$0.10/M (100_000 microUSD), output=$0.40/M (400_000 microUSD), markup=0%
+	// 500 input tokens = 50,000 nanoUSD; 200 output tokens = 80,000 nanoUSD -> 130,000 nanoUSD
+	// At ₹85/USD (8,500,000 micro-paise/USD): ceil(130,000 * 8,500,000 / 1e9) = ceil(1105) = 1105 micro-paise
+	gCharge, gNano, ver, err := pe.CalculateUsageChargeWithFX("gemini", "gemini-2.0-flash", 500, 200, 0, fx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gNano != 130000 {
+		t.Errorf("expected 130000 nanoUSD wholesale cost, got %d", gNano)
+	}
+	if gCharge != 1105 {
+		t.Errorf("expected 1105 micro-paise exact pass-through charge, got %d", gCharge)
 	}
 	if ver != CurrentPricingVersion {
 		t.Errorf("expected pricing version %s, got %s", CurrentPricingVersion, ver)
 	}
 
-	// 3. High volume turn: GPT-4o input=2500, output=10000, markup=20%
-	// 10,000 input tokens, 2,000 output tokens:
-	// input: (10,000 * 2500)/1M = 25 credits
-	// output: (2,000 * 10000)/1M = 20 credits
-	// total = (25 + 20) * 1.20 = 54 credits
-	gptCharge, _ := pe.CalculateActualCharge("openai", "gpt-4o", 10000, 2000, 0)
-	if gptCharge != 54 {
-		t.Errorf("expected 54 credits charge for 10k/2k GPT-4o turn, got %d", gptCharge)
+	// 4. High volume turn: GPT-4o input=$2.50/M, output=$10.00/M, markup=0%
+	// 10,000 input tokens = $0.025 (25,000,000 nanoUSD); 2,000 output tokens = $0.020 (20,000,000 nanoUSD)
+	// Total = $0.045 (45,000,000 nanoUSD) -> at ₹85/USD = 0.045 * 8,500,000 = 382,500 micro-paise (₹3.825)
+	gptCharge, gptNano, _, err := pe.CalculateUsageChargeWithFX("openai", "gpt-4o", 10000, 2000, 0, fx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if gptNano != 45000000 {
+		t.Errorf("expected 45000000 nanoUSD, got %d", gptNano)
+	}
+	if gptCharge != 382500 {
+		t.Errorf("expected 382500 micro-paise exact pass-through charge for 10k/2k GPT-4o turn, got %d", gptCharge)
 	}
 }
 
 func TestRefundSemanticsAndConsistency(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. In-memory repository refund semantics
+	// 1. In-memory repository goodwill credit vs reversal semantics
 	memRepo := NewMemoryRepository()
-	_, err := memRepo.RefundWallet(ctx, "user_nonexistent", 100, "ref_1", "Refund non-existent")
+	_, err := memRepo.GrantGoodwillCredit(ctx, "user_nonexistent", 100, "gw_1", "Goodwill non-existent")
 	if !errors.Is(err, ErrWalletNotFound) {
-		t.Fatalf("expected ErrWalletNotFound for non-existent wallet refund, got: %v", err)
+		t.Fatalf("expected ErrWalletNotFound for non-existent wallet goodwill credit, got: %v", err)
 	}
 
 	_, _ = memRepo.GetOrCreateWallet(ctx, "user_refund_test")
-	_, err = memRepo.RefundWallet(ctx, "user_refund_test", 0, "ref_0", "Zero amount")
+	_, err = memRepo.GrantGoodwillCredit(ctx, "user_refund_test", 0, "gw_0", "Zero amount")
 	if !errors.Is(err, ErrInvalidAmount) {
-		t.Fatalf("expected ErrInvalidAmount for 0 refund, got: %v", err)
+		t.Fatalf("expected ErrInvalidAmount for 0 goodwill credit, got: %v", err)
 	}
-	_, err = memRepo.RefundWallet(ctx, "user_refund_test", -50, "ref_neg", "Negative amount")
+	_, err = memRepo.GrantGoodwillCredit(ctx, "user_refund_test", -50, "gw_neg", "Negative amount")
 	if !errors.Is(err, ErrInvalidAmount) {
-		t.Fatalf("expected ErrInvalidAmount for negative refund, got: %v", err)
+		t.Fatalf("expected ErrInvalidAmount for negative goodwill credit, got: %v", err)
 	}
 
-	tx, err := memRepo.RefundWallet(ctx, "user_refund_test", 500, "ref_valid", "Valid refund")
+	tx, err := memRepo.GrantGoodwillCredit(ctx, "user_refund_test", 500, "gw_valid", "Valid goodwill credit")
 	if err != nil {
-		t.Fatalf("unexpected error on valid refund: %v", err)
+		t.Fatalf("unexpected error on valid goodwill credit: %v", err)
 	}
-	if tx.TransactionType != TxRefund {
-		t.Fatalf("expected TransactionType %s, got: %s", TxRefund, tx.TransactionType)
+	if tx.TransactionType != TxGoodwillCredit {
+		t.Fatalf("expected TransactionType %s, got: %s", TxGoodwillCredit, tx.TransactionType)
 	}
 	if tx.Amount != 500 {
-		t.Fatalf("expected refund amount 500, got: %d", tx.Amount)
+		t.Fatalf("expected goodwill amount 500, got: %d", tx.Amount)
+	}
+
+	// Reversal deducts without pretending to be an AI credit refund
+	revTx, err := memRepo.ReverseWalletCredit(ctx, "user_refund_test", 200, "gw_valid", "rev_valid", "Valid reversal")
+	if err != nil {
+		t.Fatalf("unexpected error on valid reversal: %v", err)
+	}
+	if revTx.TransactionType != TxReversal || revTx.Amount != -200 || revTx.BalanceAfter != 300 {
+		t.Fatalf("unexpected reversal result: %+v", revTx)
 	}
 
 	// 2. PostgreSQL unconfigured safety check
 	pgRepo := NewPostgresRepository(nil)
-	_, err = pgRepo.RefundWallet(ctx, "user_refund_test", 500, "ref_pg", "PG refund without db")
+	_, err = pgRepo.GrantGoodwillCredit(ctx, "user_refund_test", 500, "gw_pg", "PG goodwill without db")
 	if !errors.Is(err, ErrPostgresUnconfigured) {
 		t.Fatalf("expected ErrPostgresUnconfigured on nil db, got: %v", err)
 	}
@@ -382,10 +411,10 @@ func TestSafeArithmeticAndBoundaries(t *testing.T) {
 		t.Fatalf("expected ErrInsufficientBalance on excessive Reserve, got: %v", err)
 	}
 
-	// 3. Refund overflow
-	_, err = repo.RefundWallet(ctx, "user_overflow", 200, "ref_over", "Overflowing refund")
+	// 3. Goodwill credit overflow
+	_, err = repo.GrantGoodwillCredit(ctx, "user_overflow", 200, "gw_over", "Overflowing goodwill credit")
 	if !errors.Is(err, ErrBalanceOverflow) {
-		t.Fatalf("expected ErrBalanceOverflow on Refund, got: %v", err)
+		t.Fatalf("expected ErrBalanceOverflow on GrantGoodwillCredit, got: %v", err)
 	}
 
 	// 4. Adjust positive overflow

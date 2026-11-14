@@ -45,30 +45,21 @@ func (p *PostgresRepository) GetOrCreateWallet(ctx context.Context, userID strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	now := time.Now().UTC()
+	if _, err = tx.ExecContext(ctx, `
+		INSERT INTO wallets (id, user_id, balance, reserved_balance, currency, created_at, updated_at)
+		VALUES ($1, $2, 0, 0, $3, $4, $5)
+		ON CONFLICT (user_id) DO NOTHING
+	`, generateID("wal"), userID, WalletUnitMicroPaise, now, now); err != nil {
+		return nil, fmt.Errorf("ensure wallet row: %w", err)
+	}
+
 	var w Wallet
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, user_id, balance, reserved_balance, currency, created_at, updated_at
+		SELECT id, user_id, balance, reserved_balance, currency, COALESCE(dispute_frozen, FALSE), COALESCE(dispute_reason, ''), created_at, updated_at
 		FROM wallets WHERE user_id = $1 FOR UPDATE
-	`, userID).Scan(&w.ID, &w.UserID, &w.Balance, &w.ReservedBalance, &w.Currency, &w.CreatedAt, &w.UpdatedAt)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		w = Wallet{
-			ID:              generateID("wal"),
-			UserID:          userID,
-			Balance:         0,
-			ReservedBalance: 0,
-			Currency:        "CREDITS",
-			CreatedAt:       time.Now().UTC(),
-			UpdatedAt:       time.Now().UTC(),
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO wallets (id, user_id, balance, reserved_balance, currency, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-		`, w.ID, w.UserID, w.Balance, w.ReservedBalance, w.Currency, w.CreatedAt, w.UpdatedAt)
-		if err != nil {
-			return nil, fmt.Errorf("insert wallet: %w", err)
-		}
-	} else if err != nil {
+	`, userID).Scan(&w.ID, &w.UserID, &w.Balance, &w.ReservedBalance, &w.Currency, &w.DisputeFrozen, &w.DisputeReason, &w.CreatedAt, &w.UpdatedAt)
+	if err != nil {
 		return nil, fmt.Errorf("query wallet: %w", err)
 	}
 
@@ -85,9 +76,9 @@ func (p *PostgresRepository) GetWallet(ctx context.Context, userID string) (*Wal
 
 	var w Wallet
 	err := p.db.QueryRowContext(ctx, `
-		SELECT id, user_id, balance, reserved_balance, currency, created_at, updated_at
+		SELECT id, user_id, balance, reserved_balance, currency, COALESCE(dispute_frozen, FALSE), COALESCE(dispute_reason, ''), created_at, updated_at
 		FROM wallets WHERE user_id = $1
-	`, userID).Scan(&w.ID, &w.UserID, &w.Balance, &w.ReservedBalance, &w.Currency, &w.CreatedAt, &w.UpdatedAt)
+	`, userID).Scan(&w.ID, &w.UserID, &w.Balance, &w.ReservedBalance, &w.Currency, &w.DisputeFrozen, &w.DisputeReason, &w.CreatedAt, &w.UpdatedAt)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrWalletNotFound
@@ -115,15 +106,18 @@ func (p *PostgresRepository) ReserveCredits(ctx context.Context, userID string, 
 	// 1. Lock the wallet row FIRST (per lock order invariant)
 	var w Wallet
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, user_id, balance, reserved_balance, currency, created_at, updated_at
+		SELECT id, user_id, balance, reserved_balance, currency, COALESCE(dispute_frozen, FALSE), COALESCE(dispute_reason, ''), created_at, updated_at
 		FROM wallets WHERE user_id = $1 FOR UPDATE
-	`, userID).Scan(&w.ID, &w.UserID, &w.Balance, &w.ReservedBalance, &w.Currency, &w.CreatedAt, &w.UpdatedAt)
+	`, userID).Scan(&w.ID, &w.UserID, &w.Balance, &w.ReservedBalance, &w.Currency, &w.DisputeFrozen, &w.DisputeReason, &w.CreatedAt, &w.UpdatedAt)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInsufficientBalance
 	}
 	if err != nil {
 		return nil, err
+	}
+	if w.DisputeFrozen {
+		return nil, ErrWalletDisputeFrozen
 	}
 
 	// 2. Check reference idempotency if refID is provided
@@ -242,6 +236,21 @@ func (p *PostgresRepository) ReserveCredits(ctx context.Context, userID string, 
 			return nil, fmt.Errorf("%w: reference %q already exists", ErrDuplicateReferenceConflict, cleanedRef)
 		}
 		return nil, fmt.Errorf("insert reserve transaction: %w", err)
+	}
+
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerWalletReserved,
+		AccountBucket:  "RESERVED_HOLD",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    txRecord.ID,
+		IdempotencyKey: "reserve:" + txRecord.ID,
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, fmt.Errorf("insert reserve ledger entry: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -440,6 +449,21 @@ func (p *PostgresRepository) SettleReservation(ctx context.Context, userID strin
 		return nil, fmt.Errorf("expected 1 reservation row updated, affected %d", rows)
 	}
 
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerUsageConsumed,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         -collected,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "capture:" + reserveTxID,
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, fmt.Errorf("insert capture ledger entry: %w", err)
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -579,6 +603,21 @@ func (p *PostgresRepository) ReleaseReservation(ctx context.Context, userID stri
 		return nil, fmt.Errorf("expected 1 reservation row updated, affected %d", rows)
 	}
 
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerReservationReleased,
+		AccountBucket:  "RESERVED_HOLD",
+		Amount:         -reservedAmt,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "release:" + reserveTxID,
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, fmt.Errorf("insert release ledger entry: %w", err)
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -668,31 +707,46 @@ func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amo
 		}
 	}
 
+	now := time.Now().UTC()
+	if _, err = tx.ExecContext(ctx, `
+		INSERT INTO wallets (id, user_id, balance, reserved_balance, currency, created_at, updated_at)
+		VALUES ($1, $2, 0, 0, $3, $4, $5)
+		ON CONFLICT (user_id) DO NOTHING
+	`, generateID("wal"), userID, WalletUnitMicroPaise, now, now); err != nil {
+		return nil, err
+	}
+
 	var w Wallet
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, balance, reserved_balance FROM wallets WHERE user_id = $1 FOR UPDATE
 	`, userID).Scan(&w.ID, &w.Balance, &w.ReservedBalance)
-
-	now := time.Now().UTC()
-	if errors.Is(err, sql.ErrNoRows) {
-		w = Wallet{
-			ID:              generateID("wal"),
-			UserID:          userID,
-			Balance:         0,
-			ReservedBalance: 0,
-			Currency:        "CREDITS",
-			CreatedAt:       now,
-			UpdatedAt:       now,
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO wallets (id, user_id, balance, reserved_balance, currency, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-		`, w.ID, w.UserID, w.Balance, w.ReservedBalance, w.Currency, w.CreatedAt, w.UpdatedAt)
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
+	if err != nil {
 		return nil, err
+	}
+
+	// Re-check idempotency after acquiring wallet row lock to eliminate missing-row race on fresh users
+	if cleanedRef != "" {
+		var prevTx WalletTransaction
+		var prevMetaJSON []byte
+		qErr := tx.QueryRowContext(ctx, `
+			SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+			FROM wallet_transactions
+			WHERE reference_id = $1 AND transaction_type = 'TOPUP'
+			FOR UPDATE
+		`, cleanedRef).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevMetaJSON, &prevTx.CreatedAt)
+		if qErr == nil {
+			if prevTx.UserID == userID && prevTx.Amount == amount {
+				if len(prevMetaJSON) > 0 {
+					_ = json.Unmarshal(prevMetaJSON, &prevTx.Metadata)
+				}
+				_ = tx.Rollback()
+				return &prevTx, nil
+			}
+			return nil, fmt.Errorf("%w: reference %q already processed for user %q with amount %d",
+				ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+		} else if !errors.Is(qErr, sql.ErrNoRows) {
+			return nil, qErr
+		}
 	}
 
 	if w.Balance > math.MaxInt64-amount {
@@ -751,6 +805,22 @@ func (p *PostgresRepository) TopUpWallet(ctx context.Context, userID string, amo
 					ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
 			}
 		}
+		return nil, err
+	}
+
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerWalletCredited,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "wallet_credit:" + topTx.ID,
+		Metadata:       metadata,
+		CreatedAt:      now,
+	}); err != nil {
 		return nil, err
 	}
 
@@ -860,7 +930,7 @@ func isAttemptUniqueViolation(err error) bool {
 		strings.Contains(msg, "provider_attempts")
 }
 
-func (p *PostgresRepository) RefundWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
+func (p *PostgresRepository) GrantGoodwillCredit(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
 	if p.db == nil {
 		return nil, ErrPostgresUnconfigured
 	}
@@ -873,6 +943,30 @@ func (p *PostgresRepository) RefundWallet(ctx context.Context, userID string, am
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	cleanedRef := strings.TrimSpace(refID)
+	if cleanedRef != "" {
+		var prevTx WalletTransaction
+		var prevMetaJSON []byte
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+			FROM wallet_transactions
+			WHERE reference_id = $1 AND transaction_type = 'GOODWILL_CREDIT'
+			FOR UPDATE
+		`, cleanedRef).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevMetaJSON, &prevTx.CreatedAt)
+		if err == nil {
+			if prevTx.UserID == userID && prevTx.Amount == amount {
+				if len(prevMetaJSON) > 0 {
+					_ = json.Unmarshal(prevMetaJSON, &prevTx.Metadata)
+				}
+				_ = tx.Rollback()
+				return &prevTx, nil
+			}
+			return nil, fmt.Errorf("%w: goodwill reference %q already used for user %q with amount %d", ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 
 	var w Wallet
 	err = tx.QueryRowContext(ctx, `
@@ -899,31 +993,153 @@ func (p *PostgresRepository) RefundWallet(ctx context.Context, userID string, am
 		return nil, err
 	}
 
-	refTx := WalletTransaction{
-		ID:              generateID("tx_ref"),
+	meta := map[string]any{"kind": "goodwill_credit", "notPaymentRefund": true}
+	metaJSON, _ := json.Marshal(meta)
+	gwTx := WalletTransaction{
+		ID:              generateID("tx_gw"),
 		UserID:          userID,
 		WalletID:        w.ID,
-		TransactionType: TxRefund,
+		TransactionType: TxGoodwillCredit,
 		Amount:          amount,
 		BalanceAfter:    w.Balance,
 		ReservedAfter:   w.ReservedBalance,
 		ReferenceID:     refID,
 		Description:     desc,
+		Metadata:        meta,
 		CreatedAt:       now,
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO wallet_transactions (id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-	`, refTx.ID, refTx.UserID, refTx.WalletID, string(refTx.TransactionType), refTx.Amount, refTx.BalanceAfter, refTx.ReservedAfter, refTx.ReferenceID, refTx.Description, refTx.CreatedAt)
+		INSERT INTO wallet_transactions (id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	`, gwTx.ID, gwTx.UserID, gwTx.WalletID, string(gwTx.TransactionType), gwTx.Amount, gwTx.BalanceAfter, gwTx.ReservedAfter, gwTx.ReferenceID, gwTx.Description, metaJSON, gwTx.CreatedAt)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerGoodwillCredit,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "goodwill:" + gwTx.ID,
+		Metadata:       meta,
+		CreatedAt:      now,
+	}); err != nil {
 		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &refTx, nil
+	return &gwTx, nil
+}
+
+func (p *PostgresRepository) ReverseWalletCredit(ctx context.Context, userID string, amount int64, targetRefID, refID, desc string) (*WalletTransaction, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	if amount <= 0 {
+		return nil, ErrInvalidAmount
+	}
+
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	cleanedRef := strings.TrimSpace(refID)
+	if cleanedRef != "" {
+		var prevTx WalletTransaction
+		var prevMetaJSON []byte
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
+			FROM wallet_transactions
+			WHERE reference_id = $1 AND transaction_type = 'REVERSAL'
+			FOR UPDATE
+		`, cleanedRef).Scan(&prevTx.ID, &prevTx.UserID, &prevTx.WalletID, &prevTx.TransactionType, &prevTx.Amount, &prevTx.BalanceAfter, &prevTx.ReservedAfter, &prevTx.ReferenceID, &prevTx.Description, &prevMetaJSON, &prevTx.CreatedAt)
+		if err == nil {
+			if prevTx.UserID == userID && prevTx.Amount == -amount {
+				if len(prevMetaJSON) > 0 {
+					_ = json.Unmarshal(prevMetaJSON, &prevTx.Metadata)
+				}
+				_ = tx.Rollback()
+				return &prevTx, nil
+			}
+			return nil, fmt.Errorf("%w: reversal reference %q already used for user %q with amount %d", ErrDuplicateReferenceConflict, cleanedRef, prevTx.UserID, prevTx.Amount)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+
+	var w Wallet
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, balance, reserved_balance FROM wallets WHERE user_id = $1 FOR UPDATE
+	`, userID).Scan(&w.ID, &w.Balance, &w.ReservedBalance)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrWalletNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if (w.Balance - w.ReservedBalance) < amount {
+		return nil, ErrInsufficientBalance
+	}
+
+	now := time.Now().UTC()
+	w.Balance -= amount
+	if _, err := tx.ExecContext(ctx, `UPDATE wallets SET balance = $1, updated_at = $2 WHERE id = $3`, w.Balance, now, w.ID); err != nil {
+		return nil, err
+	}
+
+	meta := map[string]any{"targetReferenceId": targetRefID}
+	metaJSON, _ := json.Marshal(meta)
+	revTx := WalletTransaction{
+		ID:              generateID("tx_rev"),
+		UserID:          userID,
+		WalletID:        w.ID,
+		TransactionType: TxReversal,
+		Amount:          -amount,
+		BalanceAfter:    w.Balance,
+		ReservedAfter:   w.ReservedBalance,
+		ReferenceID:     refID,
+		Description:     desc,
+		Metadata:        meta,
+		CreatedAt:       now,
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO wallet_transactions (id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	`, revTx.ID, revTx.UserID, revTx.WalletID, string(revTx.TransactionType), revTx.Amount, revTx.BalanceAfter, revTx.ReservedAfter, revTx.ReferenceID, revTx.Description, metaJSON, revTx.CreatedAt); err != nil {
+		return nil, err
+	}
+
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerWalletReversal,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         -amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "reversal:" + revTx.ID,
+		Metadata:       meta,
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &revTx, nil
 }
 
 func (p *PostgresRepository) AdjustWallet(ctx context.Context, userID string, amount int64, refID, desc string) (*WalletTransaction, error) {
@@ -991,6 +1207,21 @@ func (p *PostgresRepository) AdjustWallet(ctx context.Context, userID string, am
 		return nil, err
 	}
 
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         userID,
+		WalletID:       w.ID,
+		EventType:      LedgerAdminAdjustment,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         amount,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    refID,
+		IdempotencyKey: "adjust:" + adjTx.ID,
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -1006,7 +1237,7 @@ func (p *PostgresRepository) ListTransactions(ctx context.Context, userID string
 	}
 
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, created_at
+		SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
 		FROM wallet_transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2
 	`, userID, limit)
 	if err != nil {
@@ -1018,10 +1249,14 @@ func (p *PostgresRepository) ListTransactions(ctx context.Context, userID string
 	for rows.Next() {
 		var t WalletTransaction
 		var tType string
-		if err := rows.Scan(&t.ID, &t.UserID, &t.WalletID, &tType, &t.Amount, &t.BalanceAfter, &t.ReservedAfter, &t.ReferenceID, &t.Description, &t.CreatedAt); err != nil {
+		var metaJSON []byte
+		if err := rows.Scan(&t.ID, &t.UserID, &t.WalletID, &tType, &t.Amount, &t.BalanceAfter, &t.ReservedAfter, &t.ReferenceID, &t.Description, &metaJSON, &t.CreatedAt); err != nil {
 			return nil, err
 		}
 		t.TransactionType = TransactionType(tType)
+		if len(metaJSON) > 0 {
+			_ = json.Unmarshal(metaJSON, &t.Metadata)
+		}
 		txs = append(txs, t)
 	}
 	return txs, rows.Err()
@@ -1034,10 +1269,11 @@ func (p *PostgresRepository) GetTransaction(ctx context.Context, txID string) (*
 
 	var t WalletTransaction
 	var tType string
+	var metaJSON []byte
 	err := p.db.QueryRowContext(ctx, `
-		SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, created_at
+		SELECT id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at
 		FROM wallet_transactions WHERE id = $1
-	`, txID).Scan(&t.ID, &t.UserID, &t.WalletID, &tType, &t.Amount, &t.BalanceAfter, &t.ReservedAfter, &t.ReferenceID, &t.Description, &t.CreatedAt)
+	`, txID).Scan(&t.ID, &t.UserID, &t.WalletID, &tType, &t.Amount, &t.BalanceAfter, &t.ReservedAfter, &t.ReferenceID, &t.Description, &metaJSON, &t.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrWalletNotFound
 	}
@@ -1045,6 +1281,9 @@ func (p *PostgresRepository) GetTransaction(ctx context.Context, txID string) (*
 		return nil, err
 	}
 	t.TransactionType = TransactionType(tType)
+	if len(metaJSON) > 0 {
+		_ = json.Unmarshal(metaJSON, &t.Metadata)
+	}
 	return &t, nil
 }
 
@@ -1069,9 +1308,17 @@ func (p *PostgresRepository) CreatePayment(ctx context.Context, payment Payment)
 
 	metaJSON, _ := json.Marshal(payment.Metadata)
 	_, err := p.db.ExecContext(ctx, `
-		INSERT INTO payments (id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, signature, metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-	`, payment.ID, payment.UserID, payment.Gateway, payment.ProviderOrderID, payment.ProviderPaymentID, payment.AmountMinor, payment.Currency, payment.CreditsGranted, string(payment.Status), payment.Signature, metaJSON, payment.CreatedAt, payment.UpdatedAt)
+		INSERT INTO payments (
+			id, user_id, quote_id, gateway, payment_method, fee_bearer_mode, provider_order_id, provider_payment_id,
+			amount_minor, ai_allocation_paise, pg_fee_paise, pg_tax_paise, fx_cost_paise, koda_service_fee_paise,
+			absorbed_fee_paise, currency, credits_granted, fee_rule_version, fx_snapshot_id, status, signature, metadata, created_at, updated_at
+		)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, NULLIF($8, ''), $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NULLIF($19, ''), $20, $21, $22, $23, $24)
+	`, payment.ID, payment.UserID, payment.QuoteID, payment.Gateway, payment.PaymentMethod, payment.FeeBearerMode,
+		payment.ProviderOrderID, payment.ProviderPaymentID, payment.AmountMinor, payment.AIAllocationPaise,
+		payment.PGFeePaise, payment.PGFeeTaxPaise, payment.FXConversionCostPaise, payment.KodaServiceFeePaise,
+		payment.AbsorbedFeePaise, payment.Currency, payment.CreditsGranted, payment.FeeRuleVersion, payment.FXSnapshotID,
+		string(payment.Status), payment.Signature, metaJSON, payment.CreatedAt, payment.UpdatedAt)
 	if err != nil {
 		if isProviderOrderUniqueViolation(err) {
 			return nil, ErrDuplicatePayment
@@ -1084,24 +1331,39 @@ func (p *PostgresRepository) CreatePayment(ctx context.Context, payment Payment)
 	return &payment, nil
 }
 
+const paymentSelectColumns = `id, user_id, COALESCE(quote_id,''), gateway, COALESCE(payment_method,''), COALESCE(fee_bearer_mode,''), provider_order_id, COALESCE(provider_payment_id,''), amount_minor, COALESCE(ai_allocation_paise,0), COALESCE(pg_fee_paise,0), COALESCE(pg_tax_paise,0), COALESCE(fx_cost_paise,0), COALESCE(koda_service_fee_paise,0), COALESCE(absorbed_fee_paise,0), currency, credits_granted, COALESCE(fee_rule_version,''), COALESCE(fx_snapshot_id,''), status, created_at, updated_at`
+
+func scanPaymentRow(scanner interface{ Scan(dest ...any) error }) (Payment, error) {
+	var pay Payment
+	var status string
+	err := scanner.Scan(
+		&pay.ID, &pay.UserID, &pay.QuoteID, &pay.Gateway, &pay.PaymentMethod, &pay.FeeBearerMode,
+		&pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.AIAllocationPaise,
+		&pay.PGFeePaise, &pay.PGFeeTaxPaise, &pay.FXConversionCostPaise, &pay.KodaServiceFeePaise,
+		&pay.AbsorbedFeePaise, &pay.Currency, &pay.CreditsGranted, &pay.FeeRuleVersion, &pay.FXSnapshotID,
+		&status, &pay.CreatedAt, &pay.UpdatedAt,
+	)
+	if err == nil {
+		pay.Status = PaymentStatus(status)
+	}
+	return pay, err
+}
+
 func (p *PostgresRepository) GetPaymentByProviderPaymentID(ctx context.Context, paymentID string) (*Payment, error) {
 	if p.db == nil {
 		return nil, ErrPostgresUnconfigured
 	}
 
-	var pay Payment
-	var status string
-	err := p.db.QueryRowContext(ctx, `
-		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
+	pay, err := scanPaymentRow(p.db.QueryRowContext(ctx, `
+		SELECT `+paymentSelectColumns+`
 		FROM payments WHERE provider_payment_id = $1
-	`, paymentID).Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &status, &pay.CreatedAt, &pay.UpdatedAt)
+	`, paymentID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrPaymentNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	pay.Status = PaymentStatus(status)
 	return &pay, nil
 }
 
@@ -1111,7 +1373,7 @@ func (p *PostgresRepository) GetPaymentByOrderID(ctx context.Context, orderID st
 	}
 
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
+		SELECT `+paymentSelectColumns+`
 		FROM payments
 		WHERE id = $1 OR provider_order_id = $1
 		LIMIT 2
@@ -1123,12 +1385,10 @@ func (p *PostgresRepository) GetPaymentByOrderID(ctx context.Context, orderID st
 
 	var matches []Payment
 	for rows.Next() {
-		var pay Payment
-		var status string
-		if err := rows.Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &status, &pay.CreatedAt, &pay.UpdatedAt); err != nil {
+		pay, err := scanPaymentRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		pay.Status = PaymentStatus(status)
 		matches = append(matches, pay)
 	}
 	if err := rows.Err(); err != nil {
@@ -1156,7 +1416,7 @@ func (p *PostgresRepository) ClaimPaymentOrderForSettlement(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
+		SELECT `+paymentSelectColumns+`
 		FROM payments
 		WHERE id = $1 OR provider_order_id = $1
 		FOR UPDATE
@@ -1168,12 +1428,10 @@ func (p *PostgresRepository) ClaimPaymentOrderForSettlement(ctx context.Context,
 
 	var matches []Payment
 	for rows.Next() {
-		var pay Payment
-		var st string
-		if err := rows.Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &st, &pay.CreatedAt, &pay.UpdatedAt); err != nil {
+		pay, err := scanPaymentRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		pay.Status = PaymentStatus(st)
 		matches = append(matches, pay)
 	}
 	if err := rows.Err(); err != nil {
@@ -1244,7 +1502,7 @@ func (p *PostgresRepository) UpdatePaymentStatus(ctx context.Context, orderID, p
 	defer func() { _ = tx.Rollback() }()
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, user_id, gateway, provider_order_id, provider_payment_id, amount_minor, currency, credits_granted, status, created_at, updated_at
+		SELECT `+paymentSelectColumns+`
 		FROM payments
 		WHERE id = $1 OR provider_order_id = $1
 		FOR UPDATE
@@ -1256,12 +1514,10 @@ func (p *PostgresRepository) UpdatePaymentStatus(ctx context.Context, orderID, p
 
 	var matches []Payment
 	for rows.Next() {
-		var pay Payment
-		var st string
-		if err := rows.Scan(&pay.ID, &pay.UserID, &pay.Gateway, &pay.ProviderOrderID, &pay.ProviderPaymentID, &pay.AmountMinor, &pay.Currency, &pay.CreditsGranted, &st, &pay.CreatedAt, &pay.UpdatedAt); err != nil {
+		pay, err := scanPaymentRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		pay.Status = PaymentStatus(st)
 		matches = append(matches, pay)
 	}
 	if err := rows.Err(); err != nil {
@@ -1326,10 +1582,16 @@ func (p *PostgresRepository) RecordAIUsage(ctx context.Context, usage AIUsage) e
 	}
 
 	_, err := p.db.ExecContext(ctx, `
-		INSERT INTO ai_usage (id, user_id, provider, model, request_id, input_tokens, output_tokens, total_tokens, credits_charged, pricing_version, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO ai_usage (
+			id, user_id, provider, model, request_id, input_tokens, output_tokens, total_tokens,
+			provider_cost_nano_usd, usage_cost_micro_paise, koda_markup_micro_paise, fx_snapshot_id,
+			credits_charged, pricing_version, usage_estimated, created_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16)
 		ON CONFLICT (id) DO NOTHING
-	`, usage.ID, usage.UserID, usage.Provider, usage.Model, usage.RequestID, usage.InputTokens, usage.OutputTokens, usage.TotalTokens, usage.CreditsCharged, usage.PricingVersion, usage.CreatedAt)
+	`, usage.ID, usage.UserID, usage.Provider, usage.Model, usage.RequestID, usage.InputTokens, usage.OutputTokens, usage.TotalTokens,
+		usage.ProviderCostNanoUSD, usage.UsageCostMicroPaise, 0, usage.FXSnapshotID,
+		usage.CreditsCharged, usage.PricingVersion, usage.UsageEstimated, usage.CreatedAt)
 	return err
 }
 
@@ -1342,7 +1604,9 @@ func (p *PostgresRepository) ListAIUsage(ctx context.Context, userID string, lim
 	}
 
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, user_id, provider, model, request_id, input_tokens, output_tokens, total_tokens, credits_charged, pricing_version, created_at
+		SELECT id, user_id, provider, model, request_id, input_tokens, output_tokens, total_tokens,
+		       COALESCE(provider_cost_nano_usd,0), COALESCE(usage_cost_micro_paise,0), COALESCE(koda_markup_micro_paise,0),
+		       COALESCE(fx_snapshot_id,''), credits_charged, pricing_version, COALESCE(usage_estimated,FALSE), created_at
 		FROM ai_usage WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2
 	`, userID, limit)
 	if err != nil {
@@ -1353,7 +1617,9 @@ func (p *PostgresRepository) ListAIUsage(ctx context.Context, userID string, lim
 	var items []AIUsage
 	for rows.Next() {
 		var u AIUsage
-		if err := rows.Scan(&u.ID, &u.UserID, &u.Provider, &u.Model, &u.RequestID, &u.InputTokens, &u.OutputTokens, &u.TotalTokens, &u.CreditsCharged, &u.PricingVersion, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.UserID, &u.Provider, &u.Model, &u.RequestID, &u.InputTokens, &u.OutputTokens, &u.TotalTokens,
+			&u.ProviderCostNanoUSD, &u.UsageCostMicroPaise, &u.KodaMarkupMicroPaise, &u.FXSnapshotID,
+			&u.CreditsCharged, &u.PricingVersion, &u.UsageEstimated, &u.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, u)
@@ -1391,8 +1657,7 @@ func (p *PostgresRepository) GetWalletSummary(ctx context.Context, userID string
 	}, nil
 }
 
-
-func scanProviderAttemptRow(scanner interface { Scan(dest ...any) error }) (*ProviderAttempt, error) {
+func scanProviderAttemptRow(scanner interface{ Scan(dest ...any) error }) (*ProviderAttempt, error) {
 	var att ProviderAttempt
 	var statusStr string
 	var resID, provAttemptID, settTxID, errNote, recStatus, recNote sql.NullString
@@ -1814,4 +2079,620 @@ func (p *PostgresRepository) ListAttempts(ctx context.Context, userID string, li
 		items = append(items, *att)
 	}
 	return items, rows.Err()
+}
+
+func (p *PostgresRepository) insertLedgerTx(ctx context.Context, tx *sql.Tx, entry LedgerEntry) error {
+	if entry.ID == "" {
+		entry.ID = generateID("led")
+	}
+	if entry.CreatedAt.IsZero() {
+		entry.CreatedAt = time.Now().UTC()
+	}
+	metaJSON, _ := json.Marshal(entry.Metadata)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO financial_ledger_entries (
+			id, user_id, wallet_id, payment_id, order_id, quote_id, attempt_id,
+			event_type, account_bucket, amount, unit, currency, reference_id,
+			idempotency_key, pricing_version, fx_snapshot_id, metadata, created_at
+		)
+		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, ''), $15, $16, $17, $18)
+		ON CONFLICT DO NOTHING
+	`, entry.ID, entry.UserID, entry.WalletID, entry.PaymentID, entry.OrderID, entry.QuoteID, entry.AttemptID,
+		string(entry.EventType), entry.AccountBucket, entry.Amount, entry.Unit, entry.Currency, entry.ReferenceID,
+		entry.IdempotencyKey, entry.PricingVersion, entry.FXSnapshotID, metaJSON, entry.CreatedAt)
+	return err
+}
+
+func scanFXSnapshotRow(scanner interface{ Scan(dest ...any) error }) (FXSnapshot, error) {
+	var snap FXSnapshot
+	var exp sql.NullTime
+	err := scanner.Scan(
+		&snap.ID, &snap.Version, &snap.SourceCurrency, &snap.DestinationCurrency, &snap.BaseRateMicroPaisePerUSD,
+		&snap.SpreadBps, &snap.EffectiveRateMicroPaiseUSD, &snap.RateSource, &snap.IsLiveQuote,
+		&snap.IsEnvOverride, &snap.Active, &snap.RoundingMethod, &snap.ObservedAt, &snap.EffectiveAt, &exp,
+	)
+	if err == nil && exp.Valid {
+		t := exp.Time.UTC()
+		snap.ExpiresAt = &t
+	}
+	return snap, err
+}
+
+func (p *PostgresRepository) SaveFXSnapshot(ctx context.Context, snap *FXSnapshot) error {
+	if p.db == nil {
+		return ErrPostgresUnconfigured
+	}
+	if snap == nil || strings.TrimSpace(snap.ID) == "" || snap.BaseRateMicroPaisePerUSD <= 0 || snap.EffectiveRateMicroPaiseUSD <= 0 || snap.SpreadBps < 0 || strings.TrimSpace(snap.RateSource) == "" {
+		return ErrInvalidFXSnapshot
+	}
+	eff := snap.EffectiveAt
+	if eff.IsZero() {
+		eff = snap.ObservedAt
+	}
+	if eff.IsZero() {
+		eff = time.Now().UTC()
+	}
+	obs := snap.ObservedAt
+	if obs.IsZero() {
+		obs = eff
+	}
+	ver := strings.TrimSpace(snap.Version)
+	if ver == "" {
+		ver = "fx-" + obs.UTC().Format("20060102T150405Z")
+	}
+	var exp sql.NullTime
+	if snap.ExpiresAt != nil && !snap.ExpiresAt.IsZero() {
+		exp = sql.NullTime{Time: snap.ExpiresAt.UTC(), Valid: true}
+	}
+	_, err := p.db.ExecContext(ctx, `
+		INSERT INTO fx_snapshots (
+			id, snapshot_version, source_currency, destination_currency, base_rate_micro_paise_per_usd,
+			spread_bps, effective_rate_micro_paise_usd, rate_source, is_live_quote,
+			is_env_override, active, rounding_method, observed_at, effective_at, expires_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		ON CONFLICT (id) DO NOTHING
+	`, snap.ID, ver, snap.SourceCurrency, snap.DestinationCurrency, snap.BaseRateMicroPaisePerUSD,
+		snap.SpreadBps, snap.EffectiveRateMicroPaiseUSD, snap.RateSource, snap.IsLiveQuote,
+		snap.IsEnvOverride, snap.Active, snap.RoundingMethod, obs.UTC(), eff.UTC(), exp)
+	return err
+}
+
+func (p *PostgresRepository) GetFXSnapshot(ctx context.Context, id string) (*FXSnapshot, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	snap, err := scanFXSnapshotRow(p.db.QueryRowContext(ctx, `
+		SELECT id, COALESCE(snapshot_version,''), source_currency, destination_currency, base_rate_micro_paise_per_usd,
+		       spread_bps, effective_rate_micro_paise_usd, rate_source, is_live_quote,
+		       COALESCE(is_env_override, FALSE), COALESCE(active, TRUE), rounding_method, observed_at,
+		       COALESCE(effective_at, observed_at), expires_at
+		FROM fx_snapshots WHERE id = $1
+	`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrInvalidFXSnapshot
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &snap, nil
+}
+
+func (p *PostgresRepository) ListFXSnapshots(ctx context.Context, limit int) ([]FXSnapshot, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := p.db.QueryContext(ctx, `
+		SELECT id, COALESCE(snapshot_version,''), source_currency, destination_currency, base_rate_micro_paise_per_usd,
+		       spread_bps, effective_rate_micro_paise_usd, rate_source, is_live_quote,
+		       COALESCE(is_env_override, FALSE), COALESCE(active, TRUE), rounding_method, observed_at,
+		       COALESCE(effective_at, observed_at), expires_at
+		FROM fx_snapshots
+		ORDER BY COALESCE(effective_at, observed_at) DESC, observed_at DESC, id DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []FXSnapshot
+	for rows.Next() {
+		snap, err := scanFXSnapshotRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, snap)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresRepository) GetActiveFXSnapshot(ctx context.Context, now time.Time) (*FXSnapshot, error) {
+	snaps, err := p.ListFXSnapshots(ctx, 100)
+	if err != nil {
+		return nil, err
+	}
+	return SelectLatestValidFXSnapshot(snaps, now, DefaultMaxFXAge)
+}
+
+func (p *PostgresRepository) SaveCheckoutQuote(ctx context.Context, quote *CheckoutQuote) error {
+	if p.db == nil {
+		return ErrPostgresUnconfigured
+	}
+	if quote == nil || strings.TrimSpace(quote.ID) == "" {
+		return ErrQuoteNotFound
+	}
+	if quote.FXSnapshot != nil {
+		if err := p.SaveFXSnapshot(ctx, quote.FXSnapshot); err != nil {
+			return err
+		}
+	}
+	_, err := p.db.ExecContext(ctx, `
+		INSERT INTO checkout_quotes (
+			id, user_id, provider, payment_method, fee_bearer_mode, package_id,
+			requested_amount_paise, ai_allocation_paise, ai_allocation_micro_paise,
+			pg_fee_paise, pg_fee_tax_paise, fx_conversion_cost_paise, koda_service_fee_paise,
+			absorbed_fee_paise, total_payable_paise, currency, fee_rule_version,
+			fx_snapshot_id, calculation_version, disclosed_label, is_test_schedule,
+			available, unavailable_reason, consumed_order_id, created_at, expires_at
+		)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULLIF($18,''),$19,$20,$21,$22,$23,$24,$25,$26)
+	`, quote.ID, quote.UserID, quote.Provider, quote.PaymentMethod, string(quote.FeeBearerMode), quote.PackageID,
+		quote.RequestedAmountPaise, quote.AIAllocationPaise, quote.AIAllocationMicroPaise,
+		quote.PGFeePaise, quote.PGFeeTaxPaise, quote.FXConversionCostPaise, quote.KodaServiceFeePaise,
+		quote.AbsorbedFeePaise, quote.TotalPayablePaise, quote.Currency, quote.FeeRuleVersion,
+		quote.FXSnapshotID, quote.CalculationVersion, quote.DisclosedLabel, quote.IsTestSchedule,
+		quote.Available, quote.UnavailableReason, quote.ConsumedOrderID, quote.CreatedAt, quote.ExpiresAt)
+	return err
+}
+
+func (p *PostgresRepository) GetCheckoutQuote(ctx context.Context, quoteID string) (*CheckoutQuote, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	var q CheckoutQuote
+	var mode string
+	var fxID sql.NullString
+	err := p.db.QueryRowContext(ctx, `
+		SELECT id, user_id, provider, payment_method, fee_bearer_mode, package_id,
+		       requested_amount_paise, ai_allocation_paise, ai_allocation_micro_paise,
+		       pg_fee_paise, pg_fee_tax_paise, fx_conversion_cost_paise, koda_service_fee_paise,
+		       absorbed_fee_paise, total_payable_paise, currency, fee_rule_version,
+		       fx_snapshot_id, calculation_version, disclosed_label, is_test_schedule,
+		       available, unavailable_reason, consumed_order_id, created_at, expires_at
+		FROM checkout_quotes WHERE id = $1
+	`, quoteID).Scan(
+		&q.ID, &q.UserID, &q.Provider, &q.PaymentMethod, &mode, &q.PackageID,
+		&q.RequestedAmountPaise, &q.AIAllocationPaise, &q.AIAllocationMicroPaise,
+		&q.PGFeePaise, &q.PGFeeTaxPaise, &q.FXConversionCostPaise, &q.KodaServiceFeePaise,
+		&q.AbsorbedFeePaise, &q.TotalPayablePaise, &q.Currency, &q.FeeRuleVersion,
+		&fxID, &q.CalculationVersion, &q.DisclosedLabel, &q.IsTestSchedule,
+		&q.Available, &q.UnavailableReason, &q.ConsumedOrderID, &q.CreatedAt, &q.ExpiresAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrQuoteNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	q.FeeBearerMode = FeeBearerMode(mode)
+	if fxID.Valid && fxID.String != "" {
+		q.FXSnapshotID = fxID.String
+		if snap, sErr := p.GetFXSnapshot(ctx, fxID.String); sErr == nil {
+			q.FXSnapshot = snap
+		}
+	}
+	return &q, nil
+}
+
+func (p *PostgresRepository) ConsumeCheckoutQuote(ctx context.Context, quoteID, orderID string) error {
+	if p.db == nil {
+		return ErrPostgresUnconfigured
+	}
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var available bool
+	var consumedOrder string
+	var expiresAt time.Time
+	err = tx.QueryRowContext(ctx, `
+		SELECT available, consumed_order_id, expires_at FROM checkout_quotes WHERE id = $1 FOR UPDATE
+	`, quoteID).Scan(&available, &consumedOrder, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrQuoteNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !available {
+		return ErrQuoteUnavailable
+	}
+	if !time.Now().UTC().Before(expiresAt.UTC()) {
+		return ErrQuoteExpired
+	}
+	if consumedOrder != "" {
+		return ErrQuoteAlreadyConsumed
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE checkout_quotes SET consumed_order_id = $1 WHERE id = $2`, orderID, quoteID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (p *PostgresRepository) AppendLedgerEntries(ctx context.Context, entries []LedgerEntry) error {
+	if p.db == nil {
+		return ErrPostgresUnconfigured
+	}
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, e := range entries {
+		if err := p.insertLedgerTx(ctx, tx, e); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (p *PostgresRepository) ListLedgerEntries(ctx context.Context, userID string, limit int) ([]LedgerEntry, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := p.db.QueryContext(ctx, `
+		SELECT id, user_id, COALESCE(wallet_id,''), payment_id, order_id, quote_id, attempt_id,
+		       event_type, account_bucket, amount, unit, currency, reference_id,
+		       COALESCE(idempotency_key,''), pricing_version, fx_snapshot_id, metadata, created_at
+		FROM financial_ledger_entries
+		WHERE ($1 = '' OR user_id = $1)
+		ORDER BY created_at DESC
+		LIMIT $2
+	`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []LedgerEntry
+	for rows.Next() {
+		var e LedgerEntry
+		var evType string
+		var metaJSON []byte
+		if err := rows.Scan(&e.ID, &e.UserID, &e.WalletID, &e.PaymentID, &e.OrderID, &e.QuoteID, &e.AttemptID,
+			&evType, &e.AccountBucket, &e.Amount, &e.Unit, &e.Currency, &e.ReferenceID,
+			&e.IdempotencyKey, &e.PricingVersion, &e.FXSnapshotID, &metaJSON, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		e.EventType = LedgerEventType(evType)
+		if len(metaJSON) > 0 {
+			_ = json.Unmarshal(metaJSON, &e.Metadata)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresRepository) RecordPaymentRefund(ctx context.Context, orderID, refundRefID string, refundPaise int64, reason string) (*Payment, *WalletTransaction, error) {
+	if p.db == nil {
+		return nil, nil, ErrPostgresUnconfigured
+	}
+	if refundPaise <= 0 {
+		return nil, nil, ErrInvalidAmount
+	}
+	cleanRef := strings.TrimSpace(refundRefID)
+	if cleanRef == "" {
+		return nil, nil, errors.New("refundRefID is required")
+	}
+
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var existingPaymentID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(payment_id,'') FROM financial_ledger_entries WHERE idempotency_key = $1 LIMIT 1
+	`, "pay_refund:"+cleanRef).Scan(&existingPaymentID); err == nil {
+		targetOrderID := existingPaymentID
+		if targetOrderID == "" {
+			targetOrderID = orderID
+		}
+		pay, pErr := p.GetPaymentByOrderID(ctx, targetOrderID)
+		return pay, nil, pErr
+	}
+
+	pay, err := scanPaymentRow(tx.QueryRowContext(ctx, `
+		SELECT `+paymentSelectColumns+`
+		FROM payments WHERE id = $1 OR provider_order_id = $1 FOR UPDATE
+	`, orderID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrPaymentNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	normCurr := NormalizePaymentStatus(pay.Status)
+	if normCurr != PaymentStatusSucceeded && normCurr != PaymentStatusDisputed {
+		return nil, nil, ErrInvalidPaymentTransition
+	}
+	if refundPaise > pay.AmountMinor {
+		return nil, nil, ErrInvalidAmount
+	}
+
+	var w Wallet
+	if err := tx.QueryRowContext(ctx, `SELECT id, balance, reserved_balance FROM wallets WHERE user_id = $1 FOR UPDATE`, pay.UserID).Scan(&w.ID, &w.Balance, &w.ReservedBalance); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, ErrWalletNotFound
+		}
+		return nil, nil, err
+	}
+
+	refundMicro, err := PaiseToMicroPaise(refundPaise)
+	if err != nil {
+		return nil, nil, err
+	}
+	if refundMicro > pay.CreditsGranted && pay.CreditsGranted > 0 {
+		refundMicro = pay.CreditsGranted
+	}
+	avail := w.Balance - w.ReservedBalance
+	if avail < 0 {
+		avail = 0
+	}
+	clawback := refundMicro
+	var shortfall int64
+	if clawback > avail {
+		clawback = avail
+		shortfall = refundMicro - clawback
+	}
+
+	now := time.Now().UTC()
+	w.Balance -= clawback
+	if shortfall > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE wallets SET balance = $1, dispute_frozen = TRUE, dispute_reason = $2, updated_at = $3 WHERE id = $4
+		`, w.Balance, fmt.Sprintf("Refund shortfall %s micro-paise on order %s: %s", FormatMicroPaiseINR(shortfall), pay.ID, reason), now, w.ID); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE wallets SET balance = $1, updated_at = $2 WHERE id = $3`, w.Balance, now, w.ID); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	var rfdTx *WalletTransaction
+	if clawback > 0 {
+		metaMap := map[string]any{"orderId": pay.ID, "refundPaise": refundPaise, "shortfallMicro": shortfall, "accountingReversal": true}
+		metaJSON, _ := json.Marshal(metaMap)
+		tRec := WalletTransaction{
+			ID:              generateID("tx_rfd"),
+			UserID:          pay.UserID,
+			WalletID:        w.ID,
+			TransactionType: TxRefund,
+			Amount:          -clawback,
+			BalanceAfter:    w.Balance,
+			ReservedAfter:   w.ReservedBalance,
+			ReferenceID:     cleanRef,
+			Description:     reason,
+			Metadata:        metaMap,
+			CreatedAt:       now,
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO wallet_transactions (id, user_id, wallet_id, transaction_type, amount, balance_after, reserved_after, reference_id, description, metadata, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		`, tRec.ID, tRec.UserID, tRec.WalletID, string(tRec.TransactionType), tRec.Amount, tRec.BalanceAfter, tRec.ReservedAfter, tRec.ReferenceID, tRec.Description, metaJSON, tRec.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		rfdTx = &tRec
+	}
+
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         pay.UserID,
+		WalletID:       w.ID,
+		PaymentID:      pay.ID,
+		OrderID:        pay.ProviderOrderID,
+		EventType:      LedgerPaymentRefunded,
+		AccountBucket:  "CUSTOMER_PREPAID_LIABILITY",
+		Amount:         -clawback,
+		Unit:           WalletUnitMicroPaise,
+		Currency:       CurrencyINR,
+		ReferenceID:    cleanRef,
+		IdempotencyKey: "pay_refund:" + cleanRef,
+		Metadata:       map[string]any{"refundPaise": refundPaise, "shortfallMicro": shortfall, "reason": reason},
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, nil, err
+	}
+	if shortfall > 0 {
+		if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+			UserID:         pay.UserID,
+			WalletID:       w.ID,
+			PaymentID:      pay.ID,
+			OrderID:        pay.ProviderOrderID,
+			EventType:      LedgerPaymentRefunded,
+			AccountBucket:  "REFUND_SHORTFALL_RECEIVABLE",
+			Amount:         shortfall,
+			Unit:           WalletUnitMicroPaise,
+			Currency:       CurrencyINR,
+			ReferenceID:    cleanRef,
+			IdempotencyKey: "pay_refund_shortfall:" + cleanRef,
+			CreatedAt:      now,
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	pay.Status = PaymentStatusRefunded
+	pay.UpdatedAt = now
+	if _, err := tx.ExecContext(ctx, `UPDATE payments SET status = 'REFUNDED', updated_at = $1 WHERE id = $2`, now, pay.ID); err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	return &pay, rfdTx, nil
+}
+
+func (p *PostgresRepository) RecordPaymentDispute(ctx context.Context, orderID, disputeRefID, reason string) (*Payment, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	cleanRef := strings.TrimSpace(disputeRefID)
+	if cleanRef == "" {
+		return nil, errors.New("disputeRefID is required")
+	}
+
+	tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var existingPaymentID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(payment_id,'') FROM financial_ledger_entries WHERE idempotency_key = $1 LIMIT 1
+	`, "pay_dispute:"+cleanRef).Scan(&existingPaymentID); err == nil {
+		targetOrderID := existingPaymentID
+		if targetOrderID == "" {
+			targetOrderID = orderID
+		}
+		return p.GetPaymentByOrderID(ctx, targetOrderID)
+	}
+
+	pay, err := scanPaymentRow(tx.QueryRowContext(ctx, `
+		SELECT `+paymentSelectColumns+`
+		FROM payments WHERE id = $1 OR provider_order_id = $1 FOR UPDATE
+	`, orderID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrPaymentNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if NormalizePaymentStatus(pay.Status) != PaymentStatusSucceeded {
+		return nil, ErrInvalidPaymentTransition
+	}
+
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `UPDATE wallets SET dispute_frozen = TRUE, dispute_reason = $1, updated_at = $2 WHERE user_id = $3`, reason, now, pay.UserID); err != nil {
+		return nil, fmt.Errorf("freeze wallet for dispute: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE payments SET status = 'DISPUTED', updated_at = $1 WHERE id = $2`, now, pay.ID); err != nil {
+		return nil, err
+	}
+	if err := p.insertLedgerTx(ctx, tx, LedgerEntry{
+		UserID:         pay.UserID,
+		PaymentID:      pay.ID,
+		OrderID:        pay.ProviderOrderID,
+		EventType:      LedgerPaymentDisputed,
+		AccountBucket:  "PAYMENT_DISPUTE_HOLD",
+		Amount:         pay.AmountMinor,
+		Unit:           "PAISE",
+		Currency:       CurrencyINR,
+		ReferenceID:    cleanRef,
+		IdempotencyKey: "pay_dispute:" + cleanRef,
+		Metadata:       map[string]any{"reason": reason},
+		CreatedAt:      now,
+	}); err != nil {
+		return nil, err
+	}
+	pay.Status = PaymentStatusDisputed
+	pay.UpdatedAt = now
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &pay, nil
+}
+
+func (p *PostgresRepository) SaveFeeRule(ctx context.Context, rule FeeRuleSet) error {
+	if p.db == nil {
+		return ErrPostgresUnconfigured
+	}
+	if err := ValidateFeeRule(rule); err != nil {
+		return err
+	}
+	if strings.TrimSpace(rule.PaymentMethod) == "" {
+		rule.PaymentMethod = "default"
+	}
+	if rule.EffectiveFrom.IsZero() {
+		rule.EffectiveFrom = time.Now().UTC()
+	} else {
+		rule.EffectiveFrom = rule.EffectiveFrom.UTC()
+	}
+	var exp sql.NullTime
+	if rule.ExpiresAt != nil && !rule.ExpiresAt.IsZero() {
+		exp = sql.NullTime{Time: rule.ExpiresAt.UTC(), Valid: true}
+	}
+	_, err := p.db.ExecContext(ctx, `
+		INSERT INTO fee_rules (
+			rule_version, provider, payment_method, pg_fee_bps, pg_flat_paise, tax_bps,
+			fx_surcharge_bps, koda_service_fee_bps, koda_service_fee_flat, min_amount_paise,
+			max_amount_paise, disclosed_label, is_test_schedule, verified_schedule, active, effective_from, expires_at
+		)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+		ON CONFLICT (rule_version) DO UPDATE SET
+			provider = EXCLUDED.provider,
+			payment_method = EXCLUDED.payment_method,
+			pg_fee_bps = EXCLUDED.pg_fee_bps,
+			pg_flat_paise = EXCLUDED.pg_flat_paise,
+			tax_bps = EXCLUDED.tax_bps,
+			fx_surcharge_bps = EXCLUDED.fx_surcharge_bps,
+			koda_service_fee_bps = EXCLUDED.koda_service_fee_bps,
+			koda_service_fee_flat = EXCLUDED.koda_service_fee_flat,
+			min_amount_paise = EXCLUDED.min_amount_paise,
+			max_amount_paise = EXCLUDED.max_amount_paise,
+			disclosed_label = EXCLUDED.disclosed_label,
+			is_test_schedule = EXCLUDED.is_test_schedule,
+			verified_schedule = EXCLUDED.verified_schedule,
+			active = EXCLUDED.active,
+			effective_from = EXCLUDED.effective_from,
+			expires_at = EXCLUDED.expires_at
+	`, rule.RuleVersion, rule.Provider, rule.PaymentMethod, rule.PGFeeBps, rule.PGFlatPaise, rule.TaxBps,
+		rule.FXSurchargeBps, rule.KodaServiceFeeBps, rule.KodaServiceFeeFlat, rule.MinAmountPaise,
+		rule.MaxAmountPaise, rule.DisclosedLabel, rule.IsTestSchedule, rule.VerifiedSchedule, rule.Active, rule.EffectiveFrom, exp)
+	return err
+}
+
+func (p *PostgresRepository) ListFeeRules(ctx context.Context) ([]FeeRuleSet, error) {
+	if p.db == nil {
+		return nil, ErrPostgresUnconfigured
+	}
+	rows, err := p.db.QueryContext(ctx, `
+		SELECT rule_version, provider, payment_method, pg_fee_bps, pg_flat_paise, tax_bps,
+		       fx_surcharge_bps, koda_service_fee_bps, koda_service_fee_flat, min_amount_paise,
+		       max_amount_paise, disclosed_label, is_test_schedule, verified_schedule, active, effective_from, expires_at
+		FROM fee_rules
+		ORDER BY effective_from ASC, rule_version ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []FeeRuleSet
+	for rows.Next() {
+		var r FeeRuleSet
+		var exp sql.NullTime
+		if err := rows.Scan(&r.RuleVersion, &r.Provider, &r.PaymentMethod, &r.PGFeeBps, &r.PGFlatPaise, &r.TaxBps,
+			&r.FXSurchargeBps, &r.KodaServiceFeeBps, &r.KodaServiceFeeFlat, &r.MinAmountPaise,
+			&r.MaxAmountPaise, &r.DisclosedLabel, &r.IsTestSchedule, &r.VerifiedSchedule, &r.Active, &r.EffectiveFrom, &exp); err != nil {
+			return nil, err
+		}
+		if exp.Valid {
+			t := exp.Time.UTC()
+			r.ExpiresAt = &t
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

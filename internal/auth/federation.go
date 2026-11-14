@@ -205,7 +205,7 @@ func (fm *FederationManager) SeedDefaultAccounts(cfg config.Config) error {
 	primaryProfile := fm.store.GetProfile()
 	primaryEmail := primaryProfile.Email
 	if primaryEmail == "" {
-		primaryEmail = "aarancooldki@gmail.com"
+		primaryEmail = "operator@local"
 	}
 
 	existing := fm.store.ListAccounts()
@@ -242,7 +242,7 @@ func (fm *FederationManager) SeedDefaultAccounts(cfg config.Config) error {
 func (fm *FederationManager) AddAccount(providerID, label string, authType domain.AuthType, secret string, priority int) (*domain.ProviderAccount, error) {
 	primaryEmail := fm.store.GetProfile().Email
 	if primaryEmail == "" {
-		primaryEmail = "aarancooldki@gmail.com"
+		primaryEmail = "operator@local"
 	}
 	return fm.AddAccountWithEmail(providerID, label, primaryEmail, false, "Connected", authType, secret, priority)
 }
@@ -259,7 +259,7 @@ func (fm *FederationManager) AddAccountWithEmail(providerID, label, email string
 	if email == "" {
 		email = fm.store.GetProfile().Email
 		if email == "" {
-			email = "aarancooldki@gmail.com"
+			email = "operator@local"
 		}
 	}
 	if tier == "" {
@@ -332,6 +332,22 @@ func (fm *FederationManager) GetDecryptedSecret(accountID string) (string, error
 		return "", err
 	}
 	return fm.vault.Decrypt(acc.EncryptedSecret)
+}
+
+// EncryptSecret encrypts a plaintext API key using the federation AES-256-GCM vault.
+func (fm *FederationManager) EncryptSecret(plaintext string) (string, error) {
+	if fm == nil || fm.vault == nil {
+		return "", errors.New("vault unavailable")
+	}
+	return fm.vault.Encrypt(plaintext)
+}
+
+// DecryptSecret decrypts an AES-256-GCM encrypted API key from the federation vault.
+func (fm *FederationManager) DecryptSecret(cipherB64 string) (string, error) {
+	if fm == nil || fm.vault == nil {
+		return "", errors.New("vault unavailable")
+	}
+	return fm.vault.Decrypt(cipherB64)
 }
 
 // ToggleAccount toggles the active/disabled status of an account.

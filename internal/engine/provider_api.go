@@ -12,14 +12,16 @@ import (
 
 // ProviderRequest encapsulates provider-neutral completion inputs.
 type ProviderRequest struct {
-	ProviderID   string
-	ModelID      string
-	SystemPrompt string
-	Messages     []domain.Message
-	MaxTokens    int
-	Stream       bool
-	OnDelta      func(chunk string) error
-	OnUsage      func(usage provider.TokenUsage)
+	ProviderID        string
+	ModelID           string
+	SystemPrompt      string
+	Messages          []domain.Message
+	MaxTokens         int
+	Stream            bool
+	NoSandboxFallback bool
+	AdapterOverride   provider.ProviderAdapter
+	OnDelta           func(chunk string) error
+	OnUsage           func(usage provider.TokenUsage)
 }
 
 // ProviderResponse is the normalized output of an AI provider call.
@@ -51,10 +53,18 @@ func NewUnifiedProviderAPI(reg *provider.Registry, caps *CapabilityRegistry) *Un
 func (upa *UnifiedProviderAPI) ExecuteTurn(ctx context.Context, req ProviderRequest) (*ProviderResponse, error) {
 	start := time.Now()
 
-	// 1. Check primary adapter
-	adapter, err := upa.registry.GetAdapter(req.ProviderID)
+	// 1. Check primary adapter (use override if provided, e.g. user-supplied AiRouter or BYOK key)
+	var adapter provider.ProviderAdapter
+	var err error
+	if req.AdapterOverride != nil {
+		adapter = req.AdapterOverride
+	} else {
+		adapter, err = upa.registry.GetAdapter(req.ProviderID)
+	}
 	if err != nil {
-		// Try fallback to healthy alternative or sandbox
+		if req.NoSandboxFallback {
+			return nil, err
+		}
 		return upa.fallbackExecution(ctx, req, err)
 	}
 
@@ -84,9 +94,10 @@ func (upa *UnifiedProviderAPI) ExecuteTurn(ctx context.Context, req ProviderRequ
 
 	simulated, err := adapter.StreamCompletion(ctx, completionReq, deltaHandler)
 	if err != nil {
-		// Mark provider health as degraded
 		upa.capabilities.SetProviderHealth(req.ProviderID, false)
-		// Fallback to sandbox or secondary provider
+		if req.NoSandboxFallback {
+			return nil, err
+		}
 		return upa.fallbackExecution(ctx, req, err)
 	}
 

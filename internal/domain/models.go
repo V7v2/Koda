@@ -241,15 +241,16 @@ type Message struct {
 
 // Conversation represents a persistent thread of messages bound to a project.
 type Conversation struct {
-	ID         string    `json:"id"`
-	UserID     string    `json:"userId,omitempty"`
-	ProjectID  string    `json:"projectId"`
-	Title      string    `json:"title"`
-	ProviderID string    `json:"providerId"`
-	ModelID    string    `json:"modelId"`
-	Messages   []Message `json:"messages"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID              string    `json:"id"`
+	UserID          string    `json:"userId,omitempty"`
+	ProjectID       string    `json:"projectId"`
+	Title           string    `json:"title"`
+	TitleCustomized bool      `json:"titleCustomized,omitempty"`
+	ProviderID      string    `json:"providerId"`
+	ModelID         string    `json:"modelId"`
+	Messages        []Message `json:"messages"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 // ToolRiskLevel classifies the security impact of an agent tool.
@@ -449,6 +450,34 @@ type RoutingPreferences struct {
 	UpdatedAt               time.Time               `json:"updatedAt"`
 }
 
+// UserModelPreferences stores per-user routing mode and enabled manual models.
+type UserModelPreferences struct {
+	RoutingMode          string    `json:"routingMode"`          // "auto" | "manual"
+	EnabledModels        []string  `json:"enabledModels"`        // ["provider:model", ...]
+	PreferredManualModel string    `json:"preferredManualModel"` // "provider:model"
+	UpdatedAt            time.Time `json:"updatedAt"`
+}
+
+// UserAPIKey stores a user-supplied encrypted provider or AiRouter API key.
+type UserAPIKey struct {
+	ProviderID      string    `json:"providerId"`
+	BaseURL         string    `json:"baseUrl,omitempty"`
+	EncryptedSecret string    `json:"encryptedSecret,omitempty"`
+	MaskedSecret    string    `json:"maskedSecret"`
+	Enabled         bool      `json:"enabled"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+// UserAPIKeyView is the safe, non-secret representation returned to clients.
+type UserAPIKeyView struct {
+	ProviderID   string    `json:"providerId"`
+	BaseURL      string    `json:"baseUrl,omitempty"`
+	MaskedSecret string    `json:"maskedSecret"`
+	Enabled      bool      `json:"enabled"`
+	Configured   bool      `json:"configured"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
 // DefaultRoutingPreferences returns Koda's standard baseline routing policies:
 // Coding selection: ASK EACH TIME; Multi-model collaboration: OFF BY DEFAULT.
 func DefaultRoutingPreferences() RoutingPreferences {
@@ -496,6 +525,8 @@ type GoogleUserIdentity struct {
 // UserSession represents an active authenticated Koda application session.
 type UserSession struct {
 	ID         string              `json:"id"`
+	UserID     string              `json:"userId,omitempty"`
+	AuthMethod string              `json:"authMethod,omitempty"` // "koda_native" | "google_oidc"
 	GoogleSub  string              `json:"googleSub,omitempty"`
 	GoogleUser *GoogleUserIdentity `json:"googleUser,omitempty"`
 	CreatedAt  time.Time           `json:"createdAt"`

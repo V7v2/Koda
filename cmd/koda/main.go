@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,10 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/lib/pq"
 	"kodadev.in/koda/internal/agent"
+	"kodadev.in/koda/internal/billing"
 	"kodadev.in/koda/internal/config"
 	"kodadev.in/koda/internal/mcp"
 	"kodadev.in/koda/internal/provider"
+	"kodadev.in/koda/internal/security"
 	"kodadev.in/koda/internal/server"
 	"kodadev.in/koda/internal/store"
 	"kodadev.in/koda/web"
@@ -32,8 +37,46 @@ func main() {
 	dataDirFlag := flag.String("data-dir", cfg.DataDir, "Persistent workspace data directory")
 	allowedHostsFlag := flag.String("allowed-hosts", "", "Comma-separated list of additional allowed Host header values")
 	operatorTokenFlag := flag.String("operator-token", "", "Dedicated authorization token for administrative operator actions")
+	simFlag := flag.Bool("enable-simulated-payments", cfg.EnableSimulatedPayments, "Enable simulated payment orders in non-production")
 	mcpFlag := flag.Bool("mcp", false, "Run in Model Context Protocol (MCP 2024-11-05) stdio mode for Claude Desktop, Cursor, or Gemini CLI")
+	migrateFlag := flag.Bool("migrate", false, "Apply pending PostgreSQL schema migrations and exit")
 	flag.Parse()
+
+	if *migrateFlag {
+		dbURL := strings.TrimSpace(cfg.DatabaseURL)
+		if dbURL == "" {
+			dbURL = strings.TrimSpace(os.Getenv("POSTGRES_URL"))
+		}
+		if dbURL == "" {
+			fmt.Fprintln(os.Stderr, "migration aborted: DATABASE_URL or POSTGRES_URL is not configured")
+			os.Exit(1)
+		}
+		db, err := sql.Open("postgres", dbURL)
+		if err != nil {
+			safeErr, _ := security.RedactSecrets(err.Error())
+			fmt.Fprintf(os.Stderr, "migration failed to open postgresql: %s\n", safeErr)
+			os.Exit(1)
+		}
+		defer db.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		applied, err := billing.ApplyMigrations(ctx, db)
+		if err != nil {
+			safeErr, _ := security.RedactSecrets(err.Error())
+			fmt.Fprintf(os.Stderr, "migration failed: %s\n", safeErr)
+			os.Exit(1)
+		}
+		fmt.Printf("PostgreSQL migrations verified/applied successfully (%d newly applied)\n", len(applied))
+		return
+	}
+
+	if *simFlag {
+		if cfg.IsProduction() {
+			cfg.EnableSimulatedPayments = false
+		} else {
+			cfg.EnableSimulatedPayments = true
+		}
+	}
 
 	cfg.Host = *hostFlag
 	cfg.Port = *portFlag
@@ -99,8 +142,19 @@ func main() {
 	}()
 
 	addr := cfg.Host + ":" + strconv.Itoa(cfg.Port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Error("failed to bind HTTP listener", "error", err, "addr", addr)
+		os.Exit(1)
+	}
+	defer ln.Close()
+
+	tcpAddr := ln.Addr().(*net.TCPAddr)
+	cfg.Port = tcpAddr.Port
+	actualAddr := net.JoinHostPort(cfg.Host, strconv.Itoa(tcpAddr.Port))
+
 	httpServer := &http.Server{
-		Addr:              addr,
+		Addr:              actualAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -109,10 +163,13 @@ func main() {
 	defer stop()
 
 	go func() {
+		// Emit machine-readable sidecar port token for Tauri desktop process discovery
+		fmt.Printf("KODA_SIDECAR_PORT=%d\n", tcpAddr.Port)
+
 		fmt.Printf("\n==============================================================\n")
 		fmt.Printf("  KODA UNIFIED AI WORKSPACE // kodadev.in (v0.1.0-genesis)\n")
-		fmt.Printf("  Public Website URL  : http://%s/\n", addr)
-		fmt.Printf("  Workspace App URL   : http://%s/app.html\n", addr)
+		fmt.Printf("  Public Website URL  : http://%s/\n", actualAddr)
+		fmt.Printf("  Workspace App URL   : http://%s/app.html\n", actualAddr)
 		fmt.Printf("  Persistent Store    : %s\n", cfg.DataDir)
 		fmt.Printf("  OpenAI Adapter      : %s\n", statusLabel(cfg.OpenAIAPIKey != "", "OPENAI_API_KEY"))
 		fmt.Printf("  Anthropic Adapter   : %s\n", statusLabel(cfg.AnthropicAPIKey != "", "ANTHROPIC_API_KEY"))
@@ -120,7 +177,7 @@ func main() {
 		fmt.Printf("  Local Sandbox       : READY (Simulated / Offline Diagnostic)\n")
 		fmt.Printf("==============================================================\n\n")
 
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("HTTP server exited with error", "error", err)
 			os.Exit(1)
 		}
@@ -128,9 +185,17 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down Koda workspace daemon...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	srv.SetShuttingDown()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		logger.Error("graceful HTTP shutdown error", "error", err)
+	}
+	if err := srv.Close(); err != nil {
+		logger.Error("failed to close server resources", "error", err)
+	} else {
+		logger.Info("Koda workspace daemon stopped cleanly")
+	}
 }
 
 func statusLabel(configured bool, envVar string) string {

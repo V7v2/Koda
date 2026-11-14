@@ -28,10 +28,11 @@ func setupPaymentIntegrationServer(t *testing.T, isProduction bool, enableSim bo
 	}
 
 	cfg := config.Config{
-		DataDir:                 tmpDir,
-		Environment:             envStr,
-		EnableSimulatedPayments: enableSim,
-		OperatorToken:           "test_operator_token",
+		DataDir:                  tmpDir,
+		Environment:              envStr,
+		EnableSimulatedPayments:  enableSim,
+		AllowInMemoryStoreInTest: true,
+		OperatorToken:            "test_operator_token",
 	}
 
 	provReg := provider.NewRegistry(cfg, http.DefaultClient)
@@ -135,8 +136,8 @@ func TestPaymentOrder_CreateAndRetrieve_OwnerEnforcement(t *testing.T) {
 	if orderData["userId"] != "user_alice" {
 		t.Errorf("expected userId user_alice, got %v", orderData["userId"])
 	}
-	if orderData["creditsGranted"].(float64) != 7000 {
-		t.Errorf("expected 7000 credits, got %v", orderData["creditsGranted"])
+	if orderData["creditsGranted"].(float64) != 49900000 {
+		t.Errorf("expected 49900000 micro-paise, got %v", orderData["creditsGranted"])
 	}
 
 	// Alice retrieves her order
@@ -227,8 +228,8 @@ func TestPaymentSimulate_SuccessAndIdempotency(t *testing.T) {
 
 	var simResp map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &simResp)
-	if simResp["availableBalance"].(float64) != 1000 {
-		t.Errorf("expected available balance 1000, got %v", simResp["availableBalance"])
+	if simResp["availableBalance"].(float64) != 9900000 {
+		t.Errorf("expected available balance 9900000, got %v", simResp["availableBalance"])
 	}
 	orderResp := simResp["order"].(map[string]any)
 	if orderResp["status"] != "SUCCEEDED" {
@@ -248,8 +249,8 @@ func TestPaymentSimulate_SuccessAndIdempotency(t *testing.T) {
 
 	var retryResp map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &retryResp)
-	if retryResp["availableBalance"].(float64) != 1000 {
-		t.Errorf("expected available balance after replay to remain 1000, got %v", retryResp["availableBalance"])
+	if retryResp["availableBalance"].(float64) != 9900000 {
+		t.Errorf("expected available balance after replay to remain 9900000, got %v", retryResp["availableBalance"])
 	}
 }
 

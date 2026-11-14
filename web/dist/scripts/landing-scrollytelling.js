@@ -152,38 +152,6 @@
     tableObserver.observe(table);
   }
 
-  // 7. Ambient Luxury Cursor Spotlight (Landing page only)
-  function initAmbientSpotlight() {
-    if (prefersReduced || window.innerWidth < 768) return;
-    const spotlight = document.createElement('div');
-    spotlight.className = 'landing-spotlight';
-    spotlight.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(spotlight);
-
-    let mouseX = window.innerWidth / 2;
-    let mouseY = window.innerHeight / 2;
-    let currentX = mouseX;
-    let currentY = mouseY;
-    let ticking = false;
-
-    window.addEventListener('mousemove', (e) => {
-      mouseX = e.clientX;
-      mouseY = e.clientY;
-      if (!ticking) {
-        window.requestAnimationFrame(renderSpotlight);
-        ticking = true;
-      }
-    }, { passive: true });
-
-    function renderSpotlight() {
-      // Smooth lerp trailing
-      currentX += (mouseX - currentX) * 0.15;
-      currentY += (mouseY - currentY) * 0.15;
-      spotlight.style.transform = `translate3d(${currentX}px, ${currentY}px, 0)`;
-      ticking = false;
-    }
-  }
-
   // 8. Boot engine on DOM ready
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
@@ -191,13 +159,11 @@
       initKineticHeadings();
       initSpringPanels();
       initLedgerCascade();
-      initAmbientSpotlight();
     });
   } else {
     initHeroParallax();
     initKineticHeadings();
     initSpringPanels();
     initLedgerCascade();
-    initAmbientSpotlight();
   }
 })();

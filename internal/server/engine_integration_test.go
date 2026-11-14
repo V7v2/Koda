@@ -25,7 +25,7 @@ func setupTestServerWithEngine(t *testing.T) (*Server, *store.Store, func()) {
 	if err != nil {
 		t.Fatalf("failed to open store: %v", err)
 	}
-	cfg := config.Config{DataDir: dir}
+	cfg := config.Config{DataDir: dir, FXRatePaisePerUSD: 8500, FXSource: "test_reference_fx"}
 	provReg := provider.NewRegistry(cfg, nil)
 	srv, err := New(cfg, st, provReg, nil, nil)
 	if err != nil {
@@ -33,6 +33,7 @@ func setupTestServerWithEngine(t *testing.T) (*Server, *store.Store, func()) {
 	}
 
 	return srv, st, func() {
+		_ = srv.Close()
 		_ = st.Close()
 	}
 }
@@ -135,7 +136,7 @@ func TestEngineAPI_EndToEndWorkflow(t *testing.T) {
 	}
 
 	// 6. POST /api/chat (Unified Autonomous Chat)
-	_, _ = srv.WalletService().TopUp(context.Background(), "user_primary", 10000, "top_seed", "Seed balance", nil)
+	_, _ = srv.WalletService().TopUp(context.Background(), "user_primary", 10000000, "top_seed", "Seed balance", nil)
 	conv, err := st.CreateConversationForUser("user_primary", "proj_genesis01", "Chat Test", "gemini", "gemini-2.0-flash")
 	if err != nil {
 		t.Fatalf("failed to create test conversation: %v", err)

@@ -317,6 +317,38 @@ func (t *AttemptTracker) RecordOutcomeUnknown(ctx context.Context, attemptID, re
 	return t.repo.UpdateAttemptStatus(ctx, att.ID, att.Status, AttemptStatusOutcomeUnknown, update)
 }
 
+func (t *AttemptTracker) buildUsageRecord(att *ProviderAttempt, actualCredits int64, createdAt time.Time) AIUsage {
+	var providerCost int64
+	var nanoUSD int64
+	var fxID string
+	if t.walletService != nil && t.walletService.Pricing() != nil {
+		pe := t.walletService.Pricing()
+		nanoUSD, _, _ = pe.CalculateWholesaleCostNanoUSD(att.Provider, att.Model, att.InputTokens, att.OutputTokens, att.CachedTokens)
+		if fx := pe.FXSnapshot(); fx != nil {
+			fxID = fx.ID
+		}
+		providerCost = pe.CalculateWholesaleCost(att.Provider, att.Model, att.InputTokens, att.OutputTokens, att.CachedTokens)
+	}
+	return AIUsage{
+		ID:                   fmt.Sprintf("usg_%s", att.ID),
+		UserID:               att.UserID,
+		Provider:             att.Provider,
+		Model:                att.Model,
+		RequestID:            att.TaskID,
+		InputTokens:          att.InputTokens,
+		OutputTokens:         att.OutputTokens,
+		TotalTokens:          att.TotalTokens,
+		ProviderCostNanoUSD:  nanoUSD,
+		ProviderCostCredits:  providerCost,
+		CreditsCharged:       actualCredits,
+		UsageCostMicroPaise:  actualCredits,
+		KodaMarkupMicroPaise: 0,
+		FXSnapshotID:         fxID,
+		PricingVersion:       CurrentPricingVersion,
+		CreatedAt:            createdAt,
+	}
+}
+
 // SettleAttempt settles reserved funds idempotently against the actual charge.
 func (t *AttemptTracker) SettleAttempt(ctx context.Context, attemptID string, actualCredits int64, refID, desc string) (*WalletTransaction, error) {
 	if actualCredits < 0 {
@@ -332,20 +364,7 @@ func (t *AttemptTracker) SettleAttempt(ctx context.Context, attemptID string, ac
 	if att.Status == AttemptStatusSettled {
 		if att.ActualCredits == actualCredits {
 			// Idempotent usage audit recovery: ensure AI usage record is persisted on retry if previous call failed
-			usageRec := AIUsage{
-				ID:             fmt.Sprintf("usg_%s", att.ID),
-				UserID:         att.UserID,
-				Provider:       att.Provider,
-				Model:          att.Model,
-				RequestID:      att.TaskID,
-				InputTokens:    att.InputTokens,
-				OutputTokens:   att.OutputTokens,
-				TotalTokens:    att.TotalTokens,
-				CreditsCharged: actualCredits,
-				PricingVersion: "v1",
-				CreatedAt:      time.Now().UTC(),
-			}
-			_ = t.repo.RecordAIUsage(ctx, usageRec)
+			_ = t.repo.RecordAIUsage(ctx, t.buildUsageRecord(att, actualCredits, time.Now().UTC()))
 
 			if att.SettlementTxID != "" {
 				tx, err := t.repo.GetTransaction(ctx, att.SettlementTxID)
@@ -404,19 +423,7 @@ func (t *AttemptTracker) SettleAttempt(ctx context.Context, attemptID string, ac
 		if updateErr != nil {
 			return nil, updateErr
 		}
-		_ = t.repo.RecordAIUsage(ctx, AIUsage{
-			ID:             fmt.Sprintf("usg_%s", att.ID),
-			UserID:         att.UserID,
-			Provider:       att.Provider,
-			Model:          att.Model,
-			RequestID:      att.TaskID,
-			InputTokens:    att.InputTokens,
-			OutputTokens:   att.OutputTokens,
-			TotalTokens:    att.TotalTokens,
-			CreditsCharged: actualCredits,
-			PricingVersion: "v1",
-			CreatedAt:      now,
-		})
+		_ = t.repo.RecordAIUsage(ctx, t.buildUsageRecord(att, actualCredits, now))
 		return &WalletTransaction{
 			ID:              "tx_sim_settle",
 			UserID:          att.UserID,
@@ -440,19 +447,7 @@ func (t *AttemptTracker) SettleAttempt(ctx context.Context, attemptID string, ac
 	// Record AI Usage with deterministic ID "usg_<attemptID>" for idempotent deduplication.
 	// NOTE: Wallet settlement and AI usage logging execute sequentially across repository boundaries.
 	// Single-transaction atomic unification is DEFERRED to Phase 1C.3.
-	usageRec := AIUsage{
-		ID:             fmt.Sprintf("usg_%s", att.ID),
-		UserID:         att.UserID,
-		Provider:       att.Provider,
-		Model:          att.Model,
-		RequestID:      att.TaskID,
-		InputTokens:    att.InputTokens,
-		OutputTokens:   att.OutputTokens,
-		TotalTokens:    att.TotalTokens,
-		CreditsCharged: actualCredits,
-		PricingVersion: "v1",
-		CreatedAt:      time.Now().UTC(),
-	}
+	usageRec := t.buildUsageRecord(att, actualCredits, time.Now().UTC())
 	if recErr := t.repo.RecordAIUsage(ctx, usageRec); recErr != nil {
 		log.Printf("[AttemptTracker] Warning: failed to record ai_usage for attempt %s: %v", att.ID, recErr)
 	}

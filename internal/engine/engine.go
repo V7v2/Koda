@@ -88,6 +88,11 @@ func (e *Engine) SetCompletionEvaluator(eval CompletionEvaluator) {
 	e.orchestrator.evaluator = eval
 }
 
+// SetAdapterResolver assigns a dynamic user adapter resolver to the orchestrator.
+func (e *Engine) SetAdapterResolver(fn AdapterResolverFunc) {
+	e.orchestrator.SetAdapterResolver(fn)
+}
+
 // Router returns the autonomous router.
 func (e *Engine) Router() *AutonomousRouter {
 	return e.router
@@ -144,10 +149,15 @@ func (e *Engine) UpdateSettings(s EngineSettings) {
 
 // CreateTask synthesizes a plan and registers the task for execution, binding to userID.
 func (e *Engine) CreateTask(ctx context.Context, userID, goal string, mode OperatingMode, manualProvider, manualModel string) (*TaskRecord, error) {
+	return e.CreateTaskDynamic(ctx, userID, goal, mode, manualProvider, manualModel, nil)
+}
+
+// CreateTaskDynamic synthesizes a dynamic DAG plan with optional AI classification and registers the task.
+func (e *Engine) CreateTaskDynamic(ctx context.Context, userID, goal string, mode OperatingMode, manualProvider, manualModel string, classification *AIClassification) (*TaskRecord, error) {
 	if mode == "" {
 		mode = e.GetSettings().DefaultMode
 	}
-	task, err := e.planner.PlanGoal(ctx, userID, goal, mode, manualProvider, manualModel)
+	task, err := e.planner.PlanGoalDynamic(ctx, userID, goal, mode, manualProvider, manualModel, classification)
 	if err != nil {
 		return nil, err
 	}
@@ -187,11 +197,21 @@ func (e *Engine) SubscribeTaskEvents(taskID string) (chan EngineEvent, func()) {
 
 // ExecuteChatTurn executes a conversational turn with autonomous model selection or manual override.
 func (e *Engine) ExecuteChatTurn(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
+	return e.ExecuteChatTurnStrict(ctx, prompt, history, mode, manualProvider, manualModel, false, onDelta)
+}
+
+// ExecuteChatTurnStrict executes a conversational turn with optional strict no-sandbox-fallback enforcement.
+func (e *Engine) ExecuteChatTurnStrict(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, noSandboxFallback bool, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
+	return e.ExecuteChatTurnWithAdapter(ctx, prompt, history, mode, manualProvider, manualModel, noSandboxFallback, nil, onDelta)
+}
+
+// ExecuteChatTurnWithAdapter executes a conversational turn using an optional per-request ProviderAdapter override (e.g. user-supplied AiRouter or BYOK key).
+func (e *Engine) ExecuteChatTurnWithAdapter(ctx context.Context, prompt string, history []domain.Message, mode OperatingMode, manualProvider, manualModel string, noSandboxFallback bool, adapterOverride provider.ProviderAdapter, onDelta func(chunk string) error) (*RoutingDecision, *ProviderResponse, error) {
 	if mode == "" {
 		mode = e.GetSettings().DefaultMode
 	}
 
-	intent, comp := e.router.AnalyzeIntent(prompt, len(history))
+	intent, comp, _ := e.router.AnalyzeIntentHybrid(ctx, prompt, len(history), adapterOverride)
 	decision, err := e.router.SelectModel(ctx, intent, comp, mode, manualProvider, manualModel)
 	if err != nil {
 		return &decision, nil, err
@@ -211,16 +231,32 @@ func (e *Engine) ExecuteChatTurn(ctx context.Context, prompt string, history []d
 		CreatedAt: time.Now().UTC(),
 	})
 
-	sysPrompt := fmt.Sprintf("You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: %s. Model Selected: %s.",
-		intent, decision.SelectedModel)
+	var formattingGuidance string
+	switch intent {
+	case IntentGeneral:
+		formattingGuidance = " Provide direct, clear, articulate natural language explanations. Do not generate code blocks or programmatic templates unless the user explicitly requested code."
+	case IntentResearch:
+		formattingGuidance = " Provide thorough, structured, and factual analysis with clear headings and balanced comparative tables where helpful."
+	case IntentMathLogic:
+		formattingGuidance = " Present clear step-by-step mathematical derivations with standard LaTeX formatting ($...$ for inline math, $$...$$ for display equations) and highlight your final result with \\boxed{}."
+	case IntentDesign:
+		formattingGuidance = " Deliver polished, modern visual designs and clean frontend specifications with high aesthetic standards."
+	case IntentCoding:
+		formattingGuidance = " Write production-grade, well-commented, reliable code with context cancellation, error handling, and clear architectural explanations."
+	}
+
+	sysPrompt := fmt.Sprintf("You are Koda, an advanced autonomous multi-model AI assistant. Current Intent: %s. Model Selected: %s.%s",
+		intent, decision.SelectedModel, formattingGuidance)
 
 	req := ProviderRequest{
-		ProviderID:   decision.SelectedProvider,
-		ModelID:      decision.SelectedModel,
-		SystemPrompt: sysPrompt,
-		Messages:     msgs,
-		Stream:       true,
-		OnDelta:      onDelta,
+		ProviderID:        decision.SelectedProvider,
+		ModelID:           decision.SelectedModel,
+		SystemPrompt:      sysPrompt,
+		Messages:          msgs,
+		Stream:            true,
+		NoSandboxFallback: noSandboxFallback,
+		AdapterOverride:   adapterOverride,
+		OnDelta:           onDelta,
 	}
 
 	resp, err := e.providerAPI.ExecuteTurn(ctx, req)

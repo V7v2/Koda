@@ -36,7 +36,14 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}\b`),
 	regexp.MustCompile(`\bAIza[0-9A-Za-z\-_]{30,}\b`),
 	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9\-]{16,}\b`),
+	regexp.MustCompile(`\bgsk_[A-Za-z0-9_\-]{16,}\b`),
+	regexp.MustCompile(`\bpplx-[A-Za-z0-9_\-]{16,}\b`),
+	regexp.MustCompile(`\bxai-[A-Za-z0-9_\-]{16,}\b`),
+	regexp.MustCompile(`\brzp_(?:live|test)_[A-Za-z0-9]{10,}\b`),
+	regexp.MustCompile(`\bwhsec_[A-Za-z0-9_\-]{16,}\b`),
 }
+
+var urlPasswordPattern = regexp.MustCompile(`((?:postgres(?:ql)?|redis|mysql|https?)://[^\s:/@]+:)([^\s/@]+)(@)`)
 
 // ValidateTitle validates project, conversation, or context item titles.
 func ValidateTitle(raw string) (string, error) {
@@ -88,6 +95,10 @@ func ValidateOptionalText(raw string, maxBytes int) (string, error) {
 func RedactSecrets(raw string) (string, int) {
 	scrubbed := raw
 	count := 0
+	if matches := urlPasswordPattern.FindAllStringIndex(scrubbed, -1); len(matches) > 0 {
+		count += len(matches)
+		scrubbed = urlPasswordPattern.ReplaceAllString(scrubbed, "${1}[REDACTED_SECRET]${3}")
+	}
 	for _, pat := range secretPatterns {
 		matches := pat.FindAllStringIndex(scrubbed, -1)
 		if len(matches) > 0 {
@@ -108,7 +119,7 @@ func ValidateSafeContextRef(ref string) (string, error) {
 	if !utf8.ValidString(cleaned) || len(cleaned) > 256 {
 		return "", ErrUnsafePathRef
 	}
-	normalized := filepath.ToSlash(cleaned)
+	normalized := strings.ReplaceAll(filepath.ToSlash(cleaned), "\\", "/")
 	if strings.HasPrefix(normalized, "/") || strings.HasPrefix(normalized, "//") || strings.Contains(normalized, ":") {
 		return "", ErrUnsafePathRef
 	}

@@ -67,10 +67,12 @@ func setupBillingTestEnv(t *testing.T) (*Server, *store.Store, *provider.Registr
 	})
 
 	cfg := config.Config{
-		Host:         "127.0.0.1",
-		Port:         8420,
-		DataDir:      dir,
-		AllowedHosts: []string{"127.0.0.1", "example.com"},
+		Host:              "127.0.0.1",
+		Port:              8420,
+		DataDir:           dir,
+		AllowedHosts:      []string{"127.0.0.1", "example.com"},
+		FXRatePaisePerUSD: 8500,
+		FXSource:          "test_reference_fx",
 	}
 
 	provReg := provider.NewRegistry(cfg, nil)
@@ -140,7 +142,7 @@ func TestChatAuthAndOwnership(t *testing.T) {
 	ctx := context.Background()
 
 	// Fund user A
-	_, err := srv.WalletService().TopUp(ctx, "user_a", 10000, "top_a", "Seed A", nil)
+	_, err := srv.WalletService().TopUp(ctx, "user_a", 10000000, "top_a", "Seed A", nil)
 	if err != nil {
 		t.Fatalf("top up A: %v", err)
 	}
@@ -164,7 +166,7 @@ func TestChatAuthAndOwnership(t *testing.T) {
 		}
 		// Verify zero debit
 		balA, _ := srv.BillingRepo().GetWallet(ctx, "user_a")
-		if balA.AvailableBalance() != 10000 {
+		if balA.AvailableBalance() != 10000000 {
 			t.Errorf("unauthenticated request debited wallet: available=%d", balA.AvailableBalance())
 		}
 	}
@@ -186,7 +188,7 @@ func TestChatAuthAndOwnership(t *testing.T) {
 	// 1c: Cross-user access: User B tries to chat on User A's conversation -> 403 Forbidden
 	{
 		// Fund user B as well
-		_, _ = srv.WalletService().TopUp(ctx, "user_b", 10000, "top_b", "Seed B", nil)
+		_, _ = srv.WalletService().TopUp(ctx, "user_b", 10000000, "top_b", "Seed B", nil)
 
 		payload := bytes.NewBufferString(fmt.Sprintf(`{"conversationId": %q, "prompt": "intruder b"}`, convA.ID))
 		req := httptest.NewRequest(http.MethodPost, "/api/chat", payload)
@@ -199,7 +201,7 @@ func TestChatAuthAndOwnership(t *testing.T) {
 			t.Fatalf("expected 403 for cross-user conversation access, got %d: %s", rec.Code, rec.Body.String())
 		}
 		balB, _ := srv.BillingRepo().GetWallet(ctx, "user_b")
-		if balB.AvailableBalance() != 10000 {
+		if balB.AvailableBalance() != 10000000 {
 			t.Errorf("cross-user attempt debited user B wallet: available=%d", balB.AvailableBalance())
 		}
 	}
@@ -283,8 +285,8 @@ func TestChatWalletBillingAndIdempotency(t *testing.T) {
 		}
 	}
 
-	// Top up User A with 10,000 credits
-	_, err = srv.WalletService().TopUp(ctx, "user_a", 10000, "top_fund", "Fund user", nil)
+	// Top up User A with 100,000,000 micro-paise (Rs 1,000.00) to cover normal + 5M-token overage + replay turns
+	_, err = srv.WalletService().TopUp(ctx, "user_a", 100000000, "top_fund", "Fund user", nil)
 	if err != nil {
 		t.Fatalf("topup: %v", err)
 	}
@@ -306,7 +308,7 @@ func TestChatWalletBillingAndIdempotency(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get balance: %v", err)
 		}
-		if bal.AvailableBalance() >= 10000 {
+		if bal.AvailableBalance() >= 100000000 {
 			t.Errorf("wallet was not charged: available balance=%d", bal.AvailableBalance())
 		}
 		if bal.ReservedBalance != 0 {
@@ -437,7 +439,7 @@ func TestChatProviderOutcomesAndUsageIntegrity(t *testing.T) {
 	srv, st, provReg, tokA, _ := setupBillingTestEnv(t)
 	ctx := context.Background()
 
-	_, _ = srv.WalletService().TopUp(ctx, "user_a", 20000, "top_fund", "Fund user", nil)
+	_, _ = srv.WalletService().TopUp(ctx, "user_a", 20000000, "top_fund", "Fund user", nil)
 
 	// 3a: Pre-dispatch failure (unsupported manual model) -> 503, reservation cleanly released with zero debit
 	{
@@ -676,7 +678,7 @@ func TestChatClientDisconnectAndRecovery(t *testing.T) {
 	srv, st, provReg, tokA, _ := setupBillingTestEnv(t)
 	ctx := context.Background()
 
-	_, _ = srv.WalletService().TopUp(ctx, "user_a", 20000, "top_fund", "Fund user", nil)
+	_, _ = srv.WalletService().TopUp(ctx, "user_a", 20000000, "top_fund", "Fund user", nil)
 
 	// 4a: Client disconnect during streaming:
 	// Verify that context cancellation during onDelta retains reservation and doesn't crash or corrupt state

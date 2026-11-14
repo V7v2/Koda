@@ -34,7 +34,7 @@ let _state = {
   accounts: [],             // domain.Account[]
   vaultOpen: false,         // slide-over drawer
   vaultCollapsed: true,     // closed by default
-  sidebarExpanded: false,   // collapsed compact rail by default
+  sidebarExpanded: typeof window !== "undefined" ? window.innerWidth > 900 : true,
 
   // ── Debate / Feed ─────────────────────────────────────────────────────────
   debateId: null,
@@ -96,6 +96,19 @@ let _state = {
     authenticated: false,
     user: null,
   },
+  nativeAuth: {
+    enabled: true,
+    authenticated: false,
+    authMethod: "",
+    user: null,
+    emailProviderConfigured: false,
+  },
+  authModalOpen: false,
+  authModalMode: "entry", // "entry" | "password" | "signup" | "verify" | "forgot" | "reset"
+  authModalEmail: "",
+  authModalLoading: false,
+  authModalError: "",
+  authModalNotice: "",
 
   // ── Inspector & Bounded Agent Runtime ───────────────────────────────────
   inspectorTab: "context",  // "context" | "tasks" | "tools" | "evidence" | "vault"
@@ -114,17 +127,27 @@ let _state = {
   // ── Cooldowns ─────────────────────────────────────────────────────────────
   cooldowns: {},            // accountId → seconds remaining
 
-  // ── Wallet & Credits ──────────────────────────────────────────────────────
-  wallet: null,             // { balance, reservedBalance, availableBalance, currency }
-  walletUsage: null,        // { totalCreditsConsumed, byProvider, byModel }
-  walletModalOpen: false,   // modal open flag
+  // ── API Keys & AiRouter ───────────────────────────────────────────────────
+  userApiKeys: [],          // [{ providerId, baseUrl, maskedSecret, configured, updatedAt }]
+  airouterConfigured: false,
+  apiKeysModalOpen: false,  // modal open flag
+  modelMenuOpen: false,     // custom manual model picker popover
   routingMode: "auto",      // "auto" | "manual"
+  executableModels: [],     // backend-known models with configured/executable flags
+  userModelPreferences: { routingMode: "auto", preferredManualModel: "", enabledModels: [] },
+  hasConfiguredProviders: false,
 };
 
 export function getState() { return _state; }
 
 export function setState(patch) {
   _state = deepMerge(_state, patch);
+  if (patch.conversations && typeof window !== "undefined") {
+    try {
+      const email = _state.googleAuth?.user?.email || _state.profile?.email || "guest";
+      localStorage.setItem(`koda_conversations_v2_${email}`, JSON.stringify(_state.conversations));
+    } catch (_) {}
+  }
   _subs.forEach(fn => fn(_state));
 }
 
@@ -299,11 +322,17 @@ export function getActiveConversation() {
 export function setActiveConversation(id) {
   const conv = _state.conversations.find(c => c.id === id);
   if (conv) {
-    setState({
-      activeConversationId: id,
-      selectedProviderId: conv.providerId || _state.selectedProviderId,
-      selectedModelId: conv.modelId || _state.selectedModelId,
-    });
+    if ((_state.routingMode || "auto") === "auto") {
+      setState({
+        activeConversationId: id,
+        selectedProviderId: "auto",
+        selectedModelId: "auto",
+      });
+    } else {
+      setState({
+        activeConversationId: id,
+      });
+    }
   }
 }
 
@@ -331,17 +360,12 @@ export function updateActiveMessage(msgId, patch) {
 export function appendActiveAssistantDelta(msgId, chunk) {
   const activeId = _state.activeConversationId;
   if (!activeId) return;
-  const conversations = _state.conversations.map(c => {
-    if (c.id !== activeId) return c;
-    const messages = (c.messages || []).map(m => {
-      if (m.id === msgId) {
-        return { ...m, content: (m.content || "") + chunk };
-      }
-      return m;
-    });
-    return { ...c, messages };
-  });
-  setState({ conversations });
+  const conv = (_state.conversations || []).find(c => c.id === activeId);
+  if (!conv || !conv.messages) return;
+  const msg = conv.messages.find(m => m.id === msgId);
+  if (msg) {
+    msg.content = (msg.content || "") + chunk;
+  }
 }
 
 export function updateConversationTitle(convId, title) {

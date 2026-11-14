@@ -1,120 +1,180 @@
 // Koda Typed HTTP & Server-Sent Events Client
 import { KodaOrchestrator } from "./orchestrator.js";
 
-let sessionToken = "";
+let sessionToken = typeof window !== "undefined" ? (localStorage.getItem("koda_session_token") || "") : "";
 let _isWebDemo = false;
 let _demoState = null;
+let _standaloneUser = null;
+
+function getCookie(name) {
+  if (typeof document === "undefined") return "";
+  try {
+    const match = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : "";
+  } catch {
+    return "";
+  }
+}
+
+function parseBase64Json(b64) {
+  if (!b64 || typeof b64 !== "string") return null;
+  try {
+    const clean = b64.replace(/-/g, "+").replace(/_/g, "/");
+    const str = decodeURIComponent(escape(atob(clean)));
+    return JSON.parse(str);
+  } catch {
+    try {
+      return JSON.parse(atob(b64));
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function syncClientAuthTokens() {
+  if (typeof window === "undefined") return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const stParam = params.get("st") || params.get("session_token");
+    if (stParam) {
+      sessionToken = stParam;
+      try { localStorage.setItem("koda_session_token", stParam); } catch (_) {}
+    } else if (!sessionToken) {
+      sessionToken = getCookie("koda_session_token") || (typeof localStorage !== "undefined" ? localStorage.getItem("koda_session_token") : "") || "";
+    }
+
+    const uParam = params.get("u");
+    if (uParam) {
+      const parsed = parseBase64Json(uParam);
+      if (parsed && parsed.email) {
+        _standaloneUser = parsed;
+        try { localStorage.setItem("koda_google_user", JSON.stringify(parsed)); } catch (_) {}
+      }
+    }
+    if (!_standaloneUser) {
+      const cookieUser = getCookie("koda_google_user");
+      if (cookieUser) {
+        try {
+          const parsed = JSON.parse(cookieUser);
+          if (parsed && parsed.email) _standaloneUser = parsed;
+        } catch (_) {}
+      }
+      if (!_standaloneUser && typeof localStorage !== "undefined") {
+        const storedUser = localStorage.getItem("koda_google_user");
+        if (storedUser) {
+          try {
+            const parsed = JSON.parse(storedUser);
+            if (parsed && parsed.email) _standaloneUser = parsed;
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+syncClientAuthTokens();
+
+const STANDALONE_KEYS_STORAGE = "koda_standalone_apikeys_v1";
+const STANDALONE_PREFS_STORAGE = "koda_standalone_prefs_v2";
+
+function standaloneKeysStorageKey() {
+  const userId = _standaloneUser?.id || _standaloneUser?.email || "guest";
+  return `${STANDALONE_KEYS_STORAGE}:${userId}`;
+}
+
+const STANDALONE_MODEL_CATALOG = [
+  { key: "gemini/gemini-3.5-flash", providerId: "gemini", modelId: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash" },
+  { key: "anthropic/claude-haiku-5.5", providerId: "anthropic", modelId: "claude-haiku-5.5", displayName: "Claude Haiku 5.5" },
+  { key: "openai/gpt-4.1", providerId: "openai", modelId: "gpt-4.1", displayName: "GPT-4.1" },
+  { key: "deepseek/deepseek-v4.1-flash-1017", providerId: "deepseek", modelId: "deepseek-v4.1-flash-1017", displayName: "DeepSeek V4.1 Flash" },
+  { key: "perplexity/sonar-pro", providerId: "perplexity", modelId: "sonar-pro", displayName: "Sonar Pro" },
+];
+
+function maskStandaloneSecret(sec) {
+  const s = String(sec || "").trim();
+  if (s.length <= 8) return "••••••••";
+  return s.slice(0, 4) + "••••" + s.slice(-4);
+}
+
+function loadStandaloneAPIKeys() {
+  const k = standaloneKeysStorageKey();
+  try {
+    let raw = localStorage.getItem(k);
+    if (!raw && _standaloneUser) {
+      // Migrate guest keys if available
+      raw = localStorage.getItem(`${STANDALONE_KEYS_STORAGE}:guest`);
+      if (raw) {
+        localStorage.setItem(k, raw);
+      }
+    }
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+
+function saveStandaloneAPIKeys(map) {
+  const k = standaloneKeysStorageKey();
+  try {
+    localStorage.setItem(k, JSON.stringify(map || {}));
+    if (!_standaloneUser) {
+      localStorage.setItem(`${STANDALONE_KEYS_STORAGE}:guest`, JSON.stringify(map || {}));
+    }
+  } catch {}
+}
+
+function buildStandaloneKeySummary() {
+  const map = loadStandaloneAPIKeys();
+  const airouterRec = map.airouter;
+  const airouterConfigured = !!(airouterRec && airouterRec.apiKey && airouterRec.status !== "failed");
+  const apiKeys = Object.entries(map).map(([providerId, rec]) => ({
+    providerId,
+    baseUrl: rec.baseUrl || "",
+    label: rec.label || providerId,
+    maskedSecret: maskStandaloneSecret(rec.apiKey),
+    enabled: true,
+    configured: !!(rec.apiKey && rec.status !== "failed"),
+    status: rec.status || (rec.apiKey ? "connected" : "not_configured"),
+    error: rec.error || "",
+    lastVerified: rec.lastVerified || rec.updatedAt || new Date().toISOString(),
+    updatedAt: rec.updatedAt || new Date().toISOString(),
+  }));
+  const hasConfiguredProviders = airouterConfigured || apiKeys.some(k => k.configured);
+  const executableModels = STANDALONE_MODEL_CATALOG.map(m => {
+    const configured = airouterConfigured || !!(map[m.providerId] && map[m.providerId].apiKey && map[m.providerId].status !== "failed");
+    return { ...m, configured, executable: configured, available: true };
+  });
+  let prefs = { routingMode: "auto", preferredManualModel: "", enabledModels: executableModels.filter(m => m.executable).map(m => m.key) };
+  try {
+    const savedPrefs = localStorage.getItem(STANDALONE_PREFS_STORAGE);
+    if (savedPrefs) {
+      const parsed = JSON.parse(savedPrefs);
+      prefs = { ...prefs, ...parsed };
+      if ((!prefs.enabledModels || prefs.enabledModels.length === 0) && hasConfiguredProviders) {
+        prefs.enabledModels = executableModels.filter(m => m.executable).map(m => m.key);
+      }
+    }
+  } catch {}
+  return { apiKeys, airouterConfigured, hasConfiguredProviders, executableModels, preferences: prefs };
+}
 
 function initDemoState() {
   if (_demoState) return _demoState;
-
-  let savedUser = null;
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (raw) savedUser = JSON.parse(raw);
-  } catch (_) {}
-
-  let savedAccounts = [];
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem("koda_byoa_accounts") : null;
-    if (raw) savedAccounts = JSON.parse(raw);
-  } catch (_) {}
-
-  if (savedUser && !savedAccounts.some(a => a.providerId === "gemini")) {
-    savedAccounts.unshift({
-      id: "acct_gemini_" + (savedUser.sub || "primary"),
-      provider: "gemini",
-      providerId: "gemini",
-      label: "Google Gemini (BYOA)",
-      email: savedUser.email || "aarancooldki@gmail.com",
-      accountTier: "Google Workspace / AI Account",
-      authType: "oauth_bearer",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected",
-      maskedSecret: "byoa_google_oidc_verified",
-      statusNote: "Connected via Google OIDC Account Session",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
-
-  // Ensure default zero-cost ChatGPT mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "chatgpt")) {
-    savedAccounts.unshift({
-      id: "acct_chatgpt_free",
-      provider: "chatgpt",
-      providerId: "chatgpt",
-      label: "ChatGPT 4o (Demo Mirror)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: true,
-      createdAt: new Date().toISOString()
-    });
-  }
-
-  // Ensure default zero-cost Claude mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "claude")) {
-    savedAccounts.unshift({
-      id: "acct_claude_free",
-      provider: "claude",
-      providerId: "claude",
-      label: "Claude 3.5 Sonnet (Linked App)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
-
-  // Ensure default zero-cost Perplexity mirror account is active
-  if (!savedAccounts.some(a => a.providerId === "perplexity")) {
-    savedAccounts.unshift({
-      id: "acct_perplexity_free",
-      provider: "perplexity",
-      providerId: "perplexity",
-      label: "Perplexity AI (Linked App)",
-      email: "demo@koda.ai",
-      accountTier: "Free Demo Engine",
-      authType: "local_bridge",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected_validated",
-      maskedSecret: "zero_cost_mirror_active",
-      statusNote: "Linked App Active (Zero API Key Required)",
-      isPrimary: false,
-      createdAt: new Date().toISOString()
-    });
-  }
 
   _demoState = {
     isWebDemo: true,
     sessionToken: "demo_tok_" + Math.random().toString(36).slice(2, 10),
     profile: {
-      id: savedUser?.sub ? `user_google_${savedUser.sub}` : "user_web_demo",
-      email: savedUser?.email || "",
-      name: savedUser?.name || "Guest",
-      authStatus: savedUser ? "google_authenticated" : "demo_guest",
+      id: "user_web_demo",
+      email: "",
+      name: "Guest",
+      authStatus: "demo_guest",
       isPrimary: true,
-      linkedEmails: savedUser?.email ? [savedUser.email] : [],
-      googleIdentity: savedUser || null,
+      linkedEmails: [],
+      googleIdentity: null,
     },
     googleAuth: {
-      configured: true,
-      authenticated: !!savedUser,
-      user: savedUser,
+      configured: false,
+      authenticated: false,
+      user: null,
     },
     projects: [
       {
@@ -287,7 +347,7 @@ function initDemoState() {
       { id: "workspace.pin_memory_note", name: "Pin Contextual Memory Note", description: "Writes a new persistent memory note into the project's shared context window. Requires explicit operator approval.", requiresApproval: true, riskLevel: "workspace_write" },
       { id: "workspace.snapshot_audit_summary", name: "Write Security Audit Digest to Project", description: "Compiles recent workspace security audit events and writes a pinned digest into the project context. Requires explicit operator approval.", requiresApproval: true, riskLevel: "workspace_write" }
     ],
-    accounts: savedAccounts,
+    accounts: [],
     approvals: [],
     toolApprovals: [],
     targetEcosystems: ["google_gemini", "anthropic_claude", "openai_chatgpt", "deepseek", "perplexity", "groq", "openrouter", "ollama_local", "mcp_server", "windows_desktop", "android_mobile", "postgresql", "vercel_cloud"]
@@ -297,8 +357,16 @@ function initDemoState() {
 
 export function getBackendBase() {
   if (typeof window !== "undefined") {
+    const host = window.location.hostname || "";
+    if (host === "koda-genesis.vercel.app" || host === "koda-workspace.vercel.app" || host.endsWith(".vercel.app")) {
+      return "";
+    }
     if (window.__KODA_BACKEND_URL__) {
       return window.__KODA_BACKEND_URL__.replace(/\/+$/, "");
+    }
+    const metaTag = document.querySelector('meta[name="koda-backend-url"]');
+    if (metaTag && metaTag.content && metaTag.content.trim()) {
+      return metaTag.content.trim().replace(/\/+$/, "");
     }
     const saved = localStorage.getItem("koda_backend_url");
     if (saved && saved.trim()) {
@@ -306,6 +374,45 @@ export function getBackendBase() {
     }
   }
   return "";
+}
+
+export async function ensureBackendBase() {
+  if (typeof window === "undefined") return "";
+  let base = getBackendBase();
+  if (base) return base;
+
+  const isDesktop = (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
+
+  if (isDesktop) {
+    if (window.__TAURI__?.core?.invoke) {
+      try {
+        base = await window.__TAURI__.core.invoke("get_backend_url");
+      } catch (_) {}
+    }
+    if (!base && window.__TAURI_INTERNALS__?.invoke) {
+      try {
+        base = await window.__TAURI_INTERNALS__.invoke("get_backend_url");
+      } catch (_) {}
+    }
+    if (!base) {
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        base = getBackendBase();
+        if (base) break;
+      }
+    }
+    if (base) {
+      window.__KODA_BACKEND_URL__ = base;
+      try { localStorage.setItem("koda_backend_url", base); } catch (_) {}
+    }
+  }
+  return base || "";
 }
 
 export function resolveURL(path) {
@@ -320,6 +427,7 @@ export function resolveURL(path) {
 }
 
 async function requestJSON(path, options = {}) {
+  await ensureBackendBase();
   const headers = {
     "Content-Type": "application/json",
     ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
@@ -339,19 +447,120 @@ async function requestJSON(path, options = {}) {
 
 export const kodaAPI = {
   async bootstrap() {
+    await ensureBackendBase();
+    syncClientAuthTokens();
     try {
       const data = await requestJSON("/api/v1/bootstrap");
+      if (data && data.runtime && data.runtime.canonicalBackendConnected === false) {
+        throw new Error("Vercel static-edge fallback: entering standalone AiRouter mode");
+      }
       if (data && typeof data.sessionToken === "string" && data.sessionToken) {
         sessionToken = data.sessionToken;
+        try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
       }
       // If server returned valid bootstrap data, backend is active and managed providers are available
       _isWebDemo = false;
       return data;
     } catch (err) {
-      console.warn("Koda local daemon not detected; entering safe client-side Web Demo Mode:", err.message);
+      console.warn("Entering Standalone AiRouter Mode:", err.message);
       _isWebDemo = true;
+      syncClientAuthTokens();
+
+      const isDesktop = typeof window !== "undefined" && (
+        window.location.hostname === "tauri.localhost" ||
+        window.location.protocol === "tauri:" ||
+        !!window.__TAURI_INTERNALS__ ||
+        !!window.__TAURI__ ||
+        !!window.__KODA_DESKTOP__
+      );
+
+      let googleAuth = isDesktop
+        ? { configured: true, authenticated: true, user: { id: "desktop_operator", email: "desktop@kodadev.in", name: "Koda Desktop Operator" } }
+        : (_standaloneUser && _standaloneUser.email
+            ? { configured: true, authenticated: true, user: _standaloneUser }
+            : { configured: true, authenticated: false, user: null });
+
+      if (isDesktop) {
+        _standaloneUser = googleAuth.user;
+      }
+
+      try {
+        const headers = {};
+        if (sessionToken) {
+          headers["X-Koda-Session-Token"] = sessionToken;
+          headers["Authorization"] = "Bearer " + sessionToken;
+        }
+        const statusPath = "/api/v1/auth/status" + (sessionToken ? `?st=${encodeURIComponent(sessionToken)}` : "");
+        const authResp = await fetch(resolveURL(statusPath), {
+          credentials: "include",
+          headers,
+        });
+        if (authResp.ok) {
+          const authData = await authResp.json();
+          if (authData && authData.authenticated && authData.user && authData.user.email) {
+            _standaloneUser = authData.user;
+            if (authData.sessionToken) {
+              sessionToken = authData.sessionToken;
+              try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+            }
+            googleAuth = { configured: true, authenticated: true, user: authData.user };
+            try { localStorage.setItem("koda_google_user", JSON.stringify(authData.user)); } catch (_) {}
+          } else {
+            const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+            const hasFreshUrlAuth = urlParams && (urlParams.get("st") || urlParams.get("u") || urlParams.get("auth") === "success");
+            if (!hasFreshUrlAuth && !isDesktop) {
+              _standaloneUser = null;
+              googleAuth = { configured: !!authData?.configured, authenticated: false, user: null };
+              try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+              try { localStorage.removeItem("koda_session_token"); } catch (_) {}
+              sessionToken = "";
+            }
+          }
+        }
+      } catch (_) {}
+
       const demoData = initDemoState();
-      sessionToken = demoData.sessionToken;
+      demoData.googleAuth = googleAuth;
+      demoData.profile = _standaloneUser ? {
+        id: _standaloneUser.id,
+        email: _standaloneUser.email,
+        name: _standaloneUser.name,
+        picture: _standaloneUser.picture || "",
+        authStatus: "google_oauth",
+      } : null;
+
+      // Restore user-scoped conversation history with strict multi-user isolation
+      try {
+        if (_standaloneUser?.email) {
+          const userEmail = _standaloneUser.email;
+          const saved = localStorage.getItem(`koda_conversations_v2_${userEmail}`);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              demoData.conversations = parsed;
+              _demoState.conversations = parsed;
+            } else {
+              demoData.conversations = [];
+              if (_demoState) _demoState.conversations = [];
+            }
+          } else {
+            demoData.conversations = [];
+            if (_demoState) _demoState.conversations = [];
+          }
+        } else {
+          // Unauthenticated user: empty conversation list, strict isolation
+          demoData.conversations = [];
+          if (_demoState) _demoState.conversations = [];
+        }
+      } catch (_) {}
+
+      const summary = buildStandaloneKeySummary();
+      demoData.userApiKeys = summary.apiKeys;
+      demoData.airouterConfigured = summary.airouterConfigured;
+      demoData.hasConfiguredProviders = summary.hasConfiguredProviders;
+      demoData.executableModels = summary.executableModels;
+      demoData.userModelPreferences = summary.preferences;
+      demoData.sessionToken = sessionToken || "";
       return demoData;
     }
   },
@@ -617,24 +826,24 @@ export const kodaAPI = {
     });
   },
 
-  createConversation(payload) {
-    if (_isWebDemo) {
-      const conv = {
-        id: "conv_" + Math.random().toString(36).slice(2, 10),
-        projectId: payload.projectId || "proj_genesis01",
-        title: payload.title || "New Conversation",
-        providerId: payload.providerId || "koda-sandbox",
-        modelId: payload.modelId || "koda-diagnostic-v1",
-        messages: [],
-        createdAt: new Date().toISOString(),
-      };
-      _demoState.conversations.push(conv);
-      return Promise.resolve(conv);
-    }
-    return requestJSON("/api/v1/conversations", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+  async createConversation(payload = {}) {
+    const userEmail = _standaloneUser?.email || "guest";
+    const conv = {
+      id: "conv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+      projectId: payload.projectId || "proj_genesis01",
+      userId: _standaloneUser?.id || "user_koda",
+      title: payload.title || "Workspace Session",
+      providerId: payload.providerId || "auto",
+      modelId: payload.modelId || "auto",
+      messages: [],
+      createdAt: new Date().toISOString(),
+    };
+    if (!_demoState.conversations) _demoState.conversations = [];
+    _demoState.conversations.unshift(conv);
+    try {
+      localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+    } catch (_) {}
+    return conv;
   },
 
   updateConversation(convId, payload) {
@@ -644,6 +853,10 @@ export const kodaAPI = {
         if (payload.title) conv.title = payload.title;
         if (payload.modelId) conv.modelId = payload.modelId;
       }
+      try {
+        const userEmail = _standaloneUser?.email || "guest";
+        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+      } catch (_) {}
       return Promise.resolve(conv || {});
     }
     return requestJSON(`/api/v1/conversations/${encodeURIComponent(convId)}`, {
@@ -655,6 +868,10 @@ export const kodaAPI = {
   deleteConversation(convId) {
     if (_isWebDemo) {
       _demoState.conversations = _demoState.conversations.filter(x => x.id !== convId);
+      try {
+        const userEmail = _standaloneUser?.email || "guest";
+        localStorage.setItem(`koda_conversations_v2_${userEmail}`, JSON.stringify(_demoState.conversations));
+      } catch (_) {}
       return Promise.resolve({ deleted: convId });
     }
     return requestJSON(`/api/v1/conversations/${encodeURIComponent(convId)}`, {
@@ -792,147 +1009,154 @@ export const kodaAPI = {
       signal = callbacks;
       callbacks = payload || {};
       payload = convId;
-      convId = "conv_auto";
+      convId = "";
     }
     const { onMeta, onDelta, onDone, onError } = callbacks || {};
 
-    let provId = payload.providerId || "auto";
-    let modId = payload.modelId || "";
-    let routingMode = payload.mode || (provId === "auto" || !provId ? "auto" : "manual");
+    const provId = (payload.providerId || "").trim();
+    const modId = (payload.modelId || "").trim();
+    const routingMode = (payload.mode || (provId && provId !== "auto" ? "manual" : "auto")).toLowerCase();
 
-    // 1. Live Managed Provider Backend Streaming via POST /api/chat
-    try {
-      const streamPayload = {
-        prompt: payload.content || "",
-        conversationId: convId,
-        mode: routingMode,
-        provider: provId === "auto" ? "" : provId,
-        model: modId === "auto" ? "" : modId,
-        confirmedCodingSelection: !!payload.confirmedCodingSelection,
-      };
+    const idempotencyKey = "idem_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+    const streamPayload = {
+      prompt: payload.content || "",
+      conversationId: convId,
+      mode: routingMode === "manual" ? "manual" : "auto",
+      provider: routingMode === "manual" && provId !== "auto" ? provId : "",
+      model: routingMode === "manual" && modId !== "auto" ? modId : "",
+      confirmedCodingSelection: !!payload.confirmedCodingSelection,
+      idempotencyKey,
+      ...(_isWebDemo ? {
+        messages: Array.isArray(payload.messages)
+          ? payload.messages
+          : ((_demoState?.conversations || []).find(c => c.id === convId)?.messages || []).map(m => ({ role: m.role, content: m.content })),
+        apiKeys: loadStandaloneAPIKeys(),
+      } : {}),
+    };
 
-      const resp = await fetch(resolveURL("/api/chat"), {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "text/event-stream",
-          ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
-        },
-        body: JSON.stringify(streamPayload),
-        signal,
-      });
-
-      if (!resp.ok) {
-        const errData = await resp.json().catch(() => ({}));
-        let errMsg = errData.message || errData.error || `HTTP ${resp.status}`;
-        let errCode = errData.code || (resp.status === 402 ? "INSUFFICIENT_BALANCE" : `HTTP_${resp.status}`);
-
-        if (resp.status === 402) {
-          errCode = "INSUFFICIENT_BALANCE";
-          errMsg = "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.";
+    // Resilient Fetch with Exponential Backoff Retry on Transient Network Drops
+    async function executeFetchWithRetry(attempt = 1) {
+      try {
+        const res = await fetch(resolveURL("/api/chat"), {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Idempotency-Key": idempotencyKey,
+            ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+          },
+          body: JSON.stringify(streamPayload),
+          signal,
+        });
+        if (!res.ok && [502, 503, 504].includes(res.status) && attempt <= 2) {
+          await new Promise(r => setTimeout(r, attempt * 800));
+          return executeFetchWithRetry(attempt + 1);
         }
-
-        const err = new Error(errMsg);
-        err.code = errCode;
-        err.details = errData;
-        if (onError) onError({ code: errCode, error: errMsg, details: errData });
+        return res;
+      } catch (err) {
+        if (err.name !== "AbortError" && attempt <= 2) {
+          await new Promise(r => setTimeout(r, attempt * 800));
+          return executeFetchWithRetry(attempt + 1);
+        }
         throw err;
       }
+    }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+    const resp = await executeFetchWithRetry();
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      let errMsg = errData.message || errData.error || `HTTP ${resp.status}`;
+      let errCode = errData.code || `HTTP_${resp.status}`;
 
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() || "";
+      const err = new Error(errMsg);
+      err.code = errCode;
+      err.status = resp.status;
+      err.details = errData;
+      if (onError) onError({ code: errCode, error: errMsg, status: resp.status, details: errData });
+      throw err;
+    }
 
-        for (const frame of frames) {
-          const lines = frame.split("\n");
-          let eventName = "message";
-          let dataLine = "";
-          for (const line of lines) {
-            if (line.startsWith("event:")) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith("data:")) {
-              dataLine += line.slice(5).trim();
-            }
-          }
-          if (!dataLine) continue;
-          let parsed;
-          try {
-            parsed = JSON.parse(dataLine);
-          } catch {
-            continue;
-          }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let donePayload = null;
 
-          if (eventName === "delta" || (eventName === "message" && parsed.delta !== undefined)) {
-            if (onDelta) onDelta(parsed.delta || "");
-          } else if (eventName === "done") {
-            if (parsed.conversationTitle && onMeta) {
-              onMeta({ conversationTitle: parsed.conversationTitle, providerId: parsed.provider, modelId: parsed.model });
-            }
-            if (onDone) onDone(parsed);
-          } else if (eventName === "error") {
-            if (onError) onError(parsed);
-            const streamErr = new Error(parsed.error || "Chat turn failed");
-            streamErr.code = parsed.code || "CHAT_ERROR";
-            throw streamErr;
-          } else if (eventName === "meta" && onMeta) {
-            onMeta(parsed);
-          }
+    function parseFrame(frame) {
+      if (!frame || !frame.trim()) return;
+      const lines = frame.split(/\r?\n/);
+      let eventName = "message";
+      let dataLine = "";
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLine += line.slice(5).trim();
         }
       }
-      return;
-    } catch (streamErr) {
-      // Intentional server error codes or abort must not fall back to simulation
-      if (streamErr.name === "AbortError" || streamErr.code === "INSUFFICIENT_BALANCE" || streamErr.code === "MANUAL_PROVIDER_UNAVAILABLE" || streamErr.code === "CODING_SELECTION_REQUIRED") {
+      if (!dataLine) return;
+      let parsed;
+      try {
+        parsed = JSON.parse(dataLine);
+      } catch {
+        return;
+      }
+
+      if (eventName === "delta" || (eventName === "message" && parsed.delta !== undefined)) {
+        if (onDelta) onDelta(parsed.delta || "");
+      } else if (eventName === "done") {
+        donePayload = parsed;
+        if (onMeta) {
+          onMeta({
+            conversationTitle: parsed.conversationTitle,
+            providerId: parsed.provider,
+            modelId: parsed.model,
+            routingMode: parsed.routingMode,
+            usage: parsed.usage,
+          });
+        }
+        if (onDone) onDone(parsed);
+      } else if (eventName === "error") {
+        const errCode = parsed.code || "PROVIDER_EXECUTION_FAILED";
+        const errMsg = parsed.error || "Provider request failed before completing.";
+        if (onError) onError({ code: errCode, error: errMsg, details: parsed });
+        const streamErr = new Error(errMsg);
+        streamErr.code = errCode;
+        streamErr.details = parsed;
         throw streamErr;
+      } else if (eventName === "meta" && onMeta) {
+        onMeta(parsed);
       }
-      console.warn("Backend chat stream unavailable, executing via managed fallback:", streamErr.message);
     }
 
-    // 2. Resilient Managed Fallback (Zero Python Bridges Required)
-    if (onMeta) {
-      onMeta({
-        providerId: provId === "auto" ? "gemini" : provId,
-        modelId: modId || "gemini-2.0-flash",
-      });
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() || "";
+
+      for (const frame of frames) {
+        parseFrame(frame);
+      }
     }
 
-    const cleanPrompt = (payload.content || "").trim();
-    let reply = "";
-
-    if (cleanPrompt.toLowerCase().includes("hello") || cleanPrompt.toLowerCase() === "hi") {
-      reply = "Welcome to **Koda** — your managed AI workspace.\n\nAll model routing, persistent memory notes, and provider infrastructure are configured and active. Type any question, coding goal, or project task to get started!";
-    } else {
-      reply = `I have received your request: "${cleanPrompt.slice(0, 80)}${cleanPrompt.length > 80 ? "..." : ""}".\n\nKoda is running in managed execution mode. Your prompt has been analyzed and routed through our provider infrastructure.`;
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const remainingFrames = buffer.split(/\r?\n\r?\n/);
+      for (const frame of remainingFrames) {
+        parseFrame(frame);
+      }
     }
-
-    const words = reply.split(" ");
-    for (let i = 0; i < words.length; i++) {
-      if (signal && signal.aborted) break;
-      const chunk = (i === 0 ? "" : " ") + words[i];
-      if (onDelta) onDelta(chunk);
-      await new Promise(r => setTimeout(r, 20));
+    if (!donePayload) {
+      const truncErr = new Error("Stream connection closed before response completed.");
+      truncErr.code = "STREAM_TRUNCATED";
+      if (onError) onError({ code: "STREAM_TRUNCATED", error: "Stream connection closed before response completed." });
+      throw truncErr;
     }
-
-    if (onDone) {
-      onDone({
-        tokens: Math.ceil(reply.length / 4),
-        latencyMs: 150,
-        assistantMessage: {
-          content: reply,
-          simulated: false,
-          tokenEstimate: Math.ceil(reply.length / 4),
-        }
-      });
-    }
+    return donePayload;
   },
 
   async getProfile() {
@@ -958,15 +1182,8 @@ export const kodaAPI = {
       remoteAccounts = await requestJSON("/api/v1/accounts");
     } catch (_) {}
 
-    let localAccounts = [];
-    try {
-      const raw = typeof window !== "undefined" ? localStorage.getItem("koda_byoa_accounts") : null;
-      if (raw) localAccounts = JSON.parse(raw);
-    } catch (_) {}
-
     const map = new Map();
     for (const a of (remoteAccounts || [])) { if (a && a.id) map.set(a.id, a); }
-    for (const a of (localAccounts || [])) { if (a && a.id) map.set(a.id, a); }
     if (typeof _demoState !== "undefined" && _demoState && _demoState.accounts) {
       for (const a of _demoState.accounts) { if (a && a.id) map.set(a.id, a); }
     }
@@ -978,69 +1195,14 @@ export const kodaAPI = {
   },
 
   async addAccount(payload) {
-    const provId = payload.providerId || payload.provider || "gemini";
-    let email = payload.email || "";
-    if (!email && typeof window !== "undefined") {
-      try {
-        const u = JSON.parse(localStorage.getItem("koda_google_user") || "{}");
-        if (u.email) email = u.email;
-      } catch (_) {}
+    const data = await requestJSON("/api/v1/accounts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (typeof _demoState !== "undefined" && _demoState && data?.account) {
+      _demoState.accounts = [data.account, ...(_demoState.accounts || []).filter(a => a.id !== data.account.id)];
     }
-    if (!email) email = "aarancooldki@gmail.com";
-
-    const label = payload.label || (provId.toUpperCase() + " Account (BYOA)");
-    const tier = payload.accountTier || "Active BYOA Session";
-    const secret = (payload.secret || "").trim();
-
-    const acct = {
-      id: "acct_" + provId + "_" + Date.now().toString(36),
-      provider: provId,
-      providerId: provId,
-      label,
-      email,
-      accountTier: tier,
-      authType: secret ? "api_key" : "oauth_bearer",
-      status: "active",
-      providerStatus: "ready",
-      connectionState: "connected",
-      maskedSecret: secret ? (secret.length > 8 ? secret.slice(0, 4) + "..." + secret.slice(-4) : "••••••••") : "byoa_session_verified",
-      secret: secret || ("byoa_" + provId + "_session"),
-      isDefault: true,
-      statusNote: "Verified BYOA Account Connection",
-      assignedCategory: payload.assignedCategory || "general",
-      priority: payload.priority || 5,
-      createdAt: new Date().toISOString(),
-    };
-
-    // Save to localStorage
-    try {
-      let existing = [];
-      const raw = localStorage.getItem("koda_byoa_accounts");
-      if (raw) existing = JSON.parse(raw);
-      existing = [acct, ...existing.filter(a => a.providerId !== provId)];
-      localStorage.setItem("koda_byoa_accounts", JSON.stringify(existing));
-    } catch (_) {}
-
-    // Send to serverless API
-    try {
-      await requestJSON("/api/v1/accounts", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-    } catch (_) {}
-
-    if (typeof _demoState !== "undefined" && _demoState) {
-      _demoState.accounts = [acct, ...(_demoState.accounts || []).filter(a => a.providerId !== provId)];
-      if (_demoState.providers) {
-        const p = _demoState.providers.find(x => x.id === provId);
-        if (p) {
-          p.authConfigured = true;
-          p.connectionState = "connected_validated";
-          p.providerStatus = "ready";
-        }
-      }
-    }
-    return acct;
+    return data;
   },
 
   async toggleAccount(accountId, enabled) {
@@ -1181,16 +1343,118 @@ export const kodaAPI = {
     return requestJSON("/api/v1/auth/status");
   },
 
-  async logout(returnTo) {
+  async registerNative({ email, password, displayName } = {}) {
     if (_isWebDemo) {
+      return Promise.reject(new Error("Native registration requires the live Koda backend server."));
+    }
+    const data = await requestJSON("/api/v1/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "", password: password || "", displayName: displayName || "" }),
+    });
+    if (data && data.sessionToken) {
+      sessionToken = data.sessionToken;
+      try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+    }
+    return data;
+  },
+
+  async loginNative({ email, password } = {}) {
+    if (_isWebDemo) {
+      return Promise.reject(new Error("Native sign-in requires the live Koda backend server."));
+    }
+    const data = await requestJSON("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "", password: password || "" }),
+    });
+    if (data && data.sessionToken) {
+      sessionToken = data.sessionToken;
+      try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+    }
+    return data;
+  },
+
+  requestEmailVerification() {
+    return requestJSON("/api/v1/auth/verify-email/request", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  confirmEmailVerification(token) {
+    return requestJSON("/api/v1/auth/verify-email/confirm", {
+      method: "POST",
+      body: JSON.stringify({ token: token || "" }),
+    });
+  },
+
+  requestPasswordReset(email) {
+    return requestJSON("/api/v1/auth/password-reset/request", {
+      method: "POST",
+      body: JSON.stringify({ email: email || "" }),
+    });
+  },
+
+  confirmPasswordReset({ token, newPassword } = {}) {
+    return requestJSON("/api/v1/auth/password-reset/confirm", {
+      method: "POST",
+      body: JSON.stringify({ token: token || "", newPassword: newPassword || "" }),
+    });
+  },
+
+  async revokeAllSessions() {
+    if (_isWebDemo) {
+      sessionToken = "";
+      return Promise.resolve({ ok: true, revokedAll: true });
+    }
+    const res = await requestJSON("/api/v1/auth/sessions/revoke-all", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    sessionToken = "";
+    return res;
+  },
+
+  async logout(returnTo) {
+    try {
+      if (!_isWebDemo) {
+        await requestJSON("/api/v1/auth/logout", {
+          method: "POST",
+        });
+      }
+    } catch (_) {
+    } finally {
+      sessionToken = "";
+      _standaloneUser = null;
       if (_demoState) {
         _demoState.googleAuth = { configured: false, authenticated: false, user: null };
       }
-      return Promise.resolve({ ok: true });
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("koda_session_token");
+          localStorage.removeItem("koda_google_user");
+          localStorage.removeItem("koda_desktop_operator");
+        } catch (_) {}
+      }
     }
-    return requestJSON("/api/v1/auth/logout", {
+    return { ok: true };
+  },
+
+  async loginJudgeDemo() {
+    const resp = await fetch(resolveURL("/api/auth?action=judge-login"), {
       method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
     });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      sessionToken = data.sessionToken || "";
+      if (typeof window !== "undefined") {
+        try { localStorage.setItem("koda_session_token", sessionToken); } catch (_) {}
+        try { localStorage.setItem("koda_google_user", JSON.stringify(data.user)); } catch (_) {}
+      }
+      return data;
+    }
+    throw new Error(data.error || "Failed to sign in with Judge Pass");
   },
 
   getBackendURL() {
@@ -1228,6 +1492,11 @@ export const kodaAPI = {
     if (base) {
       window.location.href = `${base}/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
       return true;
+    }
+    const host = typeof window !== "undefined" ? window.location.hostname : "";
+    const isHostedStatic = host === "kodadev.in" || host.endsWith(".kodadev.in") || host.endsWith(".vercel.app");
+    if (isHostedStatic) {
+      return false;
     }
     window.location.href = `/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
     return true;
@@ -1272,9 +1541,13 @@ export const kodaAPI = {
   },
 
   async exportSnapshot() {
-    const resp = await fetch("/api/v1/workspace/snapshot", {
-      headers: { "X-Koda-Session-Token": sessionToken }
+    const resp = await fetch(resolveURL("/api/v1/workspace/snapshot"), {
+      credentials: "include",
+      headers: sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}
     });
+    if (!resp.ok) {
+      throw new Error(`Snapshot export failed (HTTP ${resp.status})`);
+    }
     const sha256 = resp.headers.get("X-Koda-Snapshot-SHA256") || "";
     const bytes = resp.headers.get("X-Koda-Snapshot-Bytes") || "";
     const text = await resp.text();
@@ -1383,17 +1656,303 @@ export const kodaAPI = {
     return requestJSON("/api/v1/wallet/transactions");
   },
 
-  async createPaymentOrder(packageId, amountMinor, currency = "INR") {
+  async createCheckoutQuote(payload = {}) {
+    return requestJSON("/api/v1/payments/quotes", {
+      method: "POST",
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async createPaymentOrder(packageOrOpts, amountMinor, currency = "INR", provider = "simulated") {
+    let payload;
+    if (packageOrOpts && typeof packageOrOpts === "object") {
+      payload = {
+        quoteId: packageOrOpts.quoteId || "",
+        packageId: packageOrOpts.packageId || "",
+        amountMinor: packageOrOpts.amountMinor || 0,
+        currency: packageOrOpts.currency || "INR",
+        provider: packageOrOpts.provider || "simulated",
+        feeBearerMode: packageOrOpts.feeBearerMode || "",
+        paymentMethod: packageOrOpts.paymentMethod || "",
+      };
+    } else {
+      payload = { packageId: packageOrOpts || "", amountMinor: amountMinor || 0, currency, provider };
+    }
     return requestJSON("/api/v1/payments/orders", {
       method: "POST",
-      body: JSON.stringify({ packageId, amountMinor, currency, provider: "simulated" })
+      body: JSON.stringify(payload)
     });
+  },
+
+  async getUserPreferences() {
+    if (_isWebDemo) {
+      const s = buildStandaloneKeySummary();
+      return { preferences: s.preferences, routingMode: s.preferences.routingMode, executableModels: s.executableModels, hasConfiguredProviders: s.hasConfiguredProviders, airouterConfigured: s.airouterConfigured };
+    }
+    return requestJSON("/api/v1/user/preferences");
+  },
+
+  async updateUserPreferences(payload) {
+    if (_isWebDemo) {
+      const s = buildStandaloneKeySummary();
+      const next = { ...s.preferences, ...(payload || {}), updatedAt: new Date().toISOString() };
+      try { localStorage.setItem(STANDALONE_PREFS_STORAGE, JSON.stringify(next)); } catch {}
+      return { preferences: next, routingMode: next.routingMode, executableModels: s.executableModels, hasConfiguredProviders: s.hasConfiguredProviders, airouterConfigured: s.airouterConfigured };
+    }
+    return requestJSON("/api/v1/user/preferences", {
+      method: "PUT",
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async listUserAPIKeys() {
+    if (_isWebDemo) {
+      return buildStandaloneKeySummary();
+    }
+    return requestJSON("/api/v1/user/api-keys");
+  },
+
+  async saveUserAPIKey(payload) {
+    const isDesktop = typeof window !== "undefined" && (
+      window.location.hostname === "tauri.localhost" ||
+      window.location.protocol === "tauri:" ||
+      !!window.__TAURI_INTERNALS__ ||
+      !!window.__TAURI__ ||
+      !!window.__KODA_DESKTOP__
+    );
+    if (_isWebDemo && !isDesktop) {
+      const apiKey = String(payload?.apiKey || "").trim();
+      const customBaseUrl = String(payload?.baseUrl || "").trim();
+      if (!apiKey) throw new Error("API key cannot be empty");
+
+      let provId = String(payload?.providerId || "airouter").trim().toLowerCase();
+      if (provId === "chatgpt") provId = "openai";
+      if (provId === "claude") provId = "anthropic";
+
+      let baseUrl = customBaseUrl;
+      let label = provId === "airouter" ? "AiRouter" : provId;
+
+      // 1. Immediately record key with "testing" state so persistence is independent and immediate
+      const initialMap = loadStandaloneAPIKeys();
+      initialMap[provId] = {
+        apiKey,
+        baseUrl,
+        label,
+        status: "testing",
+        error: "",
+        lastVerified: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      saveStandaloneAPIKeys(initialMap);
+
+      // 2. Perform live upstream inference verification
+      let verifyOk = false;
+      let verifyError = "";
+      try {
+        const detResp = await fetch(resolveURL("/api/auth?action=detect-key"), {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+          },
+          body: JSON.stringify({ providerId: provId, apiKey, baseUrl: customBaseUrl }),
+        });
+        const detData = await detResp.json().catch(() => ({}));
+        if (detResp.ok && detData.ok) {
+          provId = detData.providerId || provId;
+          baseUrl = detData.baseUrl || customBaseUrl;
+          label = detData.label || label;
+          verifyOk = true;
+        } else {
+          verifyError = detData.error || `HTTP ${detResp.status}: Connection test failed`;
+        }
+      } catch (e) {
+        verifyError = e.message || "Network error while connecting to provider";
+      }
+
+      const map = loadStandaloneAPIKeys();
+      if (verifyOk) {
+        map[provId] = {
+          apiKey,
+          baseUrl,
+          label,
+          status: "connected",
+          error: "",
+          lastVerified: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAPIKeys(map);
+        return { ...buildStandaloneKeySummary(), detectedLabel: label, verified: true };
+      } else {
+        // Record failed state so UI reflects it immediately
+        map[provId] = {
+          apiKey,
+          baseUrl,
+          label,
+          status: "failed",
+          error: verifyError,
+          lastVerified: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        saveStandaloneAPIKeys(map);
+        const err = new Error(verifyError);
+        err.code = "CONNECTION_FAILED";
+        throw err;
+      }
+    }
+    return requestJSON("/api/v1/user/api-keys", {
+      method: "PUT",
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async deleteUserAPIKey(providerId) {
+    const isDesktop = typeof window !== "undefined" && (
+      window.location.hostname === "tauri.localhost" ||
+      window.location.protocol === "tauri:" ||
+      !!window.__TAURI_INTERNALS__ ||
+      !!window.__TAURI__ ||
+      !!window.__KODA_DESKTOP__
+    );
+    if (_isWebDemo && !isDesktop) {
+      let provId = String(providerId || "").trim().toLowerCase();
+      if (provId === "chatgpt") provId = "openai";
+      if (provId === "claude") provId = "anthropic";
+      const map = loadStandaloneAPIKeys();
+      delete map[provId];
+      saveStandaloneAPIKeys(map);
+      return { deleted: provId, ...buildStandaloneKeySummary() };
+    }
+    return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}`, {
+      method: "DELETE"
+    });
+  },
+
+  async validateUserAPIKey(providerId, apiKey = "", baseUrl = "") {
+    const isDesktop = typeof window !== "undefined" && (
+      window.location.hostname === "tauri.localhost" ||
+      window.location.protocol === "tauri:" ||
+      !!window.__TAURI_INTERNALS__ ||
+      !!window.__TAURI__ ||
+      !!window.__KODA_DESKTOP__
+    );
+    if (_isWebDemo && !isDesktop) {
+      let provId = String(providerId || "airouter").trim().toLowerCase();
+      if (provId === "chatgpt") provId = "openai";
+      if (provId === "claude") provId = "anthropic";
+
+      const map = loadStandaloneAPIKeys();
+      const key = String(apiKey || map[provId]?.apiKey || "").trim();
+      const bUrl = String(baseUrl || map[provId]?.baseUrl || "").trim();
+      if (!key) return { valid: false, providerId: provId, error: "No API key provided" };
+
+      try {
+        const resp = await fetch(resolveURL("/api/auth?action=detect-key"), {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(sessionToken ? { "X-Koda-Session-Token": sessionToken } : {}),
+          },
+          body: JSON.stringify({ providerId: provId, apiKey: key, baseUrl: bUrl }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.ok) {
+          map[provId] = {
+            ...(map[provId] || {}),
+            apiKey: key,
+            baseUrl: data.baseUrl || bUrl,
+            label: data.label || provId,
+            status: "connected",
+            error: "",
+            lastVerified: new Date().toISOString()
+          };
+          saveStandaloneAPIKeys(map);
+          return { valid: true, providerId: provId, label: data.label };
+        }
+        map[provId] = {
+          ...(map[provId] || {}),
+          apiKey: key,
+          status: "failed",
+          error: data.error || `HTTP ${resp.status}: Verification failed`,
+          lastVerified: new Date().toISOString()
+        };
+        saveStandaloneAPIKeys(map);
+        return { valid: false, providerId: provId, error: data.error || `HTTP ${resp.status}: Verification failed` };
+      } catch (e) {
+        return { valid: false, providerId: provId, error: e.message || "Network error while connecting" };
+      }
+    }
+    return requestJSON(`/api/v1/user/api-keys/${encodeURIComponent(providerId)}/validate`, {
+      method: "POST",
+      body: JSON.stringify({ apiKey, baseUrl })
+    });
+  },
+
+  async getWalletQuote(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.packageId) qs.set("packageId", params.packageId);
+    if (params.amountInr) qs.set("amountInr", String(params.amountInr));
+    if (params.amountMinor) qs.set("amountMinor", String(params.amountMinor));
+    const q = qs.toString();
+    return requestJSON(`/api/v1/wallet/quote${q ? "?" + q : ""}`);
   },
 
   async simulatePaymentComplete(orderId, status = "success") {
     return requestJSON("/api/v1/payments/simulate/complete", {
       method: "POST",
       body: JSON.stringify({ orderId, status })
+    });
+  },
+
+  async compressUploadedFile(file, maxDimension = 1920, quality = 0.85) {
+    if (!file) return null;
+    const MAX_ALLOWED_BYTES = 5 * 1024 * 1024; // 5 MB upload limit
+    if (file.size > MAX_ALLOWED_BYTES) {
+      throw new Error(`File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds maximum limit of 5MB.`);
+    }
+    if (!file.type || !file.type.startsWith("image/")) {
+      return file;
+    }
+    return new Promise((resolve) => {
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        img.onload = () => {
+          let width = img.width;
+          let height = img.height;
+          if (width > maxDimension || height > maxDimension) {
+            if (width > height) {
+              height = Math.round((height * maxDimension) / width);
+              width = maxDimension;
+            } else {
+              width = Math.round((width * maxDimension) / height);
+              height = maxDimension;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(
+            (blob) => {
+              if (blob) {
+                resolve(new File([blob], file.name, { type: "image/jpeg", lastModified: Date.now() }));
+              } else {
+                resolve(file);
+              }
+            },
+            "image/jpeg",
+            quality
+          );
+        };
+        img.onerror = () => resolve(file);
+        img.src = e.target.result;
+      };
+      reader.onerror = () => resolve(file);
+      reader.readAsDataURL(file);
     });
   }
 };

@@ -1118,6 +1118,14 @@ button, input, select, textarea {
   display: block;
 }
 
+.rail__wallet-pill {
+  display: none;
+}
+
+.app.is-sidebar-expanded .rail__wallet-pill {
+  display: flex;
+}
+
 .rail__threads {
   display: none;
   flex-direction: column;
@@ -1229,7 +1237,10 @@ button, input, select, textarea {
 .feed {
   grid-area: feed;
   overflow-y: auto;
-  overflow-anchor: auto;
+  overflow-anchor: none;
+  scroll-behavior: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   padding: var(--space-4) var(--space-6);
   display: flex;
   flex-direction: column;
@@ -1340,19 +1351,21 @@ button, input, select, textarea {
 
 /* Message Cards */
 .message-card {
-  background-color: var(--panel);
-  border: 1px solid var(--panel-border);
-  box-shadow: var(--panel-glow);
-  border-radius: var(--radius-panel);
-  padding: 20px;
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 6px 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .message-card--user {
-  background-color: rgba(255, 255, 255, 0.03);
-  border-color: var(--line);
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: 12px 16px;
   align-self: flex-end;
   max-width: 85%;
 }
@@ -1422,15 +1435,57 @@ button, input, select, textarea {
 /* Composer Bar (Single Bar) */
 .comp {
   grid-area: comp;
-  padding: var(--space-2) var(--space-6) var(--space-3);
+  padding: 12px var(--space-6) 24px;
   background-color: var(--bg);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid transparent;
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-width: 900px;
   width: 100%;
   margin: 0 auto;
+  transition: border-color 0.25s ease;
+}
+
+.app:not(.is-empty-chat) .comp {
+  border-top: 1px solid var(--line);
+}
+
+.app.is-empty-chat .feed {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: var(--space-4) var(--space-6);
+  min-height: 0;
+}
+
+.app.is-empty-chat .feed__inner {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  margin: auto 0;
+  flex: 1;
+  width: 100%;
+  max-width: 840px;
+}
+
+.app.is-empty-chat .home-hero {
+  margin: auto 0;
+  padding: 0;
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.app.is-empty-chat .comp {
+  margin-bottom: 0;
+  border-top-color: transparent;
 }
 
 .composer-bar {
@@ -1961,21 +2016,60 @@ optgroup {
   gap: 8px;
 }
 
-.scroll-pill {
+.scroll-pill.is-streaming {
   position: fixed;
-  bottom: 80px;
+  bottom: 84px;
   left: 50%;
   transform: translateX(-50%);
-  background: #ffffff;
-  color: #000000;
-  border: none;
-  border-radius: var(--radius-chip);
+  background: rgba(24, 24, 27, 0.92);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 20px;
   padding: 6px 14px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   z-index: 50;
+  transition: all 0.15s ease;
+}
+.scroll-pill.is-streaming .pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3b82f6;
+  box-shadow: 0 0 6px #3b82f6;
+  display: inline-block;
+}
+.scroll-pill.is-idle {
+  position: fixed;
+  bottom: 84px;
+  right: 28px;
+  background: rgba(30, 30, 35, 0.88);
+  backdrop-filter: blur(6px);
+  color: var(--text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  z-index: 50;
+  transition: all 0.15s ease;
+}
+.scroll-pill.is-idle:hover {
+  background: rgba(45, 45, 52, 0.95);
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.22);
+  transform: translateY(-2px);
 }
 
 /* --------------------------------------------------------------------------
@@ -2044,6 +2138,25 @@ optgroup {
 .message-card:hover .btn-copy-msg,
 .message-card:focus-within .btn-copy-msg {
   opacity: 1;
+}
+
+/* Code block box and copy button styling */
+.code-wrapper {
+  position: relative;
+  transition: border-color 0.15s ease;
+}
+.code-wrapper:hover {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+.btn-copy-code:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: var(--text) !important;
+}
+.math-block {
+  transition: border-color 0.15s ease;
+}
+.math-block:hover {
+  border-left-color: #93c5fd !important;
 }
 
 /* Account Center Modal & Form Components */

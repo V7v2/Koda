@@ -1,18 +1,8 @@
 // settings-service.js — Reactive settings management and live persistence for Koda
 
-import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js?v=20261107_v2";
+import { DEFAULT_SETTINGS, validateSettings } from "./settings-model.js?v=20261111_v3";
 
-function getStorageKey() {
-  try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (raw) {
-      const u = JSON.parse(raw);
-      if (u && u.sub) return `koda_settings_${u.sub}`;
-    }
-  } catch (_) {}
-  return "koda_settings_v1";
-}
-const STORAGE_KEY = getStorageKey();
+const STORAGE_KEY = "koda_settings_v1";
 const listeners = new Set();
 let currentSettings = null;
 
@@ -36,22 +26,6 @@ export function loadSettings() {
     if (activeTheme === "light" || activeTheme === "dark") {
       currentSettings.appearance = currentSettings.appearance || {};
       currentSettings.appearance.theme = activeTheme;
-    }
-  } catch (_) {}
-  // Sync with active Google session if present
-  try {
-    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (gRaw) {
-      const gUser = JSON.parse(gRaw);
-      if (gUser && gUser.email) {
-        currentSettings.account = currentSettings.account || {};
-        currentSettings.account.googleConnected = true;
-        currentSettings.account.googleEmail = gUser.email;
-        if (gUser.name) currentSettings.account.displayName = gUser.name;
-        if (gUser.email) currentSettings.account.email = gUser.email;
-        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
-        currentSettings.account.loginMethod = "google_oidc";
-      }
     }
   } catch (_) {}
 
@@ -82,23 +56,6 @@ export function saveSettings(partial) {
     console.error("[SettingsService] Failed to save settings to localStorage:", err);
   }
 
-  // Sync with active Google session if present
-  try {
-    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (gRaw) {
-      const gUser = JSON.parse(gRaw);
-      if (gUser && gUser.email) {
-        currentSettings.account = currentSettings.account || {};
-        currentSettings.account.googleConnected = true;
-        currentSettings.account.googleEmail = gUser.email;
-        if (gUser.name) currentSettings.account.displayName = gUser.name;
-        if (gUser.email) currentSettings.account.email = gUser.email;
-        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
-        currentSettings.account.loginMethod = "google_oidc";
-      }
-    }
-  } catch (_) {}
-
   applySettingsLive(currentSettings);
   notifyListeners(currentSettings);
   return currentSettings;
@@ -120,22 +77,6 @@ export function resetAll() {
   } catch (err) {
     console.error("[SettingsService] Failed to reset settings in localStorage:", err);
   }
-  // Sync with active Google session if present
-  try {
-    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (gRaw) {
-      const gUser = JSON.parse(gRaw);
-      if (gUser && gUser.email) {
-        currentSettings.account = currentSettings.account || {};
-        currentSettings.account.googleConnected = true;
-        currentSettings.account.googleEmail = gUser.email;
-        if (gUser.name) currentSettings.account.displayName = gUser.name;
-        if (gUser.email) currentSettings.account.email = gUser.email;
-        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
-        currentSettings.account.loginMethod = "google_oidc";
-      }
-    }
-  } catch (_) {}
 
   applySettingsLive(currentSettings);
   notifyListeners(currentSettings);
@@ -174,23 +115,6 @@ export function importSettings(jsonString) {
     const validated = validateSettings(parsed);
     currentSettings = validated;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentSettings));
-    // Sync with active Google session if present
-  try {
-    const gRaw = typeof window !== "undefined" ? localStorage.getItem("koda_google_user") : null;
-    if (gRaw) {
-      const gUser = JSON.parse(gRaw);
-      if (gUser && gUser.email) {
-        currentSettings.account = currentSettings.account || {};
-        currentSettings.account.googleConnected = true;
-        currentSettings.account.googleEmail = gUser.email;
-        if (gUser.name) currentSettings.account.displayName = gUser.name;
-        if (gUser.email) currentSettings.account.email = gUser.email;
-        if (gUser.picture) currentSettings.account.avatarUrl = gUser.picture;
-        currentSettings.account.loginMethod = "google_oidc";
-      }
-    }
-  } catch (_) {}
-
   applySettingsLive(currentSettings);
     notifyListeners(currentSettings);
     return { success: true };

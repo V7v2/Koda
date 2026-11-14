@@ -82,12 +82,12 @@ func TestRouter_ManualModeCompliance(t *testing.T) {
 	ctx := context.Background()
 
 	// A. Successful manual choice
-	decManual, err := router.SelectModel(ctx, IntentCoding, ComplexityLow, ModeManual, "chatgpt", "gpt-4o")
+	decManual, err := router.SelectModel(ctx, IntentCoding, ComplexityLow, ModeManual, "chatgpt", "gpt-4.1")
 	if err != nil {
 		t.Fatalf("expected manual choice to succeed, got %v", err)
 	}
-	if decManual.SelectedProvider != "chatgpt" || decManual.SelectedModel != "gpt-4o" {
-		t.Errorf("expected manual choice chatgpt/gpt-4o to be respected, got %s/%s",
+	if decManual.SelectedProvider != "chatgpt" || decManual.SelectedModel != "gpt-4.1" {
+		t.Errorf("expected manual choice chatgpt/gpt-4.1 to be respected, got %s/%s",
 			decManual.SelectedProvider, decManual.SelectedModel)
 	}
 
@@ -108,7 +108,7 @@ func TestRouter_ManualModeCompliance(t *testing.T) {
 
 	// D. Unavailable / degraded provider in manual mode -> MUST NOT silently reroute
 	eng.Capabilities().SetProviderHealth("chatgpt", false)
-	_, errDegraded := router.SelectModel(ctx, IntentCoding, ComplexityLow, ModeManual, "chatgpt", "gpt-4o")
+	_, errDegraded := router.SelectModel(ctx, IntentCoding, ComplexityLow, ModeManual, "chatgpt", "gpt-4.1")
 	if !errors.Is(errDegraded, ErrManualProviderUnavailable) {
 		t.Errorf("expected ErrManualProviderUnavailable, got %v", errDegraded)
 	}
@@ -146,11 +146,14 @@ func TestPlanner_MultiStageDecomposition(t *testing.T) {
 	if !strings.Contains(task.Stages[0].Title, "Research") {
 		t.Errorf("stage 1 title expected to mention research, got: %s", task.Stages[0].Title)
 	}
-	if !strings.Contains(task.Stages[1].Title, "Inspection") && !strings.Contains(task.Stages[1].Title, "Browser") {
-		t.Errorf("stage 2 expected to mention inspection, got: %s", task.Stages[1].Title)
+	if !strings.Contains(task.Stages[1].Title, "Analysis") && !strings.Contains(task.Stages[1].Title, "Architecture") {
+		t.Errorf("stage 2 expected to mention analysis/architecture, got: %s", task.Stages[1].Title)
 	}
-	if !strings.Contains(task.Stages[2].Title, "Implementation") && !strings.Contains(task.Stages[2].Title, "Engineering") {
-		t.Errorf("stage 3 expected to mention implementation, got: %s", task.Stages[2].Title)
+	if !strings.Contains(task.Stages[2].Title, "Design") && !strings.Contains(task.Stages[2].Title, "Interface") {
+		t.Errorf("stage 3 expected to mention design/interface, got: %s", task.Stages[2].Title)
+	}
+	if !strings.Contains(task.Stages[3].Title, "Implementation") && !strings.Contains(task.Stages[3].Title, "Engineering") {
+		t.Errorf("stage 4 expected to mention implementation/engineering, got: %s", task.Stages[3].Title)
 	}
 
 	// Test empty goal fails

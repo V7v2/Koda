@@ -1,0 +1,101 @@
+name: Koda CI
+
+on:
+  push:
+    branches: ["main", "koda-2-0"]
+  pull_request:
+    branches: ["main", "koda-2-0"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-race:
+    name: Linux Tests, PostgreSQL Integration & Race Check
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: koda_ci
+          POSTGRES_PASSWORD: koda_ci_password
+          POSTGRES_DB: koda_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U koda_ci -d koda_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      CGO_ENABLED: "1"
+      KODA_TEST_POSTGRES_URL: postgres://koda_ci:koda_ci_password@127.0.0.1:5432/koda_ci?sslmode=disable
+
+    steps:
+      - name: Stage A1 - Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Stage A2 - Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Stage A3 - Verify modules & whitespace
+        run: |
+          go mod download
+          go mod verify
+          git diff --check
+
+      - name: Stage B - Static analysis (go vet)
+        run: go vet ./...
+
+      - name: Stage C1 - Verify PostgreSQL CI service is active (fail if missing)
+        run: |
+          test -n "$KODA_TEST_POSTGRES_URL"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client gcc >/dev/null
+          pg_isready -h 127.0.0.1 -p 5432 -U koda_ci -d koda_ci
+
+      - name: Stage C2 - Run full Go unit & PostgreSQL integration suite
+        run: |
+          go test -count=1 ./...
+          go test -v -count=1 ./internal/billing/... -run TestPG_
+          go test -v -count=1 ./internal/server/... -run TestPG_
+
+      - name: Stage D - Race detection with CGO enabled
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
+
+      - name: Stage E - Build packages, executable & smoke-test migrations
+        run: |
+          go build ./...
+          go build -o /tmp/koda ./cmd/koda
+          psql "$KODA_TEST_POSTGRES_URL" -c "CREATE DATABASE koda_ci_mig;"
+          DATABASE_URL="postgres://koda_ci:koda_ci_password@127.0.0.1:5432/koda_ci_mig?sslmode=disable" /tmp/koda -migrate
+          psql "postgres://koda_ci:koda_ci_password@127.0.0.1:5432/koda_ci_mig?sslmode=disable" -t -A -c "SELECT COUNT(*) FROM schema_migrations;" | grep -qx "10"
+
+  docker-build:
+    name: Docker Image Build Verification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production Docker image
+        run: docker build -t koda-ci:verify .
+
+      - name: Verify non-root user and absence of .env files in image
+        run: |
+          IMAGE_USER=$(docker inspect --format='{{.Config.User}}' koda-ci:verify)
+          echo "Image user: $IMAGE_USER"
+          test "$IMAGE_USER" = "koda:koda"
+          if docker run --rm --entrypoint sh koda-ci:verify -c 'ls -a /app | grep -E "^\.env"'; then
+            echo "ERROR: .env file found in image!"
+            exit 1
+          fi

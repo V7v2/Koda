@@ -84,9 +84,9 @@ async function refreshWorkspace(preserveSelection = true) {
   const data = await kodaAPI.bootstrap();
   state.runtime = data.runtime;
   state.profile = data.profile || {
-    email: "aarancooldki@gmail.com",
-    name: "Aaran (Founder)",
-    isPrimary: true,
+    email: "",
+    name: "Guest",
+    isPrimary: false,
     linkedEmails: [],
   };
   state.providers = data.providers || [];
@@ -234,7 +234,7 @@ function renderApp() {
           </div>
           <div class="rail-footer-row">
             <button class="ghost-btn" data-action="open-settings">⚙ Runtime & Providers</button>
-            <a href="/api/v1/workspace/snapshot${kodaAPI.getSessionToken() ? '?token=' + encodeURIComponent(kodaAPI.getSessionToken()) : ''}" class="ghost-btn" style="text-decoration:none;justify-content:center;">⇩ Snapshot</a>
+            <a href="/api/v1/workspace/snapshot" class="ghost-btn" style="text-decoration:none;justify-content:center;">⇩ Snapshot</a>
           </div>
         </div>
       </aside>
@@ -999,9 +999,8 @@ document.addEventListener("click", async (e) => {
       await kodaAPI.connectAccount({
         providerId: "chatgpt",
         label: "Primary Google Identity",
-        email: state.profile?.email || "aarancooldki@gmail.com",
+        email: state.profile?.email || "",
         accountTier: "Plus / Pro",
-        secret: "session_google_aarancooldki",
       });
       await refreshWorkspace(true);
       state.activeModal = null;
@@ -1013,9 +1012,8 @@ document.addEventListener("click", async (e) => {
       await kodaAPI.connectAccount({
         providerId: prov,
         label: `${prov.toUpperCase()} Session`,
-        email: state.profile?.email || "aarancooldki@gmail.com",
+        email: state.profile?.email || "",
         accountTier: "Active Session",
-        secret: `session_${prov}_aarancooldki`,
       });
       await refreshWorkspace(true);
       state.activeModal = null;

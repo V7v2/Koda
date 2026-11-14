@@ -1,21 +1,10 @@
+// Standalone Vercel Google OAuth login is retired; canonical Google OIDC
+// runs on the Koda Go backend with PKCE, single-use state, and JWKS verification.
 export default function handler(req, res) {
-  const clientId = process.env.GOOGLE_CLIENT_ID || "996217055398-nb71jjvd4pjmscb2spjtv1dtfckocpob.apps.googleusercontent.com";
-  const host = req.headers["x-forwarded-host"] || req.headers.host || "dist-two-wine-73.vercel.app";
-  const proto = req.headers["x-forwarded-proto"] || "https";
-  const redirectUri = `${proto}://${host}/auth/google/callback`;
-  
-  const returnTo = req.query.return_to || "/app.html";
-  const statePayload = Buffer.from(JSON.stringify({ returnTo, ts: Date.now() })).toString("base64url");
-  
-  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  authUrl.searchParams.set("client_id", clientId);
-  authUrl.searchParams.set("redirect_uri", redirectUri);
-  authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("scope", "openid email profile");
-  authUrl.searchParams.set("access_type", "offline");
-  authUrl.searchParams.set("prompt", "select_account");
-  authUrl.searchParams.set("state", statePayload);
-  
-  res.writeHead(302, { Location: authUrl.toString() });
-  res.end();
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(503).json({
+    ok: false,
+    code: "CANONICAL_BACKEND_REQUIRED",
+    error: "Google OAuth login requires the canonical Koda Go backend."
+  });
 }

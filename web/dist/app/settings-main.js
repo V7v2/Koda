@@ -1,8 +1,8 @@
-import { kodaAPI } from "./api.js";
+import { kodaAPI, resolveURL } from "./api.js";
 // settings-main.js — Main application driver for Koda Settings Control Centre
 
-import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js?v=20261107_v2";
-import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261107_v2";
+import { getSettings, saveSettings, updateSection, resetSection, resetAll, subscribe, applySettingsLive, exportSettings } from "./settings-service.js?v=20261111_v3";
+import { renderSettingsPage, SECTIONS_METADATA } from "./settings-components.js?v=20261111_v3";
 
 let activeSection = "account";
 let searchQuery = "";
@@ -61,6 +61,102 @@ function parseRoute() {
   return "account";
 }
 
+async function probeDeveloperHealth(customUrl) {
+  const target = (customUrl !== undefined ? customUrl : (kodaAPI.getBackendURL?.() || window.location.origin)).replace(/\/+$/, "");
+  const start = performance.now();
+  try {
+    const res = await kodaAPI.checkBackendHealth(target);
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    if (res.ok) {
+      window.__koda_dev_health = { ok: true, mode: "go-engine", latencyMs, endpoint: target, data: res.data || null };
+      return window.__koda_dev_health;
+    }
+  } catch (_) {}
+  try {
+    const resp = await fetch(`${target}/api/v1/bootstrap`, { credentials: "include" });
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    if (resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      const mode = data?.runtime?.bindAddress === "vercel-serverless" ? "vercel-serverless" : "go-engine";
+      window.__koda_dev_health = { ok: true, mode, latencyMs, endpoint: target, runtime: data?.runtime || null };
+      return window.__koda_dev_health;
+    }
+    window.__koda_dev_health = { ok: false, error: `HTTP ${resp.status}`, latencyMs, endpoint: target };
+    return window.__koda_dev_health;
+  } catch (err) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    window.__koda_dev_health = { ok: false, error: err?.message || "network error", latencyMs, endpoint: target };
+    return window.__koda_dev_health;
+  }
+}
+
+async function syncBackendSettingsData() {
+  const boot = await kodaAPI.bootstrap().catch(() => null);
+  if (boot) {
+    window.__koda_auth_bootstrap = boot;
+    const settings = getSettings();
+    const acct = { ...(settings.account || {}) };
+    if (boot.nativeAuth && boot.nativeAuth.authenticated && boot.nativeAuth.user) {
+      const u = boot.nativeAuth.user;
+      acct.loginMethod = "koda_native";
+      acct.googleConnected = false;
+      acct.googleEmail = "";
+      acct.email = u.email || "";
+      acct.displayName = u.displayName || u.email || "User";
+      acct.emailVerified = !!u.emailVerified;
+    } else if (boot.googleAuth && boot.googleAuth.authenticated && boot.googleAuth.user) {
+      const gu = boot.googleAuth.user;
+      acct.loginMethod = "google_oidc";
+      acct.googleConnected = true;
+      acct.googleEmail = gu.email || "";
+      acct.email = gu.email || "";
+      acct.displayName = gu.name || gu.email || "User";
+      acct.emailVerified = true;
+    } else {
+      acct.loginMethod = "local_session";
+      acct.googleConnected = false;
+      acct.googleEmail = "";
+      acct.email = "";
+      acct.displayName = "Guest";
+      acct.emailVerified = false;
+    }
+    saveSettings({ account: acct });
+  }
+  const [userPrefsRes, keysRes] = await Promise.all([
+    kodaAPI.getUserPreferences().catch(() => null),
+    kodaAPI.listUserAPIKeys().catch(() => null),
+  ]);
+  if (userPrefsRes) {
+    if (Array.isArray(userPrefsRes.executableModels)) {
+      window.__koda_executable_models = userPrefsRes.executableModels;
+    }
+    if (userPrefsRes.preferences) {
+      const prefs = userPrefsRes.preferences;
+      updateSection("ai", {
+        routingMode: prefs.routingMode === "manual" ? "manual" : "auto",
+        enabledModels: Array.isArray(prefs.enabledModels) ? prefs.enabledModels : [],
+        preferredManualModel: prefs.preferredManualModel || "",
+      });
+    }
+  }
+  if (!Array.isArray(window.__koda_executable_models) || window.__koda_executable_models.length === 0) {
+    const engineRes = await kodaAPI.getEngineModels().catch(() => null);
+    if (engineRes && Array.isArray(engineRes.executableModels)) {
+      window.__koda_executable_models = engineRes.executableModels;
+    }
+  }
+  window.__koda_models_loaded = true;
+  if (activeSection === "developer" || !window.__koda_dev_health) {
+    await probeDeveloperHealth().catch(() => null);
+  }
+  if (keysRes) {
+    if (Array.isArray(keysRes.apiKeys)) window.__koda_user_apikeys = keysRes.apiKeys;
+    window.__koda_airouter_configured = !!keysRes.airouterConfigured;
+    if (Array.isArray(keysRes.executableModels)) window.__koda_executable_models = keysRes.executableModels;
+  }
+  render();
+}
+
 function navigateTo(sectionId, updateHistory = true) {
   if (!SECTIONS_METADATA.some(sec => sec.id === sectionId)) return;
   activeSection = sectionId;
@@ -69,14 +165,7 @@ function navigateTo(sectionId, updateHistory = true) {
     window.history.pushState({ section: sectionId }, "", `/settings/${sectionId}`);
   }
   render();
-  kodaAPI.getWalletSummary().then(w => {
-    window.__koda_wallet = w;
-    render();
-  }).catch(() => {});
-  kodaAPI.getWalletUsage().then(u => {
-    window.__koda_wallet_usage = u;
-    render();
-  }).catch(() => {});
+  syncBackendSettingsData();
 }
 
 function render() {
@@ -84,8 +173,9 @@ function render() {
   if (!mount) return;
 
   const settings = getSettings();
-  if (window.__koda_wallet) settings.wallet = window.__koda_wallet;
-  if (window.__koda_wallet_usage) settings.walletUsage = window.__koda_wallet_usage;
+  if (window.__koda_user_apikeys) settings.userApiKeys = window.__koda_user_apikeys;
+  settings.airouterConfigured = !!window.__koda_airouter_configured;
+  if (window.__koda_executable_models) settings.executableModels = window.__koda_executable_models;
   mount.innerHTML = renderSettingsPage(activeSection, settings, searchQuery);
 
   if (pendingConfirm) {
@@ -126,6 +216,9 @@ function attachEvents() {
       const key = segBtn.getAttribute("data-setting-key");
       const val = segBtn.getAttribute("data-value");
       updateSection(section, { [key]: val });
+      if (section === "ai" && key === "routingMode") {
+        kodaAPI.updateUserPreferences?.({ routingMode: val }).catch(() => {});
+      }
       showToast("Saved");
       render();
       return;
@@ -191,17 +284,25 @@ function attachEvents() {
       return;
     }
 
-    // Test Provider Connection
+    // Verify Backend Provider Status
     const testProvBtn = e.target.closest("[data-action='test-provider-connection']");
     if (testProvBtn) {
       const provId = testProvBtn.getAttribute("data-provider-id");
-      testProvBtn.innerText = "Testing…";
+      testProvBtn.innerText = "Checking…";
       testProvBtn.disabled = true;
-      setTimeout(() => {
-        showToast(`${provId.toUpperCase()} mirror ping succeeded (82ms latency)`, "ok");
-        testProvBtn.innerText = "Test";
+      kodaAPI.getEngineModels().then(res => {
+        const execs = (res.executableModels || []).filter(m => m.providerId === provId && m.configured);
+        if (execs.length > 0) {
+          showToast(`${provId.toUpperCase()}: ${execs.length} managed model(s) configured on backend`, "ok");
+        } else {
+          showToast(`${provId.toUpperCase()}: No backend API key configured on server`, "warn");
+        }
+      }).catch(err => {
+        showToast("Status check failed: " + err.message, "err");
+      }).finally(() => {
+        testProvBtn.innerText = "Check Status";
         testProvBtn.disabled = false;
-      }, 700);
+      });
       return;
     }
 
@@ -268,12 +369,6 @@ function attachEvents() {
 
             try {
               localStorage.setItem("koda_custom_avatar", dataUrl);
-              const gRaw = localStorage.getItem("koda_google_user");
-              if (gRaw) {
-                const gUser = JSON.parse(gRaw);
-                gUser.picture = dataUrl;
-                localStorage.setItem("koda_google_user", JSON.stringify(gUser));
-              }
             } catch (err) {
               console.warn("Storage warning:", err);
             }
@@ -297,12 +392,6 @@ function attachEvents() {
     if (removeAvatarBtn) {
       try {
         localStorage.removeItem("koda_custom_avatar");
-        const gRaw = localStorage.getItem("koda_google_user");
-        if (gRaw) {
-          const gUser = JSON.parse(gRaw);
-          gUser.picture = "";
-          localStorage.setItem("koda_google_user", JSON.stringify(gUser));
-        }
       } catch (_) {}
       const settings = getSettings();
       settings.account.avatarUrl = "";
@@ -312,26 +401,164 @@ function attachEvents() {
       return;
     }
 
+    // Native Koda Auth mode switches & canonical Go auth submissions
+    const nativeModeBtn = e.target.closest("[data-action='settings-native-mode']");
+    if (nativeModeBtn) {
+      const mode = nativeModeBtn.getAttribute("data-mode") || "entry";
+      const prev = window.__koda_native_ui || {};
+      const typedEmail = document.getElementById("settings-auth-email")?.value?.trim();
+      window.__koda_native_ui = { ...prev, mode, email: typedEmail || prev.email || "", error: "", notice: "", loading: false };
+      render();
+      return;
+    }
+
+    const emailContinueBtn = e.target.closest("[data-action='settings-email-continue']");
+    if (emailContinueBtn) {
+      const prev = window.__koda_native_ui || {};
+      const email = document.getElementById("settings-auth-email")?.value?.trim() || prev.email || "";
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        window.__koda_native_ui = { ...prev, mode: "entry", email, error: "Enter a valid email address.", notice: "", loading: false };
+        render();
+        return;
+      }
+      window.__koda_native_ui = { ...prev, mode: "password", email, error: "", notice: "", loading: false };
+      render();
+      return;
+    }
+
+    const submitLoginBtn = e.target.closest("[data-action='settings-submit-login']");
+    if (submitLoginBtn) {
+      const prev = window.__koda_native_ui || {};
+      const email = document.getElementById("settings-auth-email")?.value?.trim() || prev.email || "";
+      const password = document.getElementById("settings-auth-password")?.value || "";
+      if (!email || !password) {
+        window.__koda_native_ui = { ...prev, mode: "password", error: "Email address and password are required.", notice: "" };
+        render();
+        return;
+      }
+      window.__koda_native_ui = { ...prev, loading: true, error: "", notice: "" };
+      render();
+      kodaAPI.loginNative({ email, password }).then(async () => {
+        try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+        window.__koda_native_ui = { mode: "entry", email: "", error: "", notice: "", loading: false };
+        await syncBackendSettingsData();
+        showToast("Signed in to Koda");
+      }).catch((err) => {
+        window.__koda_native_ui = { ...prev, mode: "password", error: err.message || "Sign in failed.", notice: "", loading: false };
+        render();
+      });
+      return;
+    }
+
+    const submitRegisterBtn = e.target.closest("[data-action='settings-submit-register']");
+    if (submitRegisterBtn) {
+      const prev = window.__koda_native_ui || {};
+      const displayName = document.getElementById("settings-auth-name")?.value?.trim() || "";
+      const email = document.getElementById("settings-auth-email")?.value?.trim() || prev.email || "";
+      const password = document.getElementById("settings-auth-password")?.value || "";
+      const confirmPassword = document.getElementById("settings-auth-password-confirm")?.value || "";
+      if (!email || password.length < 8) {
+        window.__koda_native_ui = { ...prev, mode: "signup", email, error: "Enter a valid email address and password (8+ characters).", notice: "", loading: false };
+        render();
+        return;
+      }
+      if (password !== confirmPassword) {
+        window.__koda_native_ui = { ...prev, mode: "signup", email, error: "Passwords do not match.", notice: "", loading: false };
+        render();
+        return;
+      }
+      window.__koda_native_ui = { ...prev, loading: true, error: "", notice: "" };
+      render();
+      kodaAPI.registerNative({ email, password, displayName }).then(async () => {
+        try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+        window.__koda_native_ui = { mode: "entry", email: "", error: "", notice: "", loading: false };
+        await syncBackendSettingsData();
+        showToast("Account created!");
+      }).catch((err) => {
+        window.__koda_native_ui = { ...prev, mode: "signup", email, error: err.message || "Unable to create account.", notice: "", loading: false };
+        render();
+      });
+      return;
+    }
+
+    const submitResetReqBtn = e.target.closest("[data-action='settings-submit-reset-req']");
+    if (submitResetReqBtn) {
+      const email = document.getElementById("settings-reset-email")?.value?.trim() || "";
+      kodaAPI.requestPasswordReset(email).then((res) => {
+        window.__koda_native_ui = { mode: "forgot", error: "", notice: res.message || "If an account exists, reset instructions were sent." };
+        render();
+      }).catch((err) => {
+        window.__koda_native_ui = { mode: "forgot", error: err.message || "Password reset unavailable.", notice: "" };
+        render();
+      });
+      return;
+    }
+
+    const submitResetConfirmBtn = e.target.closest("[data-action='settings-submit-reset-confirm']");
+    if (submitResetConfirmBtn) {
+      const token = document.getElementById("settings-reset-token")?.value?.trim() || "";
+      const newPassword = document.getElementById("settings-new-password")?.value || "";
+      kodaAPI.confirmPasswordReset({ token, newPassword }).then(async () => {
+        window.__koda_native_ui = { mode: "signin", error: "", notice: "Password updated and prior sessions revoked. Sign in below." };
+        await syncBackendSettingsData();
+        showToast("Password updated");
+      }).catch((err) => {
+        window.__koda_native_ui = { mode: "reset", error: err.message || "Invalid or expired token.", notice: "" };
+        render();
+      });
+      return;
+    }
+
+    const reqVerifyBtn = e.target.closest("[data-action='settings-request-email-verify']");
+    if (reqVerifyBtn) {
+      kodaAPI.requestEmailVerification().then((res) => {
+        window.__koda_native_ui = { ...(window.__koda_native_ui || {}), error: "", notice: res.message || "Verification email dispatched." };
+        render();
+      }).catch((err) => {
+        window.__koda_native_ui = { ...(window.__koda_native_ui || {}), error: err.message || "Verification email delivery unavailable.", notice: "" };
+        render();
+      });
+      return;
+    }
+
+    const confirmVerifyBtn = e.target.closest("[data-action='settings-confirm-email-verify']");
+    if (confirmVerifyBtn) {
+      const token = document.getElementById("settings-verify-token")?.value?.trim() || "";
+      kodaAPI.confirmEmailVerification(token).then(async () => {
+        window.__koda_native_ui = { ...(window.__koda_native_ui || {}), error: "", notice: "" };
+        await syncBackendSettingsData();
+        showToast("Email verified!");
+      }).catch((err) => {
+        window.__koda_native_ui = { ...(window.__koda_native_ui || {}), error: err.message || "Invalid or expired verification token.", notice: "" };
+        render();
+      });
+      return;
+    }
+
     // Sign out of all devices
     const signOutAllBtn = e.target.closest("[data-action='sign-out-all-devices']");
     if (signOutAllBtn) {
       pendingConfirm = {
         title: "Sign Out of All Devices",
-        message: "Are you sure you want to sign out and clear your active session credentials on this browser?",
+        message: "Are you sure you want to revoke every active session and sign out on all devices?",
         destructive: true,
-        confirmText: "Sign Out",
+        confirmText: "Sign Out All",
         callback: () => {
+          kodaAPI.revokeAllSessions().catch(() => {});
           try {
             localStorage.removeItem("koda_google_user");
             localStorage.removeItem("koda_custom_avatar");
             document.cookie = "koda_google_user=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+            document.cookie = "koda_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
           } catch (_) {}
+          window.__koda_auth_bootstrap = null;
           const settings = getSettings();
           settings.account.googleConnected = false;
           settings.account.googleEmail = "";
           settings.account.displayName = "Guest";
           settings.account.username = "guest";
           settings.account.email = "";
+          settings.account.emailVerified = false;
           settings.account.avatarUrl = "";
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });
@@ -347,7 +574,13 @@ function attachEvents() {
     const connectGoogleBtn = e.target.closest("[data-action='connect-google-account']");
     if (connectGoogleBtn) {
       const returnDest = window.location.href;
-      window.location.href = `/auth/google/login?return_to=${encodeURIComponent(returnDest)}`;
+      if (!kodaAPI.initiateGoogleLogin(returnDest)) {
+        window.__koda_native_ui = {
+          ...(window.__koda_native_ui || {}),
+          error: "Canonical Koda Go backend URL is not configured yet.",
+        };
+        render();
+      }
       return;
     }
 
@@ -366,20 +599,21 @@ function attachEvents() {
             document.cookie = "koda_google_user=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
             document.cookie = "koda_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
           } catch (_) {}
+          window.__koda_auth_bootstrap = null;
           const settings = getSettings();
           settings.account.googleConnected = false;
           settings.account.googleEmail = "";
           settings.account.displayName = "Guest";
           settings.account.username = "guest";
           settings.account.email = "";
+          settings.account.emailVerified = false;
           settings.account.avatarUrl = "";
           settings.account.loginMethod = "local_session";
           saveSettings({ account: settings.account });
-          try { fetch("/auth/logout?return_to=/settings").catch(() => {}); } catch(_) {}
-          try { fetch("/api/v1/auth/logout", { method: "POST" }).catch(() => {}); } catch(_) {}
-          render();
-          showToast("Logged out successfully");
-          setTimeout(() => { window.location.href = "/settings"; }, 350);
+          kodaAPI.logout().then(() => syncBackendSettingsData()).catch(() => {}).finally(() => {
+            render();
+            showToast("Logged out successfully");
+          });
         }
       };
       render();
@@ -456,16 +690,100 @@ function attachEvents() {
       return;
     }
 
+    if (e.target.closest("[data-action='ping-local-server']")) {
+      const btn = e.target.closest("[data-action='ping-local-server']");
+      const prev = btn.innerText;
+      btn.innerText = "Pinging…";
+      btn.disabled = true;
+      probeDeveloperHealth().then((health) => {
+        if (health.ok) {
+          showToast(`Backend healthy (${health.mode}, ${health.latencyMs}ms)`, "ok");
+        } else {
+          showToast(`Backend unreachable: ${health.error || "offline"}`, "err");
+        }
+        render();
+      }).finally(() => {
+        btn.innerText = prev;
+        btn.disabled = false;
+      });
+      return;
+    }
+
+    if (e.target.closest("[data-action='save-backend-url']")) {
+      const input = document.getElementById("dev-backend-url-input");
+      const raw = (input?.value || "").trim().replace(/\/+$/, "");
+      if (!raw) {
+        kodaAPI.setBackendURL("");
+        showToast("Backend URL cleared; using default origin", "ok");
+        syncBackendSettingsData();
+        return;
+      }
+      if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+        showToast("URL must start with http:// or https://", "err");
+        return;
+      }
+      const btn = e.target.closest("[data-action='save-backend-url']");
+      const prev = btn.innerText;
+      btn.innerText = "Testing…";
+      btn.disabled = true;
+      probeDeveloperHealth(raw).then((health) => {
+        kodaAPI.setBackendURL(raw);
+        if (health.ok) {
+          showToast(`Connected & saved (${health.latencyMs}ms)`, "ok");
+        } else {
+          showToast(`Saved URL, but health check failed: ${health.error}`, "warn");
+        }
+        syncBackendSettingsData();
+      }).finally(() => {
+        btn.innerText = prev;
+        btn.disabled = false;
+      });
+      return;
+    }
+
+    if (e.target.closest("[data-action='clear-backend-url']")) {
+      kodaAPI.setBackendURL("");
+      showToast("Reverted to default origin", "ok");
+      syncBackendSettingsData();
+      return;
+    }
+
+    if (e.target.closest("[data-action='clear-dev-cache']")) {
+      try {
+        localStorage.removeItem("koda_backend_url");
+      } catch (_) {}
+      resetAll();
+      showToast("Local settings cache cleared", "ok");
+      setTimeout(() => window.location.reload(), 300);
+      return;
+    }
+
     if (e.target.closest("[data-action='export-system-logs']")) {
-      const logs = `KODA SYSTEM AUDIT LOG\nTimestamp: ${new Date().toISOString()}\nRuntime: Genesis v2.1.0\nZero-Key Mirror: OK\n`;
-      const blob = new Blob([logs], { type: "text/plain" });
+      const s = getSettings();
+      const boot = window.__koda_auth_bootstrap || {};
+      const bundle = {
+        exportedAt: new Date().toISOString(),
+        origin: window.location.origin,
+        pathname: window.location.pathname,
+        backendUrlOverride: kodaAPI.getBackendURL?.() || "",
+        health: window.__koda_dev_health || null,
+        runtime: boot.runtime || null,
+        auth: {
+          loginMethod: s.account?.loginMethod || "local_session",
+          authenticated: !!(boot.nativeAuth?.authenticated || boot.googleAuth?.authenticated),
+        },
+        executableModelsCount: Array.isArray(window.__koda_executable_models) ? window.__koda_executable_models.length : 0,
+        configuredProviders: Array.from(new Set((window.__koda_executable_models || []).filter(m => m.configured).map(m => m.providerId))),
+        aiPreferences: s.ai ? { routingMode: s.ai.routingMode, enabledModels: s.ai.enabledModels, preferredManualModel: s.ai.preferredManualModel } : null,
+      };
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "koda-system-logs.txt";
+      a.download = `koda-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast("System logs exported");
+      showToast("Diagnostic bundle exported");
       return;
     }
 
@@ -526,24 +844,104 @@ function attachEvents() {
       return;
     }
 
-    // Top-up simulation in settings
-    const topupBtn = e.target.closest("[data-action='simulate-settings-topup']") || e.target.closest("[data-action='open-wallet-topup']");
-    if (topupBtn) {
-      const pkg = topupBtn.dataset.pkg || "starter_1000";
-      const amountCents = pkg === "pro_5000" ? 45000 : (pkg === "team_20000" ? 160000 : 9900);
-      showToast("Simulating secure payment...", "ok");
-      kodaAPI.createPaymentOrder(pkg, amountCents, "INR").then(order => {
-        return kodaAPI.simulatePaymentComplete(order.id, "success");
-      }).then(() => {
-        return Promise.all([kodaAPI.getWalletSummary(), kodaAPI.getWalletUsage()]);
-      }).then(([summary, usage]) => {
-        window.__koda_wallet = summary;
-        window.__koda_wallet_usage = usage;
-        showToast("Simulation complete: Credits added to wallet!", "ok");
+    // Preset AiRouter base URL
+    const presetBtn = e.target.closest("[data-action='preset-settings-airouter-url']");
+    if (presetBtn) {
+      const input = document.getElementById("settings-airouter-baseurl");
+      if (input && presetBtn.dataset.url) input.value = presetBtn.dataset.url;
+      return;
+    }
+
+    // Save AiRouter or Provider API Key
+    const saveKeyBtn = e.target.closest("[data-action='save-settings-apikey']");
+    if (saveKeyBtn) {
+      const provId = saveKeyBtn.dataset.provider || "airouter";
+      const keyEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+      const baseEl = provId === "airouter" ? document.getElementById("settings-airouter-baseurl") : null;
+      const apiKey = keyEl?.value?.trim() || window.__koda_settings_drafts?.[provId] || "";
+      const baseUrl = baseEl?.value?.trim() || "";
+      if (!apiKey) {
+        showToast("Please enter an API key first", "err");
+        return;
+      }
+      if (!window.__koda_settings_drafts) window.__koda_settings_drafts = {};
+      window.__koda_settings_drafts[provId] = apiKey;
+      saveKeyBtn.disabled = true;
+      saveKeyBtn.textContent = "Testing connection...";
+      showToast("API key saved. Testing connection...", "ok");
+      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: true }).then(res => {
+        delete window.__koda_settings_drafts[provId];
+        if (keyEl) keyEl.value = "";
+        window.__koda_user_apikeys = Array.isArray(res?.apiKeys) ? res.apiKeys : [];
+        window.__koda_airouter_configured = !!res?.airouterConfigured;
+        if (Array.isArray(res?.executableModels)) window.__koda_executable_models = res.executableModels;
+        if (res?.preferences) {
+          updateSection("ai", {
+            routingMode: res.preferences.routingMode === "manual" ? "manual" : "auto",
+            enabledModels: Array.isArray(res.preferences.enabledModels) ? res.preferences.enabledModels : [],
+            preferredManualModel: res.preferences.preferredManualModel || "",
+          });
+        }
+        showToast(`Connected · ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} verified`, "ok");
         render();
       }).catch(err => {
-        showToast("Top-up simulation error: " + err.message, "err");
+        window.__koda_settings_drafts[provId] = apiKey;
+        showToast(`Connection failed — ${err.message}`, "err");
+        saveKeyBtn.disabled = false;
+        saveKeyBtn.textContent = "Retry Test";
+        kodaAPI.listUserAPIKeys().then(summary => {
+          window.__koda_user_apikeys = summary?.apiKeys || [];
+          window.__koda_airouter_configured = !!summary?.airouterConfigured;
+          render();
+          const restoredEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+          if (restoredEl) restoredEl.value = apiKey;
+        }).catch(() => {
+          render();
+          const restoredEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+          if (restoredEl) restoredEl.value = apiKey;
+        });
       });
+      return;
+    }
+
+    // Validate API Key
+    const valKeyBtn = e.target.closest("[data-action='validate-settings-apikey']");
+    if (valKeyBtn) {
+      const provId = valKeyBtn.dataset.provider || "airouter";
+      const keyEl = document.getElementById(provId === "airouter" ? "settings-airouter-key" : `settings-byok-${provId}`);
+      const baseEl = provId === "airouter" ? document.getElementById("settings-airouter-baseurl") : null;
+      valKeyBtn.disabled = true;
+      valKeyBtn.textContent = "Testing...";
+      kodaAPI.validateUserAPIKey(provId, keyEl?.value?.trim() || "", baseEl?.value?.trim() || "").then(res => {
+        if (res?.valid) showToast(`✓ ${res?.label || provId.toUpperCase()} verified with upstream!`, "ok");
+        else showToast(`✗ Verification failed: ${res?.error || "Invalid key"}`, "err");
+        kodaAPI.listUserAPIKeys().then(summary => {
+          window.__koda_user_apikeys = summary?.apiKeys || [];
+          window.__koda_airouter_configured = !!summary?.airouterConfigured;
+          render();
+        });
+        valKeyBtn.disabled = false;
+        valKeyBtn.textContent = "Test";
+      }).catch(err => {
+        showToast("Test error: " + err.message, "err");
+        valKeyBtn.disabled = false;
+        valKeyBtn.textContent = "Test";
+      });
+      return;
+    }
+
+    // Delete API Key
+    const delKeyBtn = e.target.closest("[data-action='delete-settings-apikey']");
+    if (delKeyBtn) {
+      const provId = delKeyBtn.dataset.provider || "";
+      if (!provId) return;
+      kodaAPI.deleteUserAPIKey(provId).then(res => {
+        window.__koda_user_apikeys = Array.isArray(res?.apiKeys) ? res.apiKeys : [];
+        window.__koda_airouter_configured = !!res?.airouterConfigured;
+        if (Array.isArray(res?.executableModels)) window.__koda_executable_models = res.executableModels;
+        showToast(`Disconnected ${provId}`, "ok");
+        render();
+      }).catch(err => showToast("Remove failed: " + err.message, "err"));
       return;
     }
   });
@@ -568,7 +966,12 @@ function attachEvents() {
           return;
         }
       }
-      updateSection("ai", { enabledModels: newEnabled });
+      const prefsPatch = { enabledModels: newEnabled };
+      if (!newEnabled.includes(currentSettings.ai?.preferredManualModel)) {
+        prefsPatch.preferredManualModel = newEnabled[0] || "";
+      }
+      updateSection("ai", prefsPatch);
+      kodaAPI.updateUserPreferences?.(prefsPatch).catch(() => {});
       showToast("Model preference saved", "ok");
       render();
       return;
@@ -600,6 +1003,9 @@ function attachEvents() {
       const key = select.getAttribute("data-setting-key");
       const val = select.value;
       updateSection(section, { [key]: val });
+      if (section === "ai" && key === "preferredManualModel") {
+        kodaAPI.updateUserPreferences?.({ preferredManualModel: val }).catch(() => {});
+      }
       showToast("Saved");
       render();
       return;
@@ -637,6 +1043,21 @@ function attachEvents() {
     }
   });
 
+  // Handle Enter key inside Settings auth inputs
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const id = e.target?.id;
+    if (id === "settings-auth-email") {
+      e.preventDefault();
+      const targetBtn = document.querySelector("[data-action='settings-email-continue']") || document.querySelector("[data-action='settings-submit-register']") || document.querySelector("[data-action='settings-submit-login']");
+      targetBtn?.click();
+    } else if (id === "settings-auth-password") {
+      e.preventDefault();
+      const targetBtn = document.querySelector("[data-action='settings-submit-register']") || document.querySelector("[data-action='settings-submit-login']");
+      targetBtn?.click();
+    }
+  });
+
   // Handle browser back/forward buttons
   window.addEventListener("popstate", () => {
     activeSection = parseRoute();
@@ -648,21 +1069,13 @@ function attachEvents() {
 
 export function initSettings() {
   const urlParams = new URLSearchParams(window.location.search);
+  const st = urlParams.get("st");
+  if (st) {
+    try { localStorage.setItem("koda_session_token", st); } catch (_) {}
+  }
   if (urlParams.get("auth") === "success") {
-    const gAuthParam = urlParams.get("google_auth");
-    if (gAuthParam) {
-      try {
-        const googleUser = JSON.parse(atob(gAuthParam.replace(/-/g, "+").replace(/_/g, "/")));
-        localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
-      } catch (e) {
-        try {
-          const googleUser = JSON.parse(decodeURIComponent(gAuthParam));
-          localStorage.setItem("koda_google_user", JSON.stringify(googleUser));
-        } catch (_) {}
-      }
-    }
     window.history.replaceState({}, document.title, window.location.pathname);
-    showToast("Successfully signed in with Google!", "ok");
+    showToast("Signed in successfully!", "ok");
   } else if (urlParams.get("auth_error")) {
     showToast("Google sign-in error: " + urlParams.get("auth_error"), "err");
     window.history.replaceState({}, document.title, window.location.pathname);
@@ -671,14 +1084,7 @@ export function initSettings() {
   subscribe(() => render());
   attachEvents();
   render();
-  kodaAPI.getWalletSummary().then(w => {
-    window.__koda_wallet = w;
-    render();
-  }).catch(() => {});
-  kodaAPI.getWalletUsage().then(u => {
-    window.__koda_wallet_usage = u;
-    render();
-  }).catch(() => {});
+  syncBackendSettingsData();
 }
 
 if (typeof document !== "undefined") {

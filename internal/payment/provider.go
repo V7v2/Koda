@@ -11,12 +11,20 @@ import (
 
 var (
 	ErrProviderNotFound                      = errors.New("payment provider not found or unsupported")
+	ErrLivePaymentsUnconfigured              = errors.New("live payments are enabled without a configured live payment provider adapter")
 	ErrSimulatedProviderDisabled             = errors.New("simulated payment provider is disabled (requires explicit opt-in and non-production environment)")
 	ErrSimulatedProviderDisabledInProduction = ErrSimulatedProviderDisabled
 	ErrInvalidPaymentAmount                  = errors.New("payment amount must be positive integer paise")
 	ErrInvalidCurrency                       = errors.New("unsupported currency: only INR is currently supported")
 	ErrOrderExpired                          = errors.New("payment order has expired")
 )
+
+// WebhookVerifier defines a provider-neutral adapter interface for authenticating gateway webhooks server-side.
+type WebhookVerifier interface {
+	Name() string
+	IsConfigured() bool
+	VerifyWebhook(payload []byte, signature string) (*WebhookEvent, error)
+}
 
 // ProviderOrderRequest is sent to a PaymentProvider to initiate a checkout order.
 type ProviderOrderRequest struct {

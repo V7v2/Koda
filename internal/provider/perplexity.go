@@ -203,7 +203,7 @@ func (a *PerplexityAdapter) StreamCompletion(ctx context.Context, req Completion
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 
 	for scanner.Scan() {
 		select {

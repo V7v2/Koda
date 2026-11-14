@@ -9,12 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"kodadev.in/koda/internal/billing"
 	"kodadev.in/koda/internal/domain"
 	"kodadev.in/koda/internal/engine"
+	"kodadev.in/koda/internal/provider"
+	"kodadev.in/koda/internal/security"
 )
 
 // handleCreateEngineTask handles POST /api/engine/tasks
@@ -25,6 +28,11 @@ func (s *Server) handleCreateEngineTask(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if !s.checkRateLimit("chat:"+userID, 120, time.Minute) {
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many chat requests in a short window; please slow down.")
+		return
+	}
+
 	var body struct {
 		Goal     string               `json:"goal"`
 		Mode     engine.OperatingMode `json:"mode"`
@@ -32,7 +40,7 @@ func (s *Server) handleCreateEngineTask(w http.ResponseWriter, r *http.Request) 
 		Model    string               `json:"model"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "Invalid JSON payload")
 		return
 	}
@@ -42,7 +50,13 @@ func (s *Server) handleCreateEngineTask(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	task, err := s.engine.CreateTask(r.Context(), userID, body.Goal, body.Mode, body.Provider, body.Model)
+	var class *engine.AIClassification
+	if userAdapter, _, adErr := s.resolveExecutionAdapter(userID, "airouter"); adErr == nil && userAdapter != nil {
+		if s.engine.Router().IsAmbiguous(body.Goal) {
+			class, _ = s.engine.Router().ClassifyIntentAI(r.Context(), body.Goal, userAdapter)
+		}
+	}
+	task, err := s.engine.CreateTaskDynamic(r.Context(), userID, body.Goal, body.Mode, body.Provider, body.Model, class)
 	if err != nil {
 		if errors.Is(err, engine.ErrManualProviderUnavailable) || errors.Is(err, engine.ErrManualModelNotFound) || errors.Is(err, engine.ErrManualSelectionRequired) {
 			writeError(w, http.StatusServiceUnavailable, "MANUAL_PROVIDER_UNAVAILABLE", err.Error())
@@ -52,9 +66,15 @@ func (s *Server) handleCreateEngineTask(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Kick off execution in background
+	// Kick off execution in background tied to server shutdown lifecycle
+	parentCtx := s.shutdownCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	s.bgWG.Add(1)
 	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer s.bgWG.Done()
+		bgCtx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
 		defer cancel()
 		_ = s.engine.LaunchTask(bgCtx, task.ID, nil)
 	}()
@@ -231,12 +251,568 @@ func (s *Server) handleStreamEngineTaskEvents(w http.ResponseWriter, r *http.Req
 	}
 }
 
+func canonicalProviderID(id string) string {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "chatgpt":
+		return "openai"
+	case "claude":
+		return "anthropic"
+	case "google":
+		return "gemini"
+	case "groq", "llama":
+		return "meta"
+	default:
+		return strings.ToLower(strings.TrimSpace(id))
+	}
+}
+
+func capabilityProviderID(id string) string {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "openai":
+		return "chatgpt"
+	case "anthropic":
+		return "claude"
+	case "google":
+		return "gemini"
+	case "groq", "llama":
+		return "meta"
+	default:
+		return strings.ToLower(strings.TrimSpace(id))
+	}
+}
+
+func modelPrefKey(providerID, modelID string) string {
+	return fmt.Sprintf("%s/%s", canonicalProviderID(providerID), strings.TrimSpace(modelID))
+}
+
+func (s *Server) isProviderConfigured(providerID string) bool {
+	if s.providers == nil {
+		return false
+	}
+	canon := canonicalProviderID(providerID)
+	if canon == "" || canon == "sandbox" || canon == "koda-sandbox" {
+		return false
+	}
+	ad, err := s.providers.GetAdapter(canon)
+	if err != nil || ad == nil {
+		return false
+	}
+	return ad.Info().AuthConfigured
+}
+
+func (s *Server) resolveUserDecryptedKey(userID, providerID string) (string, string, bool) {
+	canon := canonicalProviderID(providerID)
+	if canon == "" || canon == "sandbox" || canon == "koda-sandbox" {
+		return "", "", false
+	}
+	if s.store != nil && userID != "" {
+		if rec, ok := s.store.GetUserAPIKey(userID, canon); ok {
+			if s.federation != nil {
+				if plain, err := s.federation.DecryptSecret(rec.EncryptedSecret); err == nil && strings.TrimSpace(plain) != "" {
+					return strings.TrimSpace(plain), rec.BaseURL, true
+				}
+			}
+		}
+	}
+	if s.federation != nil && (!s.cfg.IsHosted() || userID == "user_primary") {
+		if _, sec, err := s.federation.GetNextAccount(canon); err == nil && strings.TrimSpace(sec) != "" {
+			return strings.TrimSpace(sec), "", true
+		}
+	}
+	return "", "", false
+}
+
+func (s *Server) isAiRouterConfiguredForUser(userID string) bool {
+	if s.isProviderConfigured("airouter") {
+		return true
+	}
+	_, _, ok := s.resolveUserDecryptedKey(userID, "airouter")
+	return ok
+}
+
+func (s *Server) isProviderConfiguredForUser(userID, providerID string) bool {
+	canon := canonicalProviderID(providerID)
+	if canon == "" || canon == "sandbox" || canon == "koda-sandbox" {
+		return false
+	}
+	if s.isProviderConfigured(canon) {
+		return true
+	}
+	if _, _, ok := s.resolveUserDecryptedKey(userID, canon); ok {
+		return true
+	}
+	return s.isAiRouterConfiguredForUser(userID)
+}
+
+func (s *Server) hasAnyConfiguredCloudProvider() bool {
+	if s.providers == nil {
+		return false
+	}
+	for _, info := range s.providers.ListProviders() {
+		canon := canonicalProviderID(info.ID)
+		if canon != "" && canon != "sandbox" && canon != "koda-sandbox" && info.AuthConfigured {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) hasAnyConfiguredCloudProviderForUser(userID string) bool {
+	if s.hasAnyConfiguredCloudProvider() {
+		return true
+	}
+	if s.isAiRouterConfiguredForUser(userID) {
+		return true
+	}
+	if s.store != nil && userID != "" {
+		for _, k := range s.store.ListUserAPIKeys(userID) {
+			if k.Configured {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveExecutionAdapter picks a user's direct key for targetProvider first, then server key, then user's AiRouter key, then server AiRouter key.
+func (s *Server) resolveExecutionAdapter(userID, targetProvider string) (provider.ProviderAdapter, string, error) {
+	canon := canonicalProviderID(targetProvider)
+	if canon == "sandbox" || canon == "koda-sandbox" {
+		ad, err := s.providers.GetAdapter("sandbox")
+		return ad, "sandbox", err
+	}
+
+	// 1. User's direct API key for this provider
+	if userKey, _, ok := s.resolveUserDecryptedKey(userID, canon); ok {
+		if baseAd, err := s.providers.GetAdapter(canon); err == nil {
+			if cfgAd, ok := baseAd.(provider.KeyConfigurable); ok {
+				return cfgAd.WithAPIKey(userKey), canon, nil
+			}
+			return baseAd, canon, nil
+		}
+	}
+
+	// 2. Server-side .env key for this provider
+	if s.isProviderConfigured(canon) {
+		if ad, err := s.providers.GetAdapter(canon); err == nil {
+			return ad, canon, nil
+		}
+	}
+
+	// 3. User's AiRouter API key (unified multi-model router)
+	if routerKey, routerBaseURL, ok := s.resolveUserDecryptedKey(userID, "airouter"); ok {
+		if baseAd, err := s.providers.GetAdapter("airouter"); err == nil {
+			if routerAd, ok := baseAd.(*provider.AiRouterAdapter); ok {
+				if strings.TrimSpace(routerBaseURL) != "" {
+					routerAd = routerAd.WithBaseURL(routerBaseURL)
+				}
+				return routerAd.WithAPIKey(routerKey), "airouter", nil
+			}
+			if cfgAd, ok := baseAd.(provider.KeyConfigurable); ok {
+				return cfgAd.WithAPIKey(routerKey), "airouter", nil
+			}
+		}
+	}
+
+	// 4. Server-side AIROUTER_API_KEY fallback
+	if s.isProviderConfigured("airouter") {
+		if ad, err := s.providers.GetAdapter("airouter"); err == nil {
+			return ad, "airouter", nil
+		}
+	}
+
+	return nil, "", provider.ErrCredentialsMissing
+}
+
+func (s *Server) firstConfiguredProvider() string {
+	preferredOrder := []string{"openai", "anthropic", "gemini", "meta", "deepseek", "perplexity", "grok", "mistral"}
+	for _, id := range preferredOrder {
+		if s.isProviderConfigured(id) {
+			return id
+		}
+	}
+	if s.providers != nil {
+		var others []string
+		for _, info := range s.providers.ListProviders() {
+			canon := canonicalProviderID(info.ID)
+			if canon != "" && canon != "sandbox" && canon != "koda-sandbox" && info.AuthConfigured {
+				others = append(others, canon)
+			}
+		}
+		sort.Strings(others)
+		if len(others) > 0 {
+			return others[0]
+		}
+	}
+	return ""
+}
+
+func (s *Server) getExecutableModels() []map[string]any {
+	return s.getExecutableModelsForUser("")
+}
+
+func (s *Server) getExecutableModelsForUser(userID string) []map[string]any {
+	if s.engine == nil || s.engine.Capabilities() == nil {
+		return nil
+	}
+	caps := s.engine.Capabilities().ListModels()
+	sort.Slice(caps, func(i, j int) bool {
+		ci, cj := canonicalProviderID(caps[i].ProviderID), canonicalProviderID(caps[j].ProviderID)
+		if ci != cj {
+			return ci < cj
+		}
+		return caps[i].ModelID < caps[j].ModelID
+	})
+
+	out := make([]map[string]any, 0, len(caps))
+	for _, m := range caps {
+		canon := canonicalProviderID(m.ProviderID)
+		if canon == "sandbox" || canon == "koda-sandbox" {
+			continue
+		}
+		configured := s.isProviderConfiguredForUser(userID, canon)
+		out = append(out, map[string]any{
+			"key":              modelPrefKey(canon, m.ModelID),
+			"providerId":       canon,
+			"capabilityProvId": m.ProviderID,
+			"modelId":          m.ModelID,
+			"displayName":      m.DisplayName,
+			"configured":       configured,
+			"executable":       configured && m.Available,
+			"available":        m.Available,
+			"codingScore":      m.CodingScore,
+			"reasoningScore":   m.ReasoningScore,
+			"researchScore":    m.ResearchScore,
+			"designScore":      m.DesignScore,
+			"inputCostPerM":    m.InputCostPerM,
+			"outputCostPerM":   m.OutputCostPerM,
+			"supportsTools":    m.ToolCallSupport,
+			"supportsStreaming": m.StreamingSupport,
+			"contextWindow":    m.ContextLimit,
+			"maxOutput":        m.MaxOutput,
+		})
+	}
+	return out
+}
+
+func (s *Server) defaultEnabledModels() []string {
+	return s.defaultEnabledModelsForUser("")
+}
+
+func (s *Server) defaultEnabledModelsForUser(userID string) []string {
+	if s.engine == nil || s.engine.Capabilities() == nil {
+		return nil
+	}
+	caps := s.engine.Capabilities().ListModels()
+	sort.Slice(caps, func(i, j int) bool {
+		ci, cj := canonicalProviderID(caps[i].ProviderID), canonicalProviderID(caps[j].ProviderID)
+		if ci != cj {
+			return ci < cj
+		}
+		return caps[i].ModelID < caps[j].ModelID
+	})
+	var enabled []string
+	for _, m := range caps {
+		if s.isProviderConfiguredForUser(userID, m.ProviderID) && m.Available {
+			enabled = append(enabled, modelPrefKey(m.ProviderID, m.ModelID))
+		}
+	}
+	return enabled
+}
+
 // handleGetEngineModels handles GET /api/engine/models
 func (s *Server) handleGetEngineModels(w http.ResponseWriter, r *http.Request) {
+	uid, _ := s.resolveUserID(r)
 	models := s.engine.Capabilities().ListModels()
+	resp := map[string]any{
+		"models":                 models,
+		"count":                  len(models),
+		"executableModels":       s.getExecutableModelsForUser(uid),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(uid),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(uid),
+	}
+	if uid != "" {
+		resp["preferences"] = s.store.GetUserModelPreferences(uid, s.defaultEnabledModelsForUser(uid))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleGetUserModelPreferences handles GET /api/v1/user/preferences
+func (s *Server) handleGetUserModelPreferences(w http.ResponseWriter, r *http.Request) {
+	userID, err := s.resolveUserID(r)
+	if err != nil || userID == "" {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
+	prefs := s.store.GetUserModelPreferences(userID, s.defaultEnabledModelsForUser(userID))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"models": models,
-		"count":  len(models),
+		"preferences":            prefs,
+		"routingMode":            prefs.RoutingMode,
+		"executableModels":       s.getExecutableModelsForUser(userID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(userID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(userID),
+	})
+}
+
+func maskUserSecret(sec string) string {
+	s := strings.TrimSpace(sec)
+	if len(s) <= 8 {
+		return "••••••••"
+	}
+	return s[:4] + "••••" + s[len(s)-4:]
+}
+
+// handleListUserAPIKeys handles GET /api/v1/user/api-keys
+func (s *Server) handleListUserAPIKeys(w http.ResponseWriter, r *http.Request) {
+	userID, err := s.resolveUserID(r)
+	if err != nil || userID == "" {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiKeys":                s.store.ListUserAPIKeys(userID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(userID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(userID),
+		"executableModels":       s.getExecutableModelsForUser(userID),
+		"defaultAiRouterBaseUrl": provider.DefaultAiRouterBaseURL,
+	})
+}
+
+// handleUpsertUserAPIKey handles PUT/POST /api/v1/user/api-keys
+func (s *Server) handleUpsertUserAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := s.resolveUserID(r)
+	if err != nil || userID == "" {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
+	var body struct {
+		ProviderID string `json:"providerId"`
+		APIKey     string `json:"apiKey"`
+		BaseURL    string `json:"baseUrl"`
+		Validate   bool   `json:"validate"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid JSON payload")
+		return
+	}
+	provID := canonicalProviderID(body.ProviderID)
+	if provID == "" {
+		provID = "airouter"
+	}
+	rawKey := strings.TrimSpace(body.APIKey)
+	if rawKey == "" {
+		writeError(w, http.StatusBadRequest, "API_KEY_REQUIRED", "API key cannot be empty")
+		return
+	}
+	baseURL := strings.TrimSpace(body.BaseURL)
+	if provID == "airouter" {
+		baseURL = provider.NormalizeAiRouterBaseURL(baseURL)
+	}
+
+	if body.Validate && s.providers != nil {
+		if provID == "airouter" {
+			if baseAd, gErr := s.providers.GetAdapter("airouter"); gErr == nil {
+				if routerAd, ok := baseAd.(*provider.AiRouterAdapter); ok {
+					if vErr := routerAd.WithBaseURL(baseURL).ValidateKey(r.Context(), rawKey); vErr != nil {
+						writeError(w, http.StatusBadRequest, "API_KEY_INVALID", vErr.Error())
+						return
+					}
+				}
+			}
+		} else {
+			if vErr := s.providers.ValidateProvider(r.Context(), provID, rawKey); vErr != nil {
+				writeError(w, http.StatusBadRequest, "API_KEY_INVALID", vErr.Error())
+				return
+			}
+		}
+	}
+
+	if s.federation == nil {
+		writeError(w, http.StatusInternalServerError, "VAULT_UNAVAILABLE", "Encryption vault is unavailable")
+		return
+	}
+	enc, encErr := s.federation.EncryptSecret(rawKey)
+	if encErr != nil {
+		writeError(w, http.StatusInternalServerError, "ENCRYPTION_FAILED", encErr.Error())
+		return
+	}
+	view, saveErr := s.store.SetUserAPIKey(userID, provID, baseURL, enc, maskUserSecret(rawKey))
+	if saveErr != nil {
+		writeError(w, http.StatusInternalServerError, "SAVE_FAILED", saveErr.Error())
+		return
+	}
+
+	// Ensure newly unlocked models are enabled in user preferences if they had none enabled yet
+	defEnabled := s.defaultEnabledModelsForUser(userID)
+	prefs := s.store.GetUserModelPreferences(userID, defEnabled)
+	if len(prefs.EnabledModels) == 0 && len(defEnabled) > 0 {
+		prefs.EnabledModels = defEnabled
+		prefs, _ = s.store.UpdateUserModelPreferences(userID, prefs)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apiKey":                 view,
+		"apiKeys":                s.store.ListUserAPIKeys(userID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(userID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(userID),
+		"executableModels":       s.getExecutableModelsForUser(userID),
+		"preferences":            prefs,
+	})
+}
+
+// handleDeleteUserAPIKey handles DELETE /api/v1/user/api-keys/{providerId}
+func (s *Server) handleDeleteUserAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := s.resolveUserID(r)
+	if err != nil || userID == "" {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
+	provID := canonicalProviderID(r.PathValue("providerId"))
+	if provID == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_PROVIDER", "providerId is required")
+		return
+	}
+	if err := s.store.DeleteUserAPIKey(userID, provID); err != nil {
+		writeError(w, http.StatusInternalServerError, "DELETE_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":                provID,
+		"apiKeys":                s.store.ListUserAPIKeys(userID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(userID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(userID),
+		"executableModels":       s.getExecutableModelsForUser(userID),
+	})
+}
+
+// handleValidateUserAPIKey handles POST /api/v1/user/api-keys/{providerId}/validate
+func (s *Server) handleValidateUserAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := s.resolveUserID(r)
+	if err != nil || userID == "" {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
+	provID := canonicalProviderID(r.PathValue("providerId"))
+	if provID == "" {
+		provID = "airouter"
+	}
+	var body struct {
+		APIKey  string `json:"apiKey"`
+		BaseURL string `json:"baseUrl"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body)
+	}
+	key := strings.TrimSpace(body.APIKey)
+	baseURL := strings.TrimSpace(body.BaseURL)
+	if key == "" {
+		k, b, ok := s.resolveUserDecryptedKey(userID, provID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "CREDENTIAL_REQUIRED", "No API key provided or saved for "+provID)
+			return
+		}
+		key = k
+		if baseURL == "" {
+			baseURL = b
+		}
+	}
+	var vErr error
+	if provID == "airouter" {
+		if baseAd, gErr := s.providers.GetAdapter("airouter"); gErr == nil {
+			if routerAd, ok := baseAd.(*provider.AiRouterAdapter); ok {
+				vErr = routerAd.WithBaseURL(baseURL).ValidateKey(r.Context(), key)
+			}
+		}
+	} else {
+		vErr = s.providers.ValidateProvider(r.Context(), provID, key)
+	}
+	if vErr != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "providerId": provID, "error": vErr.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"valid": true, "providerId": provID})
+}
+
+// handleUpdateUserModelPreferences handles PUT /api/v1/user/preferences
+func (s *Server) handleUpdateUserModelPreferences(w http.ResponseWriter, r *http.Request) {
+	userID, err := s.resolveUserID(r)
+	if err != nil || userID == "" {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
+
+	var body struct {
+		RoutingMode          string   `json:"routingMode"`
+		PreferredManualModel string   `json:"preferredManualModel"`
+		EnabledModels        []string `json:"enabledModels"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_JSON", "Invalid request body")
+		return
+	}
+
+	existing := s.store.GetUserModelPreferences(userID, s.defaultEnabledModelsForUser(userID))
+	next := existing
+
+	if strings.TrimSpace(body.RoutingMode) != "" {
+		rm := strings.ToLower(strings.TrimSpace(body.RoutingMode))
+		switch rm {
+		case "auto", "autonomous":
+			next.RoutingMode = "auto"
+		case "manual":
+			next.RoutingMode = "manual"
+		default:
+			writeError(w, http.StatusBadRequest, "INVALID_ROUTING_MODE", "routingMode must be 'auto' or 'manual'")
+			return
+		}
+	}
+
+	if body.EnabledModels != nil {
+		validCaps := make(map[string]bool)
+		if s.engine != nil && s.engine.Capabilities() != nil {
+			for _, m := range s.engine.Capabilities().ListModels() {
+				validCaps[modelPrefKey(m.ProviderID, m.ModelID)] = true
+			}
+		}
+		seen := make(map[string]bool)
+		cleaned := make([]string, 0, len(body.EnabledModels))
+		for _, k := range body.EnabledModels {
+			parts := strings.SplitN(strings.TrimSpace(k), "/", 2)
+			if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+				continue
+			}
+			norm := modelPrefKey(parts[0], parts[1])
+			if len(validCaps) > 0 && !validCaps[norm] {
+				continue
+			}
+			if !seen[norm] {
+				seen[norm] = true
+				cleaned = append(cleaned, norm)
+			}
+		}
+		next.EnabledModels = cleaned
+	}
+
+	if body.PreferredManualModel != "" {
+		parts := strings.SplitN(strings.TrimSpace(body.PreferredManualModel), "/", 2)
+		if len(parts) != 2 {
+			writeError(w, http.StatusBadRequest, "INVALID_MODEL_KEY", "preferredManualModel must be formatted as 'provider/model'")
+			return
+		}
+		next.PreferredManualModel = modelPrefKey(parts[0], parts[1])
+	}
+
+	saved, err := s.store.UpdateUserModelPreferences(userID, next)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "PREFERENCES_SAVE_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"preferences":            saved,
+		"routingMode":            saved.RoutingMode,
+		"executableModels":       s.getExecutableModelsForUser(userID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(userID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(userID),
 	})
 }
 
@@ -439,102 +1015,124 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 6. Model selection
-	providerReq := strings.TrimSpace(body.Provider)
-	modelReq := strings.TrimSpace(body.Model)
-	if providerReq == "" && conv.ProviderID != "" {
-		providerReq = conv.ProviderID
-		modelReq = conv.ModelID
+	// 6. Routing mode & model selection (User-isolated preferences + AiRouter / BYOK configurability)
+	userPrefs := s.store.GetUserModelPreferences(userID, s.defaultEnabledModelsForUser(userID))
+	enabledSet := make(map[string]bool, len(userPrefs.EnabledModels))
+	for _, ek := range userPrefs.EnabledModels {
+		enabledSet[ek] = true
 	}
 
-	mode := body.Mode
-	if mode == "" {
-		if providerReq != "" && modelReq != "" {
+	reqModeRaw := strings.ToLower(strings.TrimSpace(string(body.Mode)))
+	providerReq := canonicalProviderID(body.Provider)
+	modelReq := strings.TrimSpace(body.Model)
+
+	var mode engine.OperatingMode
+	switch {
+	case reqModeRaw == "auto" || reqModeRaw == "autonomous":
+		mode = engine.ModeAutonomous
+		providerReq = ""
+		modelReq = ""
+	case reqModeRaw == "manual" || (providerReq != "" && modelReq != ""):
+		mode = engine.ModeManual
+		if providerReq == "" && userPrefs.PreferredManualModel != "" {
+			if parts := strings.SplitN(userPrefs.PreferredManualModel, "/", 2); len(parts) == 2 {
+				providerReq = parts[0]
+				modelReq = parts[1]
+			}
+		}
+		if providerReq == "" && conv.ProviderID != "" {
+			providerReq = canonicalProviderID(conv.ProviderID)
+			modelReq = conv.ModelID
+		}
+	default:
+		if userPrefs.RoutingMode == "manual" {
 			mode = engine.ModeManual
+			if parts := strings.SplitN(userPrefs.PreferredManualModel, "/", 2); len(parts) == 2 {
+				providerReq = parts[0]
+				modelReq = parts[1]
+			}
+			if providerReq == "" && conv.ProviderID != "" {
+				providerReq = canonicalProviderID(conv.ProviderID)
+				modelReq = conv.ModelID
+			}
+		} else if conv.ProviderID != "" && conv.ModelID != "" && strings.ToLower(strings.TrimSpace(conv.ProviderID)) != "auto" {
+			mode = engine.ModeManual
+			providerReq = canonicalProviderID(conv.ProviderID)
+			modelReq = conv.ModelID
 		} else {
-			mode = s.engine.GetSettings().DefaultMode
+			mode = engine.ModeAutonomous
+			providerReq = ""
+			modelReq = ""
 		}
 	}
-	intent, comp := s.engine.Router().AnalyzeIntent(body.Prompt, len(conv.Messages))
-	decision, err := s.engine.Router().SelectModel(r.Context(), intent, comp, mode, providerReq, modelReq)
-	if err != nil {
-		if errors.Is(err, engine.ErrManualProviderUnavailable) || errors.Is(err, engine.ErrManualModelNotFound) || errors.Is(err, engine.ErrManualSelectionRequired) {
-			writeError(w, http.StatusServiceUnavailable, "MANUAL_PROVIDER_UNAVAILABLE", err.Error())
+
+	userClassAdapter, _, _ := s.resolveExecutionAdapter(userID, "airouter")
+	intent, comp, _ := s.engine.Router().AnalyzeIntentHybrid(r.Context(), body.Prompt, len(conv.Messages), userClassAdapter)
+	hasConfigured := s.hasAnyConfiguredCloudProviderForUser(userID)
+
+	var decision engine.RoutingDecision
+	if mode == engine.ModeManual {
+		if providerReq == "" || modelReq == "" {
+			writeError(w, http.StatusBadRequest, "MANUAL_MODEL_REQUIRED", "Select an enabled model before sending in Manual mode.")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "MODEL_SELECTION_FAILED", err.Error())
-		return
+		if !s.isProviderConfiguredForUser(userID, providerReq) {
+			writeError(w, http.StatusServiceUnavailable, "API_KEY_REQUIRED", fmt.Sprintf("Model '%s/%s' requires an AiRouter API key or a %s API key. Connect your key in API Keys.", providerReq, modelReq, providerReq))
+			return
+		}
+		decision, err = s.engine.Router().SelectModel(r.Context(), intent, comp, engine.ModeManual, capabilityProviderID(providerReq), modelReq)
+		if err != nil {
+			if errors.Is(err, engine.ErrManualProviderUnavailable) || errors.Is(err, engine.ErrManualModelNotFound) || errors.Is(err, engine.ErrManualSelectionRequired) {
+				writeError(w, http.StatusServiceUnavailable, "MANUAL_PROVIDER_UNAVAILABLE", err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "MODEL_SELECTION_FAILED", err.Error())
+			return
+		}
+		if len(enabledSet) > 0 && !enabledSet[modelPrefKey(providerReq, modelReq)] {
+			writeError(w, http.StatusBadRequest, "MODEL_DISABLED", fmt.Sprintf("Model '%s/%s' is disabled in your Settings. Enable it in Settings > Models or switch to Auto mode.", providerReq, modelReq))
+			return
+		}
+	} else if !hasConfigured && reqModeRaw == "autonomous" {
+		// Explicit autonomous diagnostic test without configured cloud providers
+		decision = engine.RoutingDecision{
+			SelectedProvider: "sandbox",
+			SelectedModel:    "koda-sandbox-v1",
+			Reason:           "Diagnostic autonomous sandbox execution (no API key configured yet).",
+			Complexity:       comp,
+			TaskIntent:       intent,
+		}
+	} else {
+		if !hasConfigured {
+			writeError(w, http.StatusServiceUnavailable, "API_KEY_REQUIRED", "No API key is connected yet. Add your AiRouter API key (or a provider API key) in API Keys to start chatting.")
+			return
+		}
+		if len(enabledSet) == 0 {
+			for _, k := range s.defaultEnabledModelsForUser(userID) {
+				enabledSet[k] = true
+			}
+		}
+		if len(enabledSet) == 0 {
+			writeError(w, http.StatusServiceUnavailable, "NO_ENABLED_MODELS", "No models are enabled in your Settings. Enable at least one configured model in Settings > Models.")
+			return
+		}
+		decision, err = s.engine.Router().SelectModelWithFilter(r.Context(), intent, comp, engine.ModeAutonomous, "", "", func(provID, modID string) bool {
+			return s.isProviderConfiguredForUser(userID, provID) && enabledSet[modelPrefKey(provID, modID)]
+		})
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", fmt.Sprintf("No configured & enabled AI model could be selected: %v", err))
+			return
+		}
 	}
 
 	targetProvider := decision.SelectedProvider
 	targetModel := decision.SelectedModel
 
-	// 7. Calculate maximum required reservation using existing pricing model
-	promptTokens := int64(domain.EstimateTokens(body.Prompt))
-	for _, m := range conv.Messages {
-		promptTokens += int64(domain.EstimateTokens(m.Content))
-	}
-
-	var maxReservation int64
-	if s.walletService != nil && s.walletService.Pricing() != nil {
-		maxReservation = s.walletService.Pricing().CalculateMaxReservation(targetProvider, targetModel, promptTokens)
-	}
-
-	// 7b. Pre-dispatch affordability validation: ensure user wallet can safely cover reservation
-	if s.walletService != nil && maxReservation > 0 {
-		if wObj, wErr := s.walletService.GetWallet(r.Context(), userID); wErr == nil && wObj != nil {
-			avail := wObj.AvailableBalance()
-			if avail < maxReservation {
-				// In Auto mode, try to find an alternative healthy model that is affordable within available balance
-				if mode != engine.ModeManual && s.engine != nil {
-					for _, altCandidate := range s.engine.Capabilities().ListModels() {
-						if altCandidate.Available && s.engine.Capabilities().IsProviderHealthy(altCandidate.ProviderID) {
-							altCost := s.walletService.Pricing().CalculateMaxReservation(altCandidate.ProviderID, altCandidate.ModelID, promptTokens)
-							if altCost <= avail && altCost > 0 {
-								targetProvider = altCandidate.ProviderID
-								targetModel = altCandidate.ModelID
-								maxReservation = altCost
-								decision.SelectedProvider = targetProvider
-								decision.SelectedModel = targetModel
-								decision.Reason = "Auto-fallback to cost-effective model supported by available credit balance."
-								break
-							}
-						}
-					}
-				}
-				// If still exceeds available balance, reject before attempting any provider dispatch
-				if avail < maxReservation {
-					writeError(w, http.StatusPaymentRequired, "INSUFFICIENT_BALANCE", "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.")
-					return
-				}
-			}
-		}
-	}
-
-	// 8. Reserve credits before provider dispatch & create durable provider attempt
-	var att *billing.ProviderAttempt
-	if s.attemptTracker != nil {
-		var resErr error
-		att, resErr = s.attemptTracker.CreateAndReserveWithID(r.Context(), attemptID, userID, requestID, targetProvider, targetModel, promptTokens, maxReservation)
-		if resErr != nil {
-			if errors.Is(resErr, billing.ErrInsufficientBalance) {
-				writeError(w, http.StatusPaymentRequired, "INSUFFICIENT_BALANCE", fmt.Sprintf("insufficient credits: required reservation of %d credits exceeds available balance", maxReservation))
-				return
-			}
-			if errors.Is(resErr, billing.ErrDuplicateReferenceConflict) || errors.Is(resErr, billing.ErrDuplicateAttempt) {
-				writeError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", resErr.Error())
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "RESERVATION_FAILED", fmt.Sprintf("failed to reserve credits: %v", resErr))
-			return
-		}
-
-		// 9. Mark the attempt as submitted at the dispatch boundary
-		if _, subErr := s.attemptTracker.MarkSubmitted(r.Context(), att.ID, ""); subErr != nil {
-			_ = s.attemptTracker.RecordKnownNonDispatch(r.Context(), att.ID, "Failed to transition to ATTEMPT_SUBMITTED before dispatch")
-			writeError(w, http.StatusInternalServerError, "DISPATCH_FAILED", subErr.Error())
-			return
-		}
+	// 7. Resolve execution adapter (user's direct key -> server key -> user's AiRouter key -> server AiRouter key)
+	adapterOverride, _, adapterErr := s.resolveExecutionAdapter(userID, targetProvider)
+	if adapterErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "API_KEY_REQUIRED", "No API key is configured for this model. Connect your AiRouter API key in API Keys.")
+		return
 	}
 
 	isSSE := strings.Contains(r.Header.Get("Accept"), "text/event-stream")
@@ -543,9 +1141,6 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 		var ok bool
 		flusher, ok = w.(http.Flusher)
 		if !ok {
-			if att != nil && s.attemptTracker != nil {
-				_ = s.attemptTracker.RecordKnownNonDispatch(r.Context(), att.ID, "Flusher unavailable for requested SSE stream")
-			}
 			writeError(w, http.StatusInternalServerError, "STREAMING_UNSUPPORTED", "Flusher required for SSE")
 			return
 		}
@@ -570,62 +1165,33 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 10. Execute provider request
-	execDecision, resp, execErr := s.engine.ExecuteChatTurn(r.Context(), body.Prompt, conv.Messages, engine.ModeManual, targetProvider, targetModel, onDelta)
+	// 8. Execute provider request (strict mode: never silently replace real provider failure with sandbox)
+	noSandboxFallback := targetProvider != "sandbox" && targetProvider != "koda-sandbox"
+	execDecision, resp, execErr := s.engine.ExecuteChatTurnWithAdapter(r.Context(), body.Prompt, conv.Messages, engine.ModeManual, targetProvider, targetModel, noSandboxFallback, adapterOverride, onDelta)
 	if execErr != nil {
-		if att != nil && s.attemptTracker != nil {
-			// Invariant: once submitted, never release reservation as non-dispatch!
-			// Mark outcome unknown; funds remain safely held.
-			_, _ = s.attemptTracker.RecordOutcomeUnknown(context.Background(), att.ID, fmt.Sprintf("Turn execution failed post-dispatch: %v", execErr))
+		if errors.Is(execErr, context.Canceled) || r.Context().Err() != nil {
+			// Client cancelled the request or disconnected (e.g. Stop button pressed)
+			return
 		}
+		friendlyErr := formatProviderError(targetProvider, execErr)
 		if isSSE {
-			errData, _ := json.Marshal(map[string]string{"error": execErr.Error()})
+			errData, _ := json.Marshal(map[string]any{
+				"error":    friendlyErr,
+				"code":     "PROVIDER_EXECUTION_FAILED",
+				"provider": targetProvider,
+				"model":    targetModel,
+			})
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", errData)
 			flusher.Flush()
 		} else {
-			writeError(w, http.StatusInternalServerError, "CHAT_TURN_FAILED", execErr.Error())
+			writeError(w, http.StatusBadGateway, "PROVIDER_EXECUTION_FAILED", friendlyErr)
 		}
 		return
 	}
-
-	// 11. Handle usage authority, sandbox fallback, and settlement
-	if att != nil && s.attemptTracker != nil {
-		ctxBg := context.Background() // Detached context guarantees settlement completion even on client disconnect
-		if targetProvider != "koda-sandbox" && targetProvider != "sandbox" && resp.Simulated {
-			// Real provider failed and fell back to Sandbox!
-			// Invariant: preserve real provider's financial uncertainty; do not turn into free request!
-			_, _ = s.attemptTracker.RecordOutcomeUnknown(ctxBg, att.ID, "Fallback to sandbox occurred after real provider dispatch failure: financial uncertainty preserved")
-		} else if resp.Simulated && (targetProvider == "koda-sandbox" || targetProvider == "sandbox") {
-			// True sandbox execution: 0 credits
-			_, _ = s.attemptTracker.RecordCompletion(ctxBg, att.ID, 0, 0, 0, 0, resp.Content)
-			_, _ = s.attemptTracker.SettleAttempt(ctxBg, att.ID, 0, fmt.Sprintf("settle_%s", att.ID), "Sandbox chat execution")
-		} else {
-			// Real provider execution
-			if resp.Usage.Reconciled {
-				// Estimated usage: must NOT automatically settle customer charge!
-				_, _ = s.attemptTracker.RecordCompletion(ctxBg, att.ID, resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.TotalTokens, resp.Usage.CachedTokens, resp.Content)
-				recStatus := "ESTIMATED_USAGE_PENDING_AUDIT"
-				recNote := "Turn completed with estimated tokens: pending reconciliation audit"
-				_, _ = s.billingRepo.UpdateAttemptStatus(ctxBg, att.ID, billing.AttemptStatusCompleted, billing.AttemptStatusReconciliationRequired, billing.AttemptUpdate{
-					ReconciliationStatus: &recStatus,
-					ReconciliationNote:   &recNote,
-				})
-			} else if resp.Usage.TotalTokens <= 0 {
-				// Missing usage: must never become zero-cost!
-				_, _ = s.attemptTracker.RecordCompletion(ctxBg, att.ID, 0, 0, 0, 0, "")
-				recStatus := "RECONCILIATION_REQUIRED"
-				recNote := "Missing provider token usage: pending reconciliation"
-				_, _ = s.billingRepo.UpdateAttemptStatus(ctxBg, att.ID, billing.AttemptStatusCompleted, billing.AttemptStatusReconciliationRequired, billing.AttemptUpdate{
-					ReconciliationStatus: &recStatus,
-					ReconciliationNote:   &recNote,
-				})
-			} else {
-				// Verified provider-reported usage: authoritative settlement
-				_, _ = s.attemptTracker.RecordCompletion(ctxBg, att.ID, resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.TotalTokens, resp.Usage.CachedTokens, resp.Content)
-				actualCharge, _ := s.walletService.Pricing().CalculateActualCharge(targetProvider, targetModel, resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.CachedTokens)
-				_, _ = s.attemptTracker.SettleAttempt(ctxBg, att.ID, actualCharge, fmt.Sprintf("settle_%s", att.ID), fmt.Sprintf("Chat turn in %s", convID))
-			}
-		}
+	if execDecision != nil && decision.Reason != "" {
+		execDecision.Reason = decision.Reason
+		execDecision.TaskIntent = decision.TaskIntent
+		execDecision.Complexity = decision.Complexity
 	}
 
 	// 12. Persist turn in conversation history
@@ -651,23 +1217,32 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 	_, _ = s.store.AppendMessage(convID, userMsg)
 	_, _ = s.store.AppendMessage(convID, asstMsg)
 
-	// Auto-title conversation on first user prompt if using default title
+	// Auto-title conversation on first user prompt unless user explicitly customized it
 	var newTitle string
-	if len(conv.Messages) <= 1 && (conv.Title == "" || conv.Title == "New Workspace Session" || conv.Title == "Workspace Session" || conv.Title == "New Workspace Thread" || conv.Title == "New Thread" || strings.HasPrefix(conv.Title, "Untitled")) {
-		newTitle = generateConversationTitle(body.Prompt)
-		if newTitle != "" {
-			_, _ = s.store.UpdateConversation(conv.ID, newTitle, "", "")
+	if !conv.TitleCustomized && isDefaultConversationTitle(conv.Title) {
+		candidate := generateConversationTitle(body.Prompt)
+		if candidate != "" && candidate != "Workspace Session" {
+			newTitle = s.ensureUniqueConversationTitle(userID, conv.ID, candidate)
+			_, _ = s.store.UpdateConversationWithFlags(conv.ID, newTitle, "", "", false)
+			if s.hasAnyConfiguredCloudProviderForUser(userID) && (strings.HasSuffix(newTitle, "...") || len(strings.Fields(body.Prompt)) >= 12) {
+				s.launchAsyncAITitle(userID, conv.ID, newTitle, body.Prompt)
+			}
 		}
 	}
 
 	// 13. Return response
 	if isSSE {
+		routingModeStr := "auto"
+		if mode == engine.ModeManual {
+			routingModeStr = "manual"
+		}
 		metaData, _ := json.Marshal(map[string]any{
-			"decision":  execDecision,
-			"usage":     resp.Usage,
-			"model":     resp.ModelID,
-			"provider":  resp.ProviderID,
-			"attemptId": attemptID,
+			"decision":          execDecision,
+			"usage":             resp.Usage,
+			"model":             resp.ModelID,
+			"provider":          resp.ProviderID,
+			"routingMode":       routingModeStr,
+			"attemptId":         attemptID,
 			"conversationTitle": newTitle,
 		})
 		fmt.Fprintf(w, "event: done\ndata: %s\n\n", metaData)
@@ -675,13 +1250,18 @@ func (s *Server) handleUnifiedChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	routingModeStr := "auto"
+	if mode == engine.ModeManual {
+		routingModeStr = "manual"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"decision":  execDecision,
-		"response":  resp.Content,
-		"provider":  resp.ProviderID,
-		"model":     resp.ModelID,
-		"usage":     resp.Usage,
-		"attemptId": attemptID,
+		"decision":          execDecision,
+		"response":          resp.Content,
+		"provider":          resp.ProviderID,
+		"model":             resp.ModelID,
+		"routingMode":       routingModeStr,
+		"usage":             resp.Usage,
+		"attemptId":         attemptID,
 		"conversationTitle": newTitle,
 	})
 }
@@ -775,4 +1355,112 @@ func generateConversationTitle(prompt string) string {
 		res = res[:40] + "..."
 	}
 	return res
+}
+
+func formatProviderError(providerID string, err error) string {
+	if err == nil {
+		return ""
+	}
+	msg, _ := security.RedactSecrets(err.Error())
+	low := strings.ToLower(msg)
+	if errors.Is(err, provider.ErrCredentialsMissing) || strings.Contains(low, "not configured") || strings.Contains(low, "api key") {
+		return fmt.Sprintf("Provider '%s' is not configured on the backend server. Select another enabled model or switch to Auto mode.", providerID)
+	}
+	if strings.Contains(low, "rate limit") || strings.Contains(low, "429") || strings.Contains(low, "quota") {
+		return fmt.Sprintf("The %s provider is currently rate-limited. Please retry in a moment or switch to Auto mode.", providerID)
+	}
+	if strings.Contains(low, "timeout") || strings.Contains(low, "deadline exceeded") {
+		return fmt.Sprintf("The request to %s timed out before completion. Please try again.", providerID)
+	}
+	return fmt.Sprintf("Provider '%s' failed to complete this turn: %s", providerID, msg)
+}
+
+func isDefaultConversationTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	return t == "" ||
+		t == "New Workspace Session" ||
+		t == "Workspace Session" ||
+		t == "New Workspace Thread" ||
+		t == "New Thread" ||
+		t == "New Chat" ||
+		strings.HasPrefix(t, "Untitled")
+}
+
+func (s *Server) ensureUniqueConversationTitle(userID, excludeConvID, candidate string) string {
+	convs := s.store.ListConversationsForUser(userID, "")
+	used := make(map[string]bool, len(convs))
+	for _, c := range convs {
+		if c.ID != excludeConvID {
+			used[strings.ToLower(strings.TrimSpace(c.Title))] = true
+		}
+	}
+	base := strings.TrimSpace(candidate)
+	if base == "" {
+		base = "Workspace Session"
+	}
+	if !used[strings.ToLower(base)] {
+		return base
+	}
+	for i := 2; i < 50; i++ {
+		next := fmt.Sprintf("%s (%d)", base, i)
+		if !used[strings.ToLower(next)] {
+			return next
+		}
+	}
+	return base
+}
+
+func (s *Server) launchAsyncAITitle(userID, convID, expectedCurrentTitle, prompt string) {
+	if _, loaded := s.titleInFlight.LoadOrStore(convID, struct{}{}); loaded {
+		return
+	}
+	go func() {
+		defer s.titleInFlight.Delete(convID)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+
+		var titleProv, titleModel string
+		if s.engine != nil && s.engine.Capabilities() != nil {
+			for _, m := range s.engine.Capabilities().ListModels() {
+				if m.Available && s.isProviderConfiguredForUser(userID, m.ProviderID) {
+					if titleProv == "" || (m.InputCostPerM > 0 && m.InputCostPerM <= 500) {
+						titleProv = m.ProviderID
+						titleModel = m.ModelID
+					}
+				}
+			}
+		}
+		if titleProv == "" || titleModel == "" || s.engine == nil {
+			return
+		}
+		titleAdapter, _, adErr := s.resolveExecutionAdapter(userID, titleProv)
+		if adErr != nil {
+			return
+		}
+
+		sysPrompt := fmt.Sprintf("Generate a concise 3 to 5 word title for a chat that starts with the following user request. Return ONLY the plain title text with no quotes, no markdown, and no punctuation at the end:\n\n%s", strings.TrimSpace(prompt))
+		_, resp, err := s.engine.ExecuteChatTurnWithAdapter(ctx, sysPrompt, nil, engine.ModeManual, titleProv, titleModel, true, titleAdapter, nil)
+		if err != nil || resp == nil || resp.Simulated {
+			return
+		}
+		cleaned := strings.TrimSpace(resp.Content)
+		cleaned = strings.Trim(cleaned, "\"'`.*#:-")
+		if idx := strings.IndexByte(cleaned, '\n'); idx >= 0 {
+			cleaned = strings.TrimSpace(cleaned[:idx])
+		}
+		words := strings.Fields(cleaned)
+		if len(words) == 0 || len(words) > 9 {
+			return
+		}
+		aiTitle := strings.Join(words, " ")
+		if len(aiTitle) > 48 {
+			aiTitle = strings.TrimSpace(aiTitle[:45]) + "..."
+		}
+		curr, getErr := s.store.GetConversation(convID)
+		if getErr != nil || curr.TitleCustomized || curr.Title != expectedCurrentTitle {
+			return
+		}
+		unique := s.ensureUniqueConversationTitle(userID, convID, aiTitle)
+		_, _ = s.store.UpdateConversationWithFlags(convID, unique, "", "", false)
+	}()
 }

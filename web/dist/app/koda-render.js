@@ -2,8 +2,8 @@
 // All UI is rendered here. Each section is a function that writes innerHTML.
 // Call render() after any state change to reconcile.
 
-import { getState, setState, updateTurn, participantLabel, accountLabel, showToast } from "./koda-store.js";
-import { kodaAPI } from "./api.js";
+import { getState, setState, updateTurn, participantLabel, accountLabel, showToast } from "./koda-store.js?v=20261114_auth_v12";
+import { kodaAPI, resolveURL } from "./api.js?v=20261114_auth_v12";
 
 // ─── Escape ───────────────────────────────────────────────────────────────────
 function esc(str) {
@@ -20,21 +20,334 @@ function fmt(n) {
   return String(n);
 }
 
+function fmtMicroPaiseINR(microPaise, preformatted) {
+  if (preformatted) return `₹${preformatted}`;
+  if (microPaise == null) return "—";
+  const sign = microPaise < 0 ? "-" : "";
+  const abs = Math.abs(Math.trunc(Number(microPaise) || 0));
+  const paise = Math.floor(abs / 1000);
+  const rupees = Math.floor(paise / 100);
+  const rem = paise % 100;
+  return `${sign}₹${rupees.toLocaleString("en-IN")}.${String(rem).padStart(2, "0")}`;
+}
+
+function inrInputToPaise(raw) {
+  const s = String(raw || "").trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return 0;
+  const parts = s.split(".");
+  const rupees = parseInt(parts[0], 10) || 0;
+  const paise = parts[1] ? parseInt(parts[1].padEnd(2, "0"), 10) : 0;
+  return rupees * 100 + paise;
+}
+
+const _apiKeyDrafts = {};
+
+// ─── Pure Vanilla JS ZIP Archive Creator (Method 0: Store, UTF-8 flag) ─────────
+export function createZipBlob(files) {
+  const textEncoder = new TextEncoder();
+  const fileRecords = [];
+  let offset = 0;
+
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[i] = c;
+  }
+  function crc32(buf) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ buf[i]) & 0xff];
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  const parts = [];
+
+  for (const f of files) {
+    const data = typeof f.content === "string" ? textEncoder.encode(f.content) : f.content;
+    const nameBytes = textEncoder.encode(f.name);
+    const crc = crc32(data);
+    const size = data.length;
+
+    const header = new Uint8Array(30 + nameBytes.length);
+    const view = new DataView(header.buffer);
+    view.setUint32(0, 0x04034b50, true);
+    view.setUint16(4, 20, true);
+    view.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    view.setUint16(8, 0, true);      // Method: Store (0)
+    view.setUint16(10, 0, true);
+    view.setUint16(12, 0, true);
+    view.setUint32(14, crc, true);
+    view.setUint32(18, size, true);
+    view.setUint32(22, size, true);
+    view.setUint16(26, nameBytes.length, true);
+    view.setUint16(28, 0, true);
+    header.set(nameBytes, 30);
+
+    parts.push(header, data);
+    fileRecords.push({ nameBytes, crc, size, offset });
+    offset += header.length + data.length;
+  }
+
+  const centralDirStart = offset;
+  let centralDirSize = 0;
+
+  for (const r of fileRecords) {
+    const cdHeader = new Uint8Array(46 + r.nameBytes.length);
+    const view = new DataView(cdHeader.buffer);
+    view.setUint32(0, 0x02014b50, true);
+    view.setUint16(4, 20, true);
+    view.setUint16(6, 20, true);
+    view.setUint16(8, 0x0800, true); // UTF-8 filename flag
+    view.setUint16(10, 0, true);
+    view.setUint16(12, 0, true);
+    view.setUint16(14, 0, true);
+    view.setUint32(16, r.crc, true);
+    view.setUint32(20, r.size, true);
+    view.setUint32(24, r.size, true);
+    view.setUint16(28, r.nameBytes.length, true);
+    view.setUint16(30, 0, true);
+    view.setUint16(32, 0, true);
+    view.setUint16(34, 0, true);
+    view.setUint16(36, 0, true);
+    view.setUint32(38, 0, true);
+    view.setUint32(42, r.offset, true);
+    cdHeader.set(r.nameBytes, 46);
+
+    parts.push(cdHeader);
+    centralDirSize += cdHeader.length;
+  }
+
+  const eocd = new Uint8Array(22);
+  const eocdView = new DataView(eocd.buffer);
+  eocdView.setUint32(0, 0x06054b50, true);
+  eocdView.setUint16(4, 0, true);
+  eocdView.setUint16(6, 0, true);
+  eocdView.setUint16(8, fileRecords.length, true);
+  eocdView.setUint16(10, fileRecords.length, true);
+  eocdView.setUint32(12, centralDirSize, true);
+  eocdView.setUint32(16, centralDirStart, true);
+  eocdView.setUint16(20, 0, true);
+  parts.push(eocd);
+
+  return new Blob(parts, { type: "application/zip" });
+}
+
+// ─── Intelligent Filename Inferencer ─────────────────────────────────────────
+export function inferFilename(code, lang, index = 0) {
+  const rawCode = String(code || "").trim();
+  const lowerLang = String(lang || "").toLowerCase();
+
+  // 1. Look for explicit filename in first 4 lines
+  const firstLines = rawCode.split("\n").slice(0, 4).join("\n");
+  const commentMatch = firstLines.match(/(?:#|\/\/|\/\*|<!--)\s*(?:filename:?|file:?)?\s*([a-zA-Z0-9_\-\.\/]+\.[a-zA-Z0-9]+)/i);
+  if (commentMatch && commentMatch[1]) {
+    const candidate = commentMatch[1].trim().split("/").pop();
+    if (candidate && candidate.includes(".")) return candidate;
+  }
+
+  // 2. Language-specific intelligent defaults
+  if (lowerLang === "python" || lowerLang === "py") {
+    if (rawCode.includes("import pygame") || rawCode.includes("pygame.")) return index === 0 ? "main.py" : `game_${index + 1}.py`;
+    if (rawCode.includes("FastAPI") || rawCode.includes("Flask")) return "app.py";
+    return index === 0 ? "main.py" : `script_${index + 1}.py`;
+  }
+  if (lowerLang === "html") return index === 0 ? "index.html" : `page_${index + 1}.html`;
+  if (lowerLang === "css") return index === 0 ? "styles.css" : `theme_${index + 1}.css`;
+  if (lowerLang === "javascript" || lowerLang === "js") return index === 0 ? "app.js" : `script_${index + 1}.js`;
+  if (lowerLang === "typescript" || lowerLang === "ts") return index === 0 ? "index.ts" : `module_${index + 1}.ts`;
+  if (lowerLang === "jsx") return index === 0 ? "App.jsx" : `Component_${index + 1}.jsx`;
+  if (lowerLang === "tsx") return index === 0 ? "App.tsx" : `Component_${index + 1}.tsx`;
+  if (lowerLang === "json") {
+    if (rawCode.includes('"name":') && rawCode.includes('"version":')) return "package.json";
+    return index === 0 ? "data.json" : `config_${index + 1}.json`;
+  }
+  if (lowerLang === "bash" || lowerLang === "sh" || lowerLang === "shell") {
+    if (rawCode.includes("pip install") || rawCode.includes("npm install")) return "setup.sh";
+    return index === 0 ? "run.sh" : `script_${index + 1}.sh`;
+  }
+  if (lowerLang === "sql") return "schema.sql";
+  if (lowerLang === "go" || lowerLang === "golang") return "main.go";
+  if (lowerLang === "rust" || lowerLang === "rs") return "main.rs";
+  if (lowerLang === "c") return "main.c";
+  if (lowerLang === "cpp" || lowerLang === "c++") return "main.cpp";
+  if (lowerLang === "java") return "Main.java";
+  if (lowerLang === "svg" || lowerLang === "xml") return index === 0 ? "graphic.svg" : `asset_${index + 1}.svg`;
+  if (lowerLang === "markdown" || lowerLang === "md") return "README.md";
+  if (lowerLang === "yaml" || lowerLang === "yml") return "config.yaml";
+  if (lowerLang === "dockerfile") return "Dockerfile";
+
+  return `file_${index + 1}.txt`;
+}
+
+// ─── Math Formula Typography Formatter ───────────────────────────────────────
+export function formatMathFormula(raw, isDisplay) {
+  if (!raw) return "";
+  let s = String(raw).trim();
+
+  // Strip bounding delimiters
+  s = s.replace(/^\\\(([\s\S]*)\\\)$/, "$1")
+       .replace(/^\\\[([\s\S]*)\\\]$/, "$1")
+       .replace(/^\$\$([\s\S]*)\$\$$/, "$1")
+       .replace(/^\$([^$]*)\$$/, "$1").trim();
+
+  // Decode standard HTML entities inside math formula
+  s = s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+
+  // Greek letters
+  const greek = {
+    alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε",
+    zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ", iota: "ι", kappa: "κ",
+    lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ",
+    tau: "τ", upsilon: "υ", phi: "φ", varphi: "ϕ", chi: "χ", psi: "ψ", omega: "ω",
+    Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π",
+    Sigma: "Σ", Upsilon: "Υ", Phi: "Φ", Psi: "Ψ", Omega: "Ω"
+  };
+  for (const [k, v] of Object.entries(greek)) {
+    s = s.replace(new RegExp(`\\\\${k}\\b`, "g"), v);
+  }
+
+  // Operators & relational symbols
+  s = s.replace(/\\approx/g, "≈")
+       .replace(/\\times/g, "×")
+       .replace(/\\cdot/g, "·")
+       .replace(/\\pm/g, "±")
+       .replace(/\\mp/g, "∓")
+       .replace(/\\div/g, "÷")
+       .replace(/\\le(?:q)?\b/g, "≤")
+       .replace(/\\ge(?:q)?\b/g, "≥")
+       .replace(/\\neq\b/g, "≠")
+       .replace(/\\equiv\b/g, "≡")
+       .replace(/\\sim\b/g, "∼")
+       .replace(/\\infty\b/g, "∞")
+       .replace(/\\partial\b/g, "∂")
+       .replace(/\\nabla\b/g, "∇")
+       .replace(/\\(?:to|rightarrow)\b/g, "→")
+       .replace(/\\leftarrow\b/g, "←")
+       .replace(/\\implies\b/g, "⟹")
+       .replace(/\\iff\b/g, "⟺")
+       .replace(/\\in\b/g, "∈")
+       .replace(/\\notin\b/g, "∉")
+       .replace(/\\subset\b/g, "⊂")
+       .replace(/\\subseteq\b/g, "⊆")
+       .replace(/\\cup\b/g, "∪")
+       .replace(/\\cap\b/g, "∩")
+       .replace(/\\emptyset\b/g, "∅")
+       .replace(/\\forall\b/g, "∀")
+       .replace(/\\exists\b/g, "∃")
+       .replace(/\\quad\b/g, "&nbsp;&nbsp;")
+       .replace(/\\qquad\b/g, "&nbsp;&nbsp;&nbsp;&nbsp;")
+       .replace(/\\,/g, "&nbsp;")
+       .replace(/\\;/g, "&nbsp;")
+       .replace(/\\!/g, "");
+
+  // Fonts / wrappers
+  s = s.replace(/\\(?:text|mathrm|mathbf|mathit|textbf)\{([^{}]+)\}/g, "$1");
+  s = s.replace(/\\left\(/g, "(").replace(/\\right\)/g, ")")
+       .replace(/\\left\[/g, "[").replace(/\\right\]/g, "]")
+       .replace(/\\left\\\{/g, "{").replace(/\\right\\\}/g, "}")
+       .replace(/\\\{/g, "{").replace(/\\\}/g, "}");
+
+  // Integrals & sums
+  s = s.replace(/\\int(?:_\{([^{}]+)\})?(?:\^\{([^{}]+)\})?/g, (_, sub, sup) => {
+    let out = "∫";
+    if (sub) out += `<sub>${sub}</sub>`;
+    if (sup) out += `<sup>${sup}</sup>`;
+    return out + " ";
+  });
+  s = s.replace(/\\sum(?:_\{([^{}]+)\})?(?:\^\{([^{}]+)\})?/g, (_, sub, sup) => {
+    let out = "∑";
+    if (sub) out += `<sub>${sub}</sub>`;
+    if (sup) out += `<sup>${sup}</sup>`;
+    return out + " ";
+  });
+  s = s.replace(/\\prod(?:_\{([^{}]+)\})?(?:\^\{([^{}]+)\})?/g, (_, sub, sup) => {
+    let out = "∏";
+    if (sub) out += `<sub>${sub}</sub>`;
+    if (sup) out += `<sup>${sup}</sup>`;
+    return out + " ";
+  });
+  s = s.replace(/\\lim(?:_\{([^{}]+)\})?/g, (_, sub) => {
+    return sub ? `lim<sub>${sub}</sub> ` : "lim ";
+  });
+
+  // Vertical stacked fractions (nested pass)
+  for (let p = 0; p < 3; p++) {
+    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, num, den) => {
+      return `<span class="math-fraction" style="display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;padding:0 3px;font-size:0.92em;line-height:1.05;"><span class="num" style="border-bottom:1px solid currentColor;padding-bottom:1px;">${num.trim()}</span><span class="den" style="padding-top:1px;">${den.trim()}</span></span>`;
+    });
+  }
+
+  // Square roots
+  s = s.replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, '<span style="white-space:nowrap;"><sup style="font-size:0.7em;">$1</sup>√( <span style="border-top:1px solid currentColor;padding-top:1px;">$2</span> )</span>');
+  s = s.replace(/\\sqrt\{([^{}]+)\}/g, '<span style="white-space:nowrap;">√( <span style="border-top:1px solid currentColor;padding-top:1px;">$1</span> )</span>');
+
+  // Exponents & Subscripts
+  s = s.replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>");
+  s = s.replace(/\^([0-9a-zA-Z\+\-]+)/g, "<sup>$1</sup>");
+  s = s.replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>");
+  s = s.replace(/_([0-9a-zA-Z])/g, "<sub>$1</sub>");
+
+  // Boxed final result with nested markup support
+  s = s.replace(/\\boxed\{((?:[^{}]|<[^>]+>|\{[^{}]*\})*)\}/g, (_, inner) => {
+    return `<div class="math-final-answer" style="display:inline-block;margin:10px 0;padding:8px 16px;background:rgba(96,165,250,0.12);border:1.5px solid rgba(96,165,250,0.5);border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,0.25);"><div style="font-size:10px;font-weight:700;color:#60a5fa;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:3px;">Final Result</div><strong style="color:#f8fafc;font-family:var(--font-mono);font-size:14.5px;">${inner.trim()}</strong></div>`;
+  });
+
+  if (isDisplay) {
+    return `<div class="math-block" style="margin:14px 0;padding:12px 18px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-left:3px solid #60a5fa;border-radius:8px;font-family:var(--font-mono);font-size:14px;color:#f1f5f9;overflow-x:auto;-webkit-overflow-scrolling:touch;line-height:1.75;display:block;">${s}</div>`;
+  } else {
+    return `<span class="math-inline" style="font-family:var(--font-mono);font-size:0.95em;color:#93c5fd;background:rgba(96,165,250,0.08);padding:1px 6px;border-radius:4px;border:1px solid rgba(96,165,250,0.18);white-space:nowrap;">${s}</span>`;
+  }
+}
+
 // ─── Safe Markdown Renderer ───────────────────────────────────────────────────
 export function renderMarkdownSafe(text) {
   if (!text) return "";
-  // 1. Safe HTML escape first to prevent any script or arbitrary tag injection
-  let s = esc(text);
 
-  // 2. Extract and protect code blocks
+  // 1. Delimiter normalization on raw text
+  let raw = String(text);
+  // Normalize triple single quotes (''') and triple double quotes (""") into standard markdown backtick fences
+  raw = raw.replace(/'''/g, "```").replace(/"""/g, "```");
+
+  // 2. Extract and protect Markdown images BEFORE any escaping or formatting: ![alt](url)
+  // This prevents URL query parameters (&) or titles from getting mangled by escaping, newlines, or italics
+  const imageCards = [];
+  raw = raw.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s\)\"\']+)(?:\s+["']([^"']*)["'])?\)/gi, (_, alt, url, title) => {
+    const idx = imageCards.length;
+    imageCards.push({
+      alt: (alt || "Image").trim(),
+      url: url.trim(),
+      title: (title || alt || "Image").trim()
+    });
+    return `@@KODA_IMAGE_CARD_${idx}@@`;
+  });
+
+  // 3. Safe HTML escape first to prevent any script or arbitrary tag injection
+  let s = esc(raw);
+
+  // Catch escaped quotes if text came in pre-escaped
+  s = s.replace(/&#39;&#39;&#39;/g, "```").replace(/&quot;&quot;&quot;/g, "```");
+
+  // Auto-close unclosed code block if truncated or streaming (odd number of ```)
+  const fenceMatches = s.match(/```/g);
+  if (fenceMatches && fenceMatches.length % 2 !== 0) {
+    s += "\n```";
+  }
+
+  // 4. Extract and protect code blocks
   const codeBlocks = [];
   s = s.replace(/```([a-zA-Z0-9_\-\+]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
     const idx = codeBlocks.length;
-    codeBlocks.push({ lang, code });
+    const cleanCode = code.replace(/^\n+|\n+$/g, "");
+    const filename = inferFilename(cleanCode, lang, idx);
+    codeBlocks.push({
+      lang: (lang || "").trim(),
+      code: cleanCode,
+      filename: filename
+    });
     return `@@KODA_CODE_BLOCK_${idx}@@`;
   });
 
-  // 3. Extract and protect inline code
+  // 5. Extract and protect inline code
   const inlineCodes = [];
   s = s.replace(/`([^`\n]+)`/g, (_, code) => {
     const idx = inlineCodes.length;
@@ -42,35 +355,307 @@ export function renderMarkdownSafe(text) {
     return `@@KODA_INLINE_CODE_${idx}@@`;
   });
 
-  // 4. Headings (###, ##, #)
+  // 5b. Extract and protect LaTeX math expressions before markdown parsing
+  const mathTokens = [];
+  // Display math: $$...$$ and \[...\]
+  s = s.replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g, (match) => {
+    const idx = mathTokens.length;
+    mathTokens.push({ raw: match, isDisplay: true });
+    return `@@KODA_MATH_BLOCK_${idx}@@`;
+  });
+  // Inline math: $...$ and \(...\) (must have at least one non-$ character)
+  s = s.replace(/(\$[^$\n]+\$|\\\([\s\S]*?\\\))/g, (match) => {
+    const idx = mathTokens.length;
+    mathTokens.push({ raw: match, isDisplay: false });
+    return `@@KODA_MATH_INLINE_${idx}@@`;
+  });
+
+  // 6. Standard Markdown links: [text](url) - parsed after images to avoid conflicts
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/gi, (_, label, url) => {
+    return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;text-decoration:underline;text-underline-offset:3px;">${label}</a>`;
+  });
+
+  // 7. Headings (###, ##, #)
   s = s.replace(/^### (.*$)/gim, '<h4 style="font-size:13px;font-weight:700;margin:10px 0 4px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h4>');
   s = s.replace(/^## (.*$)/gim, '<h3 style="font-size:14px;font-weight:700;margin:12px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h3>');
   s = s.replace(/^# (.*$)/gim, '<h2 style="font-size:15px;font-weight:700;margin:14px 0 6px 0;color:var(--tx-1);letter-spacing:0.02em;">$1</h2>');
 
-  // 5. Blockquotes (> ...)
+  // 8. Blockquotes (> ...)
   s = s.replace(/^\&gt; (.*$)/gim, '<blockquote style="border-left:2px solid var(--panel-border);padding-left:12px;margin:8px 0;color:var(--text-muted);font-style:italic;">$1</blockquote>');
 
-  // 6. Strong / bold (**text** or __text__)
+  // 9. Strong / bold (**text** or __text__)
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
   s = s.replace(/__([^_]+)__/g, '<strong style="color:var(--text);font-weight:600;">$1</strong>');
 
-  // 7. Emphasis / italic (*text* or _text_)
+  // 10. Emphasis / italic (*text* or _text_)
   s = s.replace(/\*([^*]+)\*/g, '<em style="color:var(--text-muted);">$1</em>');
   s = s.replace(/\b_([^_]+)_\b/g, '<em style="color:var(--text-muted);">$1</em>');
 
-  // 8. Bullet points (- item or * item)
-  s = s.replace(/^[\*\-] (.*$)/gim, '<div style="display:flex;gap:8px;margin:4px 0;padding-left:4px;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
+  // 11. Parse Markdown Tables (| col1 | col2 | \n | --- | --- | \n | val1 | val2 |)
+  // Protected with responsive wrapper and min-width to prevent squishing on side pane expansion
+  s = s.replace(/((?:^|\n)\|[^\n]+\|\r?\n\|[-:\s|]+\|\r?\n(?:\|[^\n]+\|\r?\n?)+)/g, (tableText) => {
+    const rawLines = tableText.trim().split("\n").map(l => l.trim()).filter(Boolean);
+    if (rawLines.length < 2) return tableText;
 
-  // 9. Restore inline code (plain mono text, NOT boxed or orange)
+    const headerLine = rawLines[0];
+    const headerCells = headerLine.split("|").slice(1, -1).map(c => c.trim());
+
+    const sepLine = rawLines[1];
+    if (!sepLine.includes("-")) return tableText;
+
+    const bodyLines = rawLines.slice(2);
+    const theadHTML = `<thead><tr style="border-bottom:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);">${headerCells.map(c => `<th style="text-align:left;padding:10px 14px;font-weight:600;font-size:12.5px;color:var(--text);letter-spacing:0.02em;white-space:nowrap;">${c}</th>`).join("")}</tr></thead>`;
+
+    const tbodyHTML = `<tbody>${bodyLines.map(rowLine => {
+      const cells = rowLine.split("|").slice(1, -1).map(c => c.trim());
+      return `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);transition:background 0.15s ease;">${cells.map(c => `<td style="padding:10px 14px;font-size:13px;line-height:1.55;color:var(--text);min-width:120px;">${c}</td>`).join("")}</tr>`;
+    }).join("")}</tbody>`;
+
+    return `
+    <div class="table-wrapper" style="margin:16px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);box-shadow:0 2px 10px rgba(0,0,0,0.2);">
+      <table style="width:100%;min-width:620px;border-collapse:collapse;font-size:13px;text-align:left;">
+        ${theadHTML}
+        ${tbodyHTML}
+      </table>
+    </div>`;
+  });
+
+  // 12. Numbered lists (1. item) & Bullet points (- item or * item)
+  s = s.replace(/^\s*(\d+)\.\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);font-weight:600;flex-shrink:0;min-width:18px;">$1.</span><span>$2</span></div>');
+  s = s.replace(/^\s*[\*\-]\s+(.*)$/gim, '<div style="display:flex;gap:8px;margin:5px 0;padding-left:4px;line-height:1.6;"><span style="color:var(--text-muted);flex-shrink:0;">•</span><span>$1</span></div>');
+
+  // 9b. Photo Prompt AI Render Button Enhancer: detect text prompts for photo generation and offer instant rendering
+  s = s.replace(/(?:<strong[^>]*>Prompt:?<\/strong>|<em[^>]*>Prompt:?<\/em>|Prompt:)\s*(?:<br>|\n)?\s*(?:<em[^>]*>)?([A-Za-z0-9\s,\-\.]{25,})(?:<\/em>)?/gi, (match, promptText) => {
+    const cleanPrompt = promptText.replace(/<[^>]+>/g, "").trim();
+    if (!cleanPrompt || cleanPrompt.length < 20) return match;
+    return `${match}<div style="margin:10px 0;"><button type="button" class="btn-quick-photo" data-action="quick-generate-photo" data-prompt="${esc(cleanPrompt)}" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;background:rgba(255,85,0,0.12);border:1px solid rgba(255,85,0,0.4);color:#ff8844;font-size:11.5px;font-weight:600;border-radius:6px;cursor:pointer;transition:all 0.15s ease;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg><span>Render Photo with AI</span></button></div>`;
+  });
+
+  // 10. Preserve paragraph breaks and line breaks outside block elements
+  s = s.replace(/\n{2,}/g, '<div style="height:10px;"></div>');
+  s = s.replace(/\n/g, '<br>');
+  s = s.replace(/(<\/(?:div|h[2-4]|blockquote)>)\s*<br>/gi, '$1');
+  s = s.replace(/<br>\s*(<(?:div|h[2-4]|blockquote)\b)/gi, '$1');
+
+  // 11. Restore inline code (plain mono text, NOT boxed or orange)
   s = s.replace(/@@KODA_INLINE_CODE_(\d+)@@/g, (_, idx) => {
     return `<code style="font-family:var(--font-mono);font-size:13px;color:inherit;background:transparent;padding:0 2px;">${inlineCodes[idx]}</code>`;
   });
 
-  // 10. Restore code blocks
+  // 12. Restore code blocks with HTML live preview, SVG detection, filename labeling, and direct download buttons
   s = s.replace(/@@KODA_CODE_BLOCK_(\d+)@@/g, (_, idx) => {
     const item = codeBlocks[idx];
-    const langTag = item.lang ? `<div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);margin-bottom:6px;text-transform:uppercase;">${item.lang}</div>` : "";
-    return `<div class="code-wrapper" style="margin:12px 0;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);border-radius:8px;padding:14px;overflow-x:auto;">${langTag}<pre style="margin:0;font-family:var(--font-mono);font-size:12.5px;color:var(--text);line-height:1.55;"><code>${item.code}</code></pre></div>`;
+    const lang = (item.lang || "code").toLowerCase();
+    const filename = item.filename || "file.txt";
+    const rawCode = item.code
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&");
+
+    const isSvg = (lang === "svg" || lang === "xml" || lang === "html") && (item.code.includes("&lt;svg") || item.code.includes("<svg"));
+    const isHtml = (lang === "html" || filename.endsWith(".html") || rawCode.includes("<!DOCTYPE") || rawCode.includes("<html") || (rawCode.includes("<body") && rawCode.includes("</div>")));
+
+    // Interactive Live Visual Preview for HTML Landing Pages / UI Designs
+    if (!isSvg && isHtml) {
+      const safeSrcdoc = rawCode.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+      return `
+      <div class="code-wrapper is-preview-card" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:18px 0;background:rgba(20,20,26,0.95);border:1px solid rgba(255,255,255,0.14);border-radius:10px;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,0.45);">
+        <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:9px 14px;background:rgba(255,255,255,0.06);border-bottom:1px solid rgba(255,255,255,0.1);flex-wrap:wrap;gap:8px;">
+          <div style="display:inline-flex;align-items:center;gap:6px;">
+            <button type="button" class="btn-view-tab is-active" data-action="toggle-code-view" data-view="preview" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+              <span>Visual Preview</span>
+            </button>
+            <button type="button" class="btn-view-tab" data-action="toggle-code-view" data-view="code" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:transparent;color:var(--text-muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span>Code (${esc(lang)})</span>
+            </button>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:6px;">
+            <button type="button" class="btn-zoom-graphic" data-action="toggle-preview-zoom" title="Expand / contract preview" style="display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 9px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              <span>Expand</span>
+            </button>
+            <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download ${esc(filename)}</span>
+            </button>
+            <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              <span>Copy code</span>
+            </button>
+          </div>
+        </div>
+        <div class="code-preview-pane" style="background:#fff;border-radius:0;overflow:hidden;position:relative;height:520px;transition:height 0.25s ease;">
+          <iframe class="preview-iframe" sandbox="allow-scripts allow-modals" style="width:100%;height:100%;border:none;display:block;" srcdoc="${safeSrcdoc}"></iframe>
+        </div>
+        <div class="code-text-pane" style="display:none;">
+          <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
+        </div>
+      </div>`;
+    }
+
+    if (isSvg) {
+      const svgMatch = rawCode.match(/<svg[\s\S]*?<\/svg>/i);
+      if (svgMatch) {
+        let cleanSvg = svgMatch[0]
+          .replace(/<script[\s\S]*?<\/script>/gi, "")
+          .replace(/\bon\w+\s*=\s*(['"]).*?\1/gi, "");
+
+        if (!cleanSvg.includes("viewBox") && cleanSvg.includes("width=") && cleanSvg.includes("height=")) {
+          const wMatch = cleanSvg.match(/width=["']?(\d+)["']?/i);
+          const hMatch = cleanSvg.match(/height=["']?(\d+)["']?/i);
+          if (wMatch && hMatch) {
+            cleanSvg = cleanSvg.replace(/<svg\b/i, `<svg viewBox="0 0 ${wMatch[1]} ${hMatch[1]}" `);
+          }
+        }
+        cleanSvg = cleanSvg.replace(/<svg\b([^>]*?)>/i, (match, attrs) => {
+          if (attrs.includes("style=")) {
+            return match.replace(/style=["']([^"']*)["']/i, 'style="$1;width:100%;height:auto;min-height:260px;max-height:560px;display:block;"');
+          } else {
+            return `<svg ${attrs} style="width:100%;height:auto;min-height:260px;max-height:560px;display:block;">`;
+          }
+        });
+
+        return `
+        <div class="code-wrapper is-graphic-card" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.12);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
+          <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap;gap:8px;">
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-view-tab is-active" data-action="toggle-code-view" data-view="preview" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>Visual Graphic</span>
+              </button>
+              <button type="button" class="btn-view-tab" data-action="toggle-code-view" data-view="code" style="padding:4px 10px;font-size:11px;font-weight:600;border-radius:4px;border:none;background:transparent;color:var(--text-muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                <span>Code (${esc(lang)})</span>
+              </button>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <button type="button" class="btn-zoom-graphic" data-action="toggle-graphic-zoom" title="Toggle graphic size" style="display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 9px;border-radius:5px;transition:all 0.15s ease;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span>Expand</span>
+              </button>
+              <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Download ${esc(filename)}</span>
+              </button>
+              <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                <span>Copy code</span>
+              </button>
+            </div>
+          </div>
+          <div class="code-preview-pane" style="display:flex;justify-content:center;align-items:center;padding:24px;background:radial-gradient(circle at center, rgba(255,255,255,0.05) 0%, rgba(13,13,17,0.98) 100%);min-height:260px;max-height:540px;overflow:auto;transition:max-height 0.25s ease;">
+            <div style="width:100%;max-width:100%;display:flex;align-items:center;justify-content:center;">
+              ${cleanSvg}
+            </div>
+          </div>
+          <div class="code-text-pane" style="display:none;">
+            <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
+          </div>
+        </div>`;
+      }
+    }
+
+    return `
+    <div class="code-wrapper" data-filename="${esc(filename)}" data-code-index="${idx}" style="margin:16px 0;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.1);border-radius:8px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.3);">
+      <div class="code-header" style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.08);flex-wrap:wrap;gap:8px;">
+        <div style="display:inline-flex;align-items:center;gap:8px;">
+          <span style="font-size:11px;font-family:var(--font-mono);font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;">${esc(lang)}</span>
+          <span style="font-size:11.5px;font-weight:600;color:#f1f5f9;display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,0.06);padding:2px 7px;border-radius:4px;border:1px solid rgba(255,255,255,0.1);">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>${esc(filename)}</span>
+          </span>
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:6px;">
+          <button type="button" class="btn-download-file" data-action="download-code-file" data-filename="${esc(filename)}" data-code-index="${idx}" title="Download ${esc(filename)}" style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,85,0,0.14);border:1px solid rgba(255,85,0,0.38);color:#ff8844;font-size:11px;font-weight:600;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download ${esc(filename)}</span>
+          </button>
+          <button type="button" class="btn-copy-code" data-action="copy-code" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;cursor:pointer;padding:4px 10px;border-radius:5px;transition:all 0.15s ease;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            <span>Copy code</span>
+          </button>
+        </div>
+      </div>
+      <pre style="margin:0;padding:16px;font-family:var(--font-mono);font-size:13px;color:#f1f5f9;line-height:1.6;overflow-x:auto;max-height:540px;overflow-y:auto;"><code>${item.code}</code></pre>
+    </div>`;
+  });
+
+  // 13. Restore Markdown image cards with smart Pollinations fallback
+  s = s.replace(/@@KODA_IMAGE_CARD_(\d+)@@/g, (_, idx) => {
+    const card = imageCards[idx];
+    if (!card) return "";
+    const safeAlt = esc(card.alt);
+    const safeUrl = esc(card.url);
+    const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(card.alt)}?width=1024&height=1024&nologo=true`;
+    return `
+    <div class="koda-media-card" style="margin:16px 0;max-width:620px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.03);box-shadow:0 6px 24px rgba(0,0,0,0.4);">
+      <div style="position:relative;background:#0d0d11;display:flex;align-items:center;justify-content:center;min-height:240px;max-height:540px;overflow:hidden;">
+        <img src="${safeUrl}" alt="${safeAlt}" loading="lazy" style="width:100%;height:auto;max-height:540px;object-fit:contain;display:block;" onerror="if(!this.dataset.triedFallback){this.dataset.triedFallback='1';this.src='${fallbackUrl}';}else{this.onerror=null;this.parentElement.innerHTML='<div style=\\'padding:24px;text-align:center;color:var(--text-muted);font-size:12px;\\'>Image could not be loaded</div>';}" />
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.04);border-top:1px solid rgba(255,255,255,0.08);font-size:11.5px;color:var(--text-muted);">
+        <span style="display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text);">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ff5500" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+          ${safeAlt}
+        </span>
+        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--tx-3);text-decoration:none;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
+          <span>Open Full Res</span>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
+      </div>
+    </div>`;
+  });
+
+  // 14. If multiple code files were produced, prepend the Plug & Play Project Files Hub
+  if (codeBlocks.length >= 2) {
+    const bundleBanner = `
+    <div class="koda-project-bundle-card" style="margin:8px 0 16px 0;padding:12px 16px;background:linear-gradient(135deg, rgba(255,85,0,0.09) 0%, rgba(20,20,26,0.96) 100%);border:1px solid rgba(255,85,0,0.32);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.4);">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:34px;height:34px;border-radius:8px;background:rgba(255,85,0,0.15);border:1px solid rgba(255,85,0,0.4);display:flex;align-items:center;justify-content:center;color:#ff5500;flex-shrink:0;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px;">
+              <span>Plug & Play Project Files</span>
+              <span style="font-size:9.5px;padding:2px 6px;border-radius:4px;background:#ff550024;color:#ff8844;font-weight:600;border:1px solid #ff550040;">Ready to Run</span>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
+              ${codeBlocks.length} generated file${codeBlocks.length > 1 ? 's' : ''} · Download individual files or the complete project folder (.zip)
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn-download-bundle" data-action="download-all-zip" style="display:inline-flex;align-items:center;gap:7px;background:#ff5500;color:#fff;border:none;font-size:11.5px;font-weight:600;cursor:pointer;padding:6px 14px;border-radius:6px;box-shadow:0 2px 10px rgba(255,85,0,0.35);transition:all 0.15s ease;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download Project (.zip)</span>
+          </button>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
+        ${codeBlocks.map((b, i) => `
+          <button type="button" class="bundle-file-pill" data-action="download-code-file" data-file-index="${i}" data-filename="${esc(b.filename)}" title="Click to download ${esc(b.filename)}" style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);color:var(--text);font-size:11px;font-weight:500;padding:4px 9px;border-radius:5px;cursor:pointer;transition:all 0.15s ease;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>${esc(b.filename)}</span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.6;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+        `).join('')}
+      </div>
+    </div>`;
+    s = bundleBanner + s;
+  }
+
+  // 15. Restore LaTeX math blocks and inline formulas
+  s = s.replace(/@@KODA_MATH_BLOCK_(\d+)@@/g, (_, idx) => {
+    const item = mathTokens[idx];
+    return item ? formatMathFormula(item.raw, true) : "";
+  });
+  s = s.replace(/@@KODA_MATH_INLINE_(\d+)@@/g, (_, idx) => {
+    const item = mathTokens[idx];
+    return item ? formatMathFormula(item.raw, false) : "";
   });
 
   return s;
@@ -86,7 +671,12 @@ function renderConn(conn) {
 // ─── Topbar ───────────────────────────────────────────────────────────────────
 function renderTopbar(s) {
   const gAuth = s.googleAuth || {};
-  const isGoogleAuthed = gAuth.authenticated && gAuth.user;
+  const nAuth = s.nativeAuth || {};
+  const isNativeAuthed = !!(nAuth.authenticated && nAuth.user);
+  const isGoogleAuthed = !isNativeAuthed && !!(gAuth.authenticated && gAuth.user);
+  const isAuthed = isNativeAuthed || isGoogleAuthed;
+  const activeEmail = isNativeAuthed ? (nAuth.user.email || "") : (isGoogleAuthed ? (gAuth.user.email || "") : "");
+  const isEmailVerified = isNativeAuthed ? !!nAuth.user.emailVerified : true;
   const customAvatar = typeof window !== "undefined" ? localStorage.getItem("koda_custom_avatar") : null;
   const effectiveAvatar = customAvatar || (isGoogleAuthed && gAuth.user?.picture);
   const rawToken = s.sessionToken || "genesis-session";
@@ -117,18 +707,20 @@ function renderTopbar(s) {
           ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`
           : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`}
       </button>
-      ${!isGoogleAuthed ? `
-        <a href="/auth/google/login?return_to=/app.html" class="btn btn-primary" style="font-size:12px;font-weight:600;padding:5px 14px;border-radius:9999px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;" title="Sign up or sign in with Google">
-          <svg width="13" height="13" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-          <span>Sign Up</span>
+      ${!isAuthed ? `
+        <a href="/auth/google/login?return_to=/app" class="btn btn-primary" style="font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:9999px;text-decoration:none;display:inline-flex;align-items:center;gap:6px;" title="Sign in with Google">
+          Sign in with Google
         </a>
       ` : `
-        <a href="/logout?return_to=/app.html" class="btn btn-secondary" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;color:#ef4444;border-color:rgba(239,68,68,0.3);text-decoration:none;" title="Log out of account">
+        <span style="font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:9999px;border:1px solid var(--panel-border);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(activeEmail || 'Workspace Operator')}">
+          ${esc(activeEmail || "Workspace Operator")}
+        </span>
+        <button type="button" data-action="user-logout" class="btn btn-secondary" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:9999px;color:#ef4444;border-color:rgba(239,68,68,0.3);background:transparent;cursor:pointer;" title="Sign out">
           Log Out
-        </a>
+        </button>
       `}
-      <a href="/settings" class="btn-icon" title="${isGoogleAuthed ? 'Account: ' + esc(gAuth.user.email) : 'Settings'}" aria-label="Settings">
-        ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}
+      <a href="/settings" class="btn-icon" title="${isAuthed ? 'Account: ' + esc(activeEmail) : 'Settings'}" aria-label="Settings">
+        ${effectiveAvatar ? `<img src="${esc(effectiveAvatar)}" alt="Avatar" style="width:24px;height:24px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,0.25);">` : (activeEmail ? `<div style="width:24px;height:24px;border-radius:50%;background:#2563eb;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;text-transform:uppercase;">${esc(activeEmail[0])}</div>` : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`)}
       </a>
     </div>
   </header>`;
@@ -139,7 +731,7 @@ function renderRail(s) {
   const isExpanded = !!s.sidebarExpanded;
   const isDark = typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
   const convs = s.conversations || [];
-  const activeConvId = s.activeConversationId || (convs[0] && convs[0].id) || "";
+  const activeConvId = s.activeConversationId || "";
 
   return `
   <nav class="rail ${isExpanded ? 'is-expanded' : ''}" aria-label="Navigation">
@@ -168,9 +760,9 @@ function renderRail(s) {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <span class="rail__btn-label">Search</span>
       </button>
-      <button class="rail__btn" type="button" data-action="open-wallet-modal" title="Wallet & Credits" aria-label="Wallet & Credits">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
-        <span class="rail__btn-label">Wallet</span>
+      <button class="rail__btn" type="button" data-action="open-apikeys-modal" title="AiRouter &amp; API Keys" aria-label="AiRouter &amp; API Keys">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        <span class="rail__btn-label">API Keys</span>
       </button>
       <button class="rail__btn ${s.vaultOpen ? 'is-active' : ''}" type="button" data-action="toggle-inspector" title="Inspector" aria-label="Inspector">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
@@ -178,18 +770,22 @@ function renderRail(s) {
       </button>
     </div>
 
-    <div class="rail__section-title">Recent Conversations</div>
+    <div class="rail__section-title">Conversations</div>
     <div class="rail__threads">
-      ${convs.map(c => `
-        <button type="button" class="rail__thread-item ${c.id === activeConvId ? 'is-active' : ''}" data-action="select-conversation" data-id="${esc(c.id)}" title="${esc(c.title || 'Untitled Session')}">
-          ${esc(c.title || 'Untitled Session')}
-        </button>
+      ${convs.length === 0 ? `<div style="padding:8px 10px;font-size:11px;color:var(--text-muted);">No conversations yet</div>` : convs.map(c => `
+        <div class="rail__thread-row" style="display:flex;align-items:center;gap:2px;">
+          <button type="button" class="rail__thread-item ${c.id === activeConvId ? 'is-active' : ''}" data-action="select-conversation" data-id="${esc(c.id)}" title="${esc(c.title || 'Workspace Session')}" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            ${esc(c.title || 'Workspace Session')}
+          </button>
+          <button type="button" class="btn-icon" data-action="rename-conversation" data-id="${esc(c.id)}" data-title="${esc(c.title || '')}" title="Rename conversation" aria-label="Rename conversation" style="width:22px;height:22px;font-size:11px;opacity:0.65;flex-shrink:0;">✎</button>
+          <button type="button" class="btn-icon" data-action="delete-conversation" data-id="${esc(c.id)}" title="Delete conversation" aria-label="Delete conversation" style="width:22px;height:22px;font-size:12px;opacity:0.55;flex-shrink:0;">×</button>
+        </div>
       `).join("")}
     </div>
 
-    <div class="rail__wallet-pill" data-action="open-wallet-modal" title="Open Koda Wallet" style="margin: 0 10px 8px; padding: 6px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
-      <span style="color: var(--text-muted); font-weight: 500;">Credits</span>
-      <span class="num" style="color: #10b981; font-weight: 700;">${fmt((s.wallet && s.wallet.availableBalance) ?? 10000)}</span>
+    <div class="rail__wallet-pill" data-action="open-apikeys-modal" title="Connect AiRouter or Provider API Keys" style="margin: 0 10px 8px; padding: 7px 10px; background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border); border-radius: 8px; cursor: pointer; align-items: center; justify-content: space-between; font-size: 11px;">
+      <span style="color: var(--text-muted); font-weight: 500;">AiRouter</span>
+      <span class="num" style="color: ${s.airouterConfigured || s.hasConfiguredProviders ? '#10b981' : '#f59e0b'}; font-weight: 700;">${s.airouterConfigured ? "Connected" : (s.hasConfiguredProviders ? "Key Ready" : "Add Key")}</span>
     </div>
     <div class="rail__footer">
       <button class="rail__btn" type="button" data-action="toggle-theme" title="Toggle Theme" aria-label="Toggle Theme">
@@ -208,50 +804,51 @@ function renderRail(s) {
 
 // ─── Model options helper ───────────────────────────────────────────────────
 function getModelOptionsHTML(s) {
-  let activeProv = s.selectedProviderId || "gemini";
-  let activeMod = s.selectedModelId || "gemini-2.0-flash";
+  const activeProv = (s.selectedProviderId || "").toLowerCase();
+  const activeMod = s.selectedModelId || "";
+  const execModels = Array.isArray(s.executableModels) ? s.executableModels : [];
+  const enabledKeys = new Set(s.userModelPreferences?.enabledModels || []);
 
-  // Catalog of known backend executable models
-  const catalog = [
-    { provider: "claude", model: "claude-3-7-sonnet-latest", name: "Claude 3.7 Sonnet", tag: "Coding & Design" },
-    { provider: "claude", model: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet", tag: "Coding" },
-    { provider: "gemini", model: "gemini-2.0-flash", name: "Gemini 2.0 Flash", tag: "Fast / Multimodal" },
-    { provider: "gemini", model: "gemini-2.5-pro", name: "Gemini 2.5 Pro", tag: "Deep Reasoning" },
-    { provider: "chatgpt", model: "gpt-4o", name: "ChatGPT 4o", tag: "Frontier Logic" },
-    { provider: "chatgpt", model: "o3-mini", name: "OpenAI o3-mini", tag: "STEM & Code" },
-    { provider: "perplexity", model: "sonar", name: "Perplexity Sonar", tag: "Web Search" },
-    { provider: "perplexity", model: "sonar-pro", name: "Perplexity Sonar Pro", tag: "Deep Search" },
-    { provider: "deepseek", model: "deepseek-chat", name: "DeepSeek V3", tag: "Cost-Effective" },
-    { provider: "deepseek", model: "deepseek-reasoner", name: "DeepSeek R1", tag: "Math & Logic" }
-  ];
+  const enabledExec = execModels.filter(m => m.executable && (enabledKeys.size === 0 ? false : enabledKeys.has(m.key)));
 
-  // Filter to user-enabled models from settings (or all default if none disabled)
-  const enabledSet = new Set(s.settings?.ai?.enabledModels || catalog.map(c => `${c.provider}:${c.model}`));
-  const available = catalog.filter(c => enabledSet.has(`${c.provider}:${c.model}`));
+  if (enabledExec.length === 0) {
+    return `<option value="" disabled selected>No enabled configured models — check Settings</option>`;
+  }
 
-  // Group by provider
+  const labelMap = {
+    meta: "Meta AI (Llama)",
+    openai: "OpenAI",
+    chatgpt: "OpenAI",
+    anthropic: "Anthropic",
+    claude: "Anthropic",
+    gemini: "Google Gemini",
+    perplexity: "Perplexity AI",
+    deepseek: "DeepSeek",
+  };
+
   const groups = {};
-  for (const item of available) {
-    const provName = item.provider === "claude" ? "Anthropic Claude" :
-                     item.provider === "chatgpt" ? "OpenAI ChatGPT" :
-                     item.provider === "gemini" ? "Google Gemini" :
-                     item.provider === "perplexity" ? "Perplexity AI" :
-                     item.provider === "deepseek" ? "DeepSeek" : item.provider;
+  for (const m of enabledExec) {
+    const provName = labelMap[(m.providerId || "").toLowerCase()] || m.providerId;
     if (!groups[provName]) groups[provName] = [];
-    groups[provName].push(item);
+    groups[provName].push(m);
   }
 
   let html = "";
+  let matched = false;
   for (const [groupName, items] of Object.entries(groups)) {
     html += `<optgroup label="${esc(groupName)}">`;
     for (const m of items) {
-      const val = `${m.provider}:${m.model}`;
-      const isSel = (m.provider === activeProv && m.model === activeMod);
-      html += `<option value="${esc(val)}" ${isSel ? "selected" : ""}>${esc(m.name)} · ${esc(m.tag)}</option>`;
+      const val = m.key || `${m.providerId}/${m.modelId}`;
+      const isSel = (m.providerId === activeProv && m.modelId === activeMod) || (`${activeProv}/${activeMod}` === val);
+      if (isSel) matched = true;
+      html += `<option value="${esc(val)}" ${isSel ? "selected" : ""}>${esc(m.displayName || m.modelId)}</option>`;
     }
     html += `</optgroup>`;
   }
-
+  if (!matched && enabledExec[0]) {
+    const firstVal = enabledExec[0].key;
+    html = html.replace(`value="${esc(firstVal)}"`, `value="${esc(firstVal)}" selected`);
+  }
   return html;
 }
 function renderRouterPanel(s) {
@@ -437,11 +1034,58 @@ function renderExecutionBadge(m) {
   return "";
 }
 
+function renderAssistantHeader(m) {
+  const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
+  const prov = (m.providerId || "").toLowerCase();
+  const mod = (m.modelId || "").toLowerCase();
+  const isPipeline = (m.routingMode || "").toLowerCase() === "pipeline" || prov === "pipeline" || mod.includes("pipeline");
+
+  let badgeColor = "#3b82f6";
+  let badgeLabel = "Koda";
+
+  if (isPipeline) {
+    badgeColor = "#ec4899";
+    badgeLabel = "Multi-Model Pipeline";
+  } else if (prov === "perplexity" || mod.includes("sonar")) {
+    badgeColor = "#22d3ee";
+    badgeLabel = "Perplexity · Sonar Pro";
+  } else if (prov === "claude" || mod.includes("claude") || mod.includes("haiku")) {
+    badgeColor = "#f97316";
+    badgeLabel = "Claude · Haiku 5.5";
+  } else if (prov === "chatgpt" || prov === "openai" || mod.includes("gpt")) {
+    badgeColor = "#10b981";
+    badgeLabel = "ChatGPT · GPT-4.1";
+  } else if (prov === "gemini" || mod.includes("gemini")) {
+    badgeColor = "#60a5fa";
+    badgeLabel = "Gemini · 3.5 Flash";
+  } else if (prov === "deepseek" || mod.includes("deepseek")) {
+    badgeColor = "#a855f7";
+    badgeLabel = "DeepSeek · V4.1 Flash";
+  } else if (m.providerId) {
+    badgeLabel = m.providerId.toUpperCase();
+  }
+
+  const isAuto = !isPipeline && ((m.routingMode || "").toLowerCase() === "auto" || !m.routingMode);
+
+  return `
+  <div class="message-card__head" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span style="font-weight:700;font-size:13px;color:var(--text);letter-spacing:0.01em;">Koda</span>
+      <span class="chip type-data" style="font-size:11px;font-weight:600;color:${badgeColor};border:1px solid ${badgeColor}40;background:${badgeColor}18;padding:2px 8px;border-radius:4px;display:inline-flex;align-items:center;gap:5px;">
+        <span style="width:6px;height:6px;border-radius:50%;background:${badgeColor};box-shadow:0 0 6px ${badgeColor};display:inline-block;"></span>
+        ${esc(badgeLabel)}
+      </span>
+      ${isPipeline ? `<span style="font-size:10px;color:#f472b6;font-weight:600;opacity:0.9;text-transform:uppercase;letter-spacing:0.04em;">Full Pipeline</span>` : (isAuto ? `<span style="font-size:10px;color:var(--text-muted);opacity:0.8;text-transform:uppercase;letter-spacing:0.04em;">Auto Routed</span>` : "")}
+    </div>
+    ${timeStr ? `<span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(timeStr)}</span>` : ""}
+  </div>`;
+}
+
 function renderConversationMessage(m) {
   if (m.role === "user") {
     const timeStr = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "";
     return `
-    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}">
+    <article class="message-card message-card--user" data-msg-id="${esc(m.id)}" data-rendered-ver="${esc(`user_done_${(m.content || '').length}`)}">
       <div class="message-card__head">
         <span style="font-weight:600;color:var(--text);">You</span>
         ${timeStr ? `<span class="type-data">${esc(timeStr)}</span>` : ""}
@@ -545,41 +1189,95 @@ function renderConversationMessage(m) {
 
   let errHTML = "";
   if (isErrored) {
+    const isInsufficient = m.error_code === "API_KEY_REQUIRED" || m.error_code === "CREDENTIAL_REQUIRED";
     const isConnRequired = m.error_code === "ACCOUNT_REQUIRED" ||
                            m.error_code === "NO_ACTIVE_PROVIDER_ACCOUNT" ||
-                           m.error_code === "STRICT_ACCOUNT_GATEWAY" ||
+                           m.error_code === "MANUAL_PROVIDER_UNAVAILABLE" ||
+                           m.error_code === "MODEL_DISABLED" ||
+                           m.error_code === "NO_ENABLED_MODELS" ||
                            m.error_code === "PROVIDER_CREDENTIALS_MISSING";
-    if (isConnRequired) {
+    if (isInsufficient) {
+      errHTML = `
+      <div style="margin-bottom:12px;background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.35);border-radius:10px;padding:14px;" role="alert">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="status-indicator status-indicator--rejected"></span>
+            <strong style="color:#f59e0b;">API Key Required</strong>
+          </div>
+          <span class="type-data" style="font-size:11px;color:var(--text-muted);">AIROUTER / BYOK</span>
+        </div>
+        <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin-bottom:12px;">
+          ${esc(m.error_msg || "Connect your AiRouter API key (or a provider API key) to enable task-based model routing and live AI responses.")}
+        </p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn--primary" style="font-size:12px;padding:6px 14px;" data-action="open-apikeys-modal">Connect AiRouter / API Key</button>
+          <a href="/settings/usage" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none;">API Key Settings</a>
+        </div>
+      </div>`;
+    } else if (isConnRequired) {
       errHTML = `
       <div style="margin-bottom:12px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;padding:14px;" role="alert">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="status-indicator status-indicator--rejected"></span>
-            <strong>Provider credentials required</strong>
+            <strong>Model Unavailable</strong>
           </div>
-          <span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(m.error_code || "CONNECTION_REQUIRED")}</span>
+          <span class="type-data" style="font-size:11px;color:var(--text-muted);">${esc(m.error_code || "UNAVAILABLE")}</span>
         </div>
         <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin-bottom:12px;">
-          ${esc(m.error_msg || "A valid account connection is required for live cloud models. Use Diagnostic Sandbox for local offline testing.")}
+          ${esc(m.error_msg || "The selected model is unavailable or disabled in your Settings.")}
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;" data-action="open-account-center">Connect in Vault</button>
-          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;" data-action="select-diagnostic-sandbox">Switch to Sandbox</button>
+          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;" data-action="switch-to-auto-mode">Switch to Auto Mode</button>
+          <a href="/settings/ai" class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none;">Manage Models</a>
         </div>
       </div>`;
     } else {
       errHTML = `
-      <div style="margin-bottom:12px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:10px;padding:12px;" role="alert">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="status-indicator status-indicator--rejected"></span>
-          <span class="type-data">${esc(m.error_code || "ERROR")}</span>: ${esc(m.error_msg || "Generation failed")}
+      <div style="margin-bottom:14px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.32);border-radius:10px;padding:14px;" role="alert">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="status-indicator status-indicator--rejected"></span>
+            <strong style="color:#ef4444;font-size:13px;">Generation Interrupted</strong>
+            <span class="type-data" style="font-size:11px;color:var(--text-muted);background:rgba(239,68,68,0.12);padding:2px 6px;border-radius:4px;">${esc(m.error_code || "REQUEST_FAILED")}</span>
+          </div>
+          <button type="button" class="btn btn-secondary" style="font-size:12px;padding:4px 12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;" data-action="retry-message" data-msg-id="${esc(m.id)}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
+            <span>Retry</span>
+          </button>
+        </div>
+        <div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;">
+          ${esc(m.error_msg || "Stream connection closed before completion.")}
         </div>
       </div>`;
     }
   }
 
+  let interruptedHTML = "";
+  if (m.isInterrupted) {
+    interruptedHTML = `
+    <div style="margin:8px 0;display:inline-flex;align-items:center;gap:6px;padding:3px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;font-size:11.5px;color:var(--text-muted);">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      <span>Generation stopped by user</span>
+    </div>`;
+  }
+
   const caret = m.isStreaming ? `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>` : "";
-  const bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
+  let bodyHTML = "";
+  if (m.content) {
+    if (isErrored) {
+      bodyHTML = `
+      <div style="margin-top:8px;padding-top:10px;border-top:1px dashed rgba(255,255,255,0.12);">
+        <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Partial response preserved before stream error:</span>
+        </div>
+        <div class="message-card__body">${renderMarkdownSafe(m.content || "")}</div>
+      </div>`;
+    } else {
+      bodyHTML = `<div class="message-card__body">${renderMarkdownSafe(m.content || "")}${caret}</div>`;
+    }
+  }
 
   const footerHTML = (isComplete && m.content) ? `
     <div class="message-card__footer" style="display:flex;align-items:center;justify-content:flex-end;margin-top:8px;">
@@ -588,9 +1286,14 @@ function renderConversationMessage(m) {
       </button>
     </div>` : "";
 
+  const headHTML = renderAssistantHeader(m);
+
+  const renderedVer = `${m.role}_${m.isStreaming ? 'stream' : 'done'}_${(m.content || '').length}_${m.modelId || ''}_${m.error_code || ''}_${m.isInterrupted ? 'interrupted' : ''}`;
   return `
-  <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
+  <article class="message-card ${m.isStreaming ? 'is-streaming' : ''}" data-msg-id="${esc(m.id)}" data-rendered-ver="${esc(renderedVer)}" aria-live="${m.isStreaming ? 'polite' : 'off'}">
+    ${headHTML}
     ${errHTML}
+    ${interruptedHTML}
     ${orchestrationHTML}
     ${bodyHTML}
     ${footerHTML}
@@ -625,7 +1328,7 @@ function renderFeed(s) {
   }
 
   // Standard Conversation Thread Feed
-  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
+  const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
   const messages = conv?.messages || [];
   const realMessages = messages.filter(m => m.role === "user" || (m.role === "assistant" && m.providerId !== "koda" && m.modelId !== "koda-system" && m.id !== "msg_welcome01" && m.id !== "msg_demo_1"));
 
@@ -645,14 +1348,14 @@ function renderFeed(s) {
     contentHTML = `
     <div class="home-hero">
       <h1 class="home-hero__title">Where should we begin?</h1>
-      <p class="home-hero__sub">Persistent workspace memory · Multi-model intelligence · Zero API keys required</p>
+      <p class="home-hero__sub">Automatic Task-Based Model Routing · AiRouter &amp; Multi-Model Workspace</p>
       <div class="home-suggestions">
         <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="What can you do?">
           <div class="home-suggestion-card__title">
             <span>What can you do?</span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
-          <div class="home-suggestion-card__desc">Explore Koda's free ChatGPT mirror, coding assistants, and memory architecture.</div>
+          <div class="home-suggestion-card__desc">Explore Koda's automatic model routing, persistent memory, and workspace tools.</div>
         </button>
         <button type="button" class="home-suggestion-card" data-action="quick-prompt" data-prompt="Write a clean Python script with error handling and type hints.">
           <div class="home-suggestion-card__title">
@@ -711,7 +1414,7 @@ function renderAccountRow(acct, cooldowns) {
 
   // Quota meter (6 ticks)
   const quotaUsed  = acct.quota_used  || 0;
-  const quotaTotal = acct.quota_total || 10000;
+  const quotaTotal = acct.quota_total || 0;
   const ratio = Math.min(1, quotaUsed / Math.max(1, quotaTotal));
   const TICKS = 6;
   const filledTicks = Math.round(ratio * TICKS);
@@ -1179,16 +1882,42 @@ function renderComposer(s) {
           <span style="width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block;"></span>
           Auto: Koda chooses
         </button>
-      ` : `
-        <div class="composer-manual-wrap" style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
-          <select id="model-select" name="model-select" class="model-select" data-action="select-model" title="Select Model" aria-label="Select Model" style="font-size:12px;padding:6px 10px;background:rgba(255,255,255,0.05);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);">
-            ${getModelOptionsHTML(s)}
-          </select>
+      ` : (() => {
+        const execs = (s.executableModels || []).filter(m => m.executable);
+        const activeProv = (s.selectedProviderId || "").toLowerCase();
+        const activeMod = (s.selectedModelId || "").trim();
+        const current = execs.find(m => m.providerId === activeProv && m.modelId === activeMod) || execs[0];
+        const provLabels = { gemini: "Gemini", anthropic: "Claude", claude: "Claude", openai: "ChatGPT", chatgpt: "ChatGPT", deepseek: "DeepSeek", perplexity: "Perplexity" };
+        const currentLabel = current ? `${provLabels[current.providerId] || current.providerId} · ${current.displayName || current.modelId}` : "Select Model";
+        return `
+        <div class="composer-manual-wrap" style="position:relative;display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+          <button type="button" data-action="toggle-model-menu" style="display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;padding:6px 11px;background:rgba(255,255,255,0.06);border:1px solid var(--panel-border);border-radius:8px;color:var(--text);cursor:pointer;">
+            <span style="width:6px;height:6px;border-radius:50%;background:#3b82f6;display:inline-block;"></span>
+            <span>${esc(currentLabel)}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.7;"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
           <button type="button" class="btn-icon" data-action="switch-to-auto-mode" title="Switch back to Auto Mode" aria-label="Switch back to Auto Mode" style="font-size:11px;padding:4px 8px;background:rgba(255,255,255,0.04);border:1px solid var(--panel-border);color:var(--text-muted);border-radius:6px;cursor:pointer;">
             Auto ↺
           </button>
-        </div>
-      `}
+          ${s.modelMenuOpen ? `
+            <div style="position:absolute;bottom:calc(100% + 8px);left:0;min-width:260px;background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:6px;box-shadow:0 16px 40px rgba(0,0,0,0.88);z-index:5000;display:flex;flex-direction:column;gap:2px;">
+              <div style="padding:5px 9px;font-size:10px;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);">Select Cloud Model</div>
+              ${execs.length > 0 ? execs.map(m => {
+                const isSel = current && m.key === current.key;
+                const pName = provLabels[(m.providerId || "").toLowerCase()] || m.providerId;
+                return `
+                <button type="button" data-action="pick-manual-model" data-provider="${esc(m.providerId)}" data-model="${esc(m.modelId)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:8px 10px;border-radius:8px;border:none;background:${isSel ? 'rgba(255,255,255,0.09)' : 'transparent'};color:var(--text);font-size:12.5px;text-align:left;cursor:pointer;">
+                  <span style="display:flex;align-items:center;gap:8px;">
+                    <span style="font-size:10.5px;font-family:var(--font-mono);padding:2px 6px;border-radius:5px;background:rgba(255,255,255,0.06);color:var(--text-muted);min-width:68px;text-align:center;">${esc(pName)}</span>
+                    <span style="font-weight:${isSel ? '700' : '500'};">${esc(m.displayName || m.modelId)}</span>
+                  </span>
+                  ${isSel ? `<span style="color:#10b981;font-size:12px;">✓</span>` : ""}
+                </button>`;
+              }).join("") : `<div style="padding:10px;font-size:12px;color:var(--text-muted);">Connect an API key first.</div>`}
+            </div>
+          ` : ""}
+        </div>`;
+      })()}
 
       <textarea
         id="koda-textarea"
@@ -1197,7 +1926,7 @@ function renderComposer(s) {
         placeholder="Ask Koda"
         rows="1"
         aria-label="Message input"
-        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;"
+        style="outline:none!important;outline-width:0!important;border:none!important;box-shadow:none!important;-webkit-tap-highlight-color:transparent;opacity:1;cursor:text;"
       >${esc(c.draft || "")}</textarea>
 
       <button
@@ -1289,9 +2018,30 @@ function renderToast(s) {
 }
 
 // ─── Scroll pill ──────────────────────────────────────────────────────────────
+export function updateScrollPill(atBottom, isStreaming) {
+  const wrap = document.getElementById("koda-scroll-pill-wrap");
+  if (!wrap) return;
+  if (atBottom) {
+    wrap.innerHTML = "";
+    return;
+  }
+  if (isStreaming) {
+    wrap.innerHTML = `<button class="scroll-pill is-streaming" data-action="scroll-to-bottom" aria-label="New output"><span class="pill-dot"></span><span>↓ New output</span></button>`;
+  } else {
+    wrap.innerHTML = `<button class="scroll-pill is-idle" data-action="scroll-to-bottom" title="Scroll to bottom" aria-label="Scroll to bottom"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
+  }
+}
+
 function renderScrollPill(s) {
-  if (s.scrollAtBottom) return "";
-  return `<button class="scroll-pill" data-action="scroll-to-bottom" aria-label="New output">↓ New output</button>`;
+  let inner = "";
+  if (!s.scrollAtBottom) {
+    if (s.conn === "live") {
+      inner = `<button class="scroll-pill is-streaming" data-action="scroll-to-bottom" aria-label="New output"><span class="pill-dot"></span><span>↓ New output</span></button>`;
+    } else {
+      inner = `<button class="scroll-pill is-idle" data-action="scroll-to-bottom" title="Scroll to bottom" aria-label="Scroll to bottom"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>`;
+    }
+  }
+  return `<div id="koda-scroll-pill-wrap">${inner}</div>`;
 }
 
 // ─── Scrim ────────────────────────────────────────────────────────────────────
@@ -1520,10 +2270,232 @@ function renderGoogleAuthModal(s) {
   </div>`;
 }
 
+// ─── Koda Identity Modal (Canonical Go Auth with ChatGPT-Style Flow) ─────────
+function renderNativeAuthModal(s) {
+  if (!s.authModalOpen) return "";
+
+  const rawMode = s.authModalMode || "entry";
+  const loading = !!s.authModalLoading;
+  const errMsg = s.authModalError || "";
+  const noticeMsg = s.authModalNotice || "";
+  const nAuth = s.nativeAuth || {};
+  const isNativeAuthed = !!(nAuth.authenticated && nAuth.user);
+  const canonicalRequired = !!nAuth.canonicalBackendRequired;
+  const googleConfigured = !!s.googleAuth?.configured;
+  const emailVal = s.authModalEmail || "";
+  const emailConfigured = !!nAuth.emailProviderConfigured;
+
+  const mode = !isNativeAuthed && rawMode === "signin" ? "entry" : rawMode;
+
+  const pillInputStyle =
+    "width:100%;box-sizing:border-box;height:46px;padding:0 18px;border-radius:9999px;border:1px solid var(--panel-border, rgba(255,255,255,0.22));background:rgba(0,0,0,0.35);color:var(--text);font-family:inherit;font-size:14px;outline:none;";
+  const primaryPillBtn =
+    "width:100%;height:46px;border-radius:9999px;border:none;background:#ffffff;color:#000000;font-size:14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:opacity 0.15s ease;";
+  const outlinePillBtn =
+    "width:100%;height:46px;border-radius:9999px;border:1px solid var(--panel-border, rgba(255,255,255,0.22));background:transparent;color:var(--text);font-size:14px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px;";
+  const labelStyle =
+    "display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px;";
+  const inputStyle =
+    "width:100%;box-sizing:border-box;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font-family:var(--font-mono);font-size:13px;";
+
+  const googleIcon = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>`;
+
+  const legalFooter = `
+    <div style="margin-top:20px;text-align:center;font-size:11.5px;color:var(--text-muted);">
+      <a href="/terms" target="_blank" style="color:var(--text-muted);text-decoration:underline;">Terms of Use</a>
+      <span style="margin:0 8px;">|</span>
+      <a href="/privacy" target="_blank" style="color:var(--text-muted);text-decoration:underline;">Privacy Policy</a>
+    </div>`;
+
+  const backendNotice = canonicalRequired ? `
+    <div style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(245,158,11,0.35);background:rgba(245,158,11,0.08);color:#fbbf24;font-size:12px;line-height:1.45;">
+      Canonical Koda Go backend is not connected yet. <a href="/settings/developer" style="color:#fff;text-decoration:underline;">Configure backend URL</a> to sign in or register.
+    </div>` : "";
+
+  return `
+  <div class="gateway-overlay-backdrop is-dismissible" id="koda-auth-modal" role="dialog" aria-modal="true" aria-labelledby="koda-native-auth-title">
+    <div class="gateway-overlay-card" style="max-width:400px;border-radius:20px;padding:28px 26px 24px;text-align:left;position:relative;">
+      <button type="button" class="gateway-close-btn" data-action="close-native-auth" aria-label="Close" style="position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:16px;">✕</button>
+
+      ${mode === "entry" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:22px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:24px;font-weight:700;margin:0 0 8px;color:var(--text);letter-spacing:-0.02em;">Log in or sign up</h2>
+          <p style="font-size:13.5px;color:var(--text-muted);margin:0;line-height:1.45;">You’ll get smarter responses and can upload files, images, and more.</p>
+        </div>
+
+        ${backendNotice}
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;line-height:1.45;">${esc(errMsg)}</div>` : ""}
+        ${noticeMsg ? `<div role="status" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid var(--panel-border);background:rgba(255,255,255,0.05);color:var(--text);font-size:12.5px;line-height:1.45;">${esc(noticeMsg)}</div>` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          ${googleConfigured ? `
+            <button type="button" data-action="google-sign-in" style="${outlinePillBtn}">
+              ${googleIcon}
+              <span>Continue with Google</span>
+            </button>
+            <div style="display:flex;align-items:center;gap:12px;margin:4px 0;">
+              <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
+              <span style="font-size:11px;font-weight:600;color:var(--text-muted);letter-spacing:0.06em;">OR</span>
+              <div style="flex:1;height:1px;background:var(--panel-border, rgba(255,255,255,0.14));"></div>
+            </div>
+          ` : ""}
+
+          <input id="koda-auth-email" type="email" autocomplete="email" value="${esc(emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
+          <button type="button" data-action="submit-email-continue" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            Continue
+          </button>
+          <button type="button" data-action="switch-auth-mode" data-mode="signup" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;padding:4px;">
+            New to Koda? <span style="color:var(--text);text-decoration:underline;">Create an account</span>
+          </button>
+        </div>
+        ${legalFooter}
+      ` : ""}
+
+      ${mode === "password" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:20px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:22px;font-weight:700;margin:0 0 6px;color:var(--text);">Enter your password</h2>
+          <p style="font-size:13px;color:var(--text-muted);margin:0;">${esc(emailVal || "Sign in to your Koda account")}</p>
+        </div>
+
+        ${backendNotice}
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;">${esc(errMsg)}</div>` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          ${!emailVal ? `<input id="koda-auth-email" type="email" autocomplete="email" placeholder="Email address" style="${pillInputStyle}" />` : ""}
+          <div style="position:relative;display:flex;align-items:center;">
+            <input id="koda-auth-password" type="password" autocomplete="current-password" placeholder="Password" style="${pillInputStyle}padding-right:46px;" />
+            <button type="button" data-action="toggle-auth-password" data-target="koda-auth-password" aria-label="Show password" aria-pressed="false" style="position:absolute;right:10px;background:none;border:none;color:var(--text-muted);cursor:pointer;padding:6px;display:inline-flex;align-items:center;">Show</button>
+          </div>
+          <button type="button" data-action="submit-native-login" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Signing in…" : "Continue"}
+          </button>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 4px 0;">
+            <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="forgot" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Forgot password?</button>
+          </div>
+          <button type="button" data-action="switch-auth-mode" data-mode="signup" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;padding:2px;">
+            Don’t have an account? <span style="color:var(--text);text-decoration:underline;">Sign up</span>
+          </button>
+        </div>
+        ${legalFooter}
+      ` : ""}
+
+      ${mode === "signup" && !isNativeAuthed ? `
+        <div style="text-align:center;margin-bottom:20px;">
+          <img src="/icon.png" alt="Koda" width="38" height="38" style="width:38px;height:38px;border-radius:10px;display:block;margin:0 auto 14px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:22px;font-weight:700;margin:0 0 6px;color:var(--text);">Create your account</h2>
+          <p style="font-size:13px;color:var(--text-muted);margin:0;">Set your Koda email and password.</p>
+        </div>
+
+        ${backendNotice}
+        ${errMsg ? `<div role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.1);color:#f87171;font-size:12.5px;">${esc(errMsg)}</div>` : ""}
+
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <input id="koda-auth-name" type="text" autocomplete="name" placeholder="Full name (optional)" style="${pillInputStyle}" />
+          <input id="koda-auth-email" type="email" autocomplete="email" value="${esc(emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
+          <div style="position:relative;display:flex;align-items:center;">
+            <input id="koda-auth-password" type="password" autocomplete="new-password" placeholder="Password (8+ characters)" style="${pillInputStyle}padding-right:46px;" />
+            <button type="button" data-action="toggle-auth-password" data-target="koda-auth-password" aria-label="Show password" aria-pressed="false" style="position:absolute;right:10px;background:none;border:none;color:var(--text-muted);cursor:pointer;padding:6px;display:inline-flex;align-items:center;">Show</button>
+          </div>
+          <div style="position:relative;display:flex;align-items:center;">
+            <input id="koda-auth-password-confirm" type="password" autocomplete="new-password" placeholder="Confirm password" style="${pillInputStyle}padding-right:46px;" />
+            <button type="button" data-action="toggle-auth-password" data-target="koda-auth-password-confirm" aria-label="Show password" aria-pressed="false" style="position:absolute;right:10px;background:none;border:none;color:var(--text-muted);cursor:pointer;padding:6px;display:inline-flex;align-items:center;">Show</button>
+          </div>
+          <button type="button" data-action="submit-native-register" ${loading ? "disabled" : ""} style="${primaryPillBtn}opacity:${loading ? "0.6" : "1"};">
+            ${loading ? "Creating account…" : "Create Koda Account"}
+          </button>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 4px 0;">
+            <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="password" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Sign in instead</button>
+          </div>
+        </div>
+        ${legalFooter}
+      ` : ""}
+
+      ${mode === "forgot" ? `
+        <div style="text-align:center;margin-bottom:18px;">
+          <img src="/icon.png" alt="Koda" width="34" height="34" style="width:34px;height:34px;border-radius:8px;display:block;margin:0 auto 12px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:20px;font-weight:700;margin:0 0 6px;color:var(--text);">Reset your password</h2>
+        </div>
+        ${!emailConfigured ? `<div style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,0.03);font-size:11.5px;color:var(--text-muted);line-height:1.45;">Email delivery is not configured on this backend. Reset requests will report unavailable email delivery cleanly.</div>` : ""}
+        ${errMsg ? `<div role="alert" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(errMsg)}</div>` : ""}
+        ${noticeMsg ? `<div role="status" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,0.04);color:var(--text);font-size:12px;">${esc(noticeMsg)}</div>` : ""}
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <input id="koda-auth-reset-email" type="email" autocomplete="email" value="${esc(nAuth.user?.email || emailVal)}" placeholder="Email address" style="${pillInputStyle}" />
+          <button type="button" data-action="submit-password-reset-request" ${loading ? "disabled" : ""} style="${primaryPillBtn}">
+            ${loading ? "Sending…" : "Send Reset Link"}
+          </button>
+          <div style="display:flex;justify-content:space-between;">
+            <button type="button" data-action="switch-auth-mode" data-mode="entry" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Back</button>
+            <button type="button" data-action="switch-auth-mode" data-mode="reset" style="background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;text-decoration:underline;">Enter Reset Token</button>
+          </div>
+        </div>
+      ` : ""}
+
+      ${mode === "reset" ? `
+        <div style="text-align:center;margin-bottom:18px;">
+          <img src="/icon.png" alt="Koda" width="34" height="34" style="width:34px;height:34px;border-radius:8px;display:block;margin:0 auto 12px;object-fit:cover;" />
+          <h2 id="koda-native-auth-title" style="font-size:20px;font-weight:700;margin:0 0 6px;color:var(--text);">Set new password</h2>
+        </div>
+        ${errMsg ? `<div role="alert" style="margin-bottom:12px;padding:9px 11px;border-radius:10px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.08);color:#f87171;font-size:12px;">${esc(errMsg)}</div>` : ""}
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div>
+            <label for="koda-auth-reset-token" style="${labelStyle}">Reset Token</label>
+            <input id="koda-auth-reset-token" type="text" autocomplete="one-time-code" placeholder="Paste single-use reset token" style="${inputStyle}" />
+          </div>
+          <div>
+            <label for="koda-auth-new-password" style="${labelStyle}">New Password (8–128 characters)</label>
+            <input id="koda-auth-new-password" type="password" autocomplete="new-password" placeholder="Choose a new password" style="${inputStyle}" />
+          </div>
+          <button type="button" data-action="submit-password-reset-confirm" ${loading ? "disabled" : ""} style="${primaryPillBtn}">
+            ${loading ? "Updating…" : "Reset Password"}
+          </button>
+        </div>
+      ` : ""}
+
+      ${isNativeAuthed && (mode === "verify" || mode === "entry" || mode === "signin") ? `
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+          <img src="/icon.png" alt="Koda" width="28" height="28" style="width:28px;height:28px;border-radius:7px;object-fit:cover;" />
+          <span id="koda-native-auth-title" style="font-weight:700;font-size:16px;color:var(--text);">Koda Account</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div style="padding:14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,0.03);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <strong style="font-size:14px;color:var(--text);">${esc(nAuth.user.displayName || nAuth.user.email)}</strong>
+              <span style="font-family:var(--font-mono);font-size:11px;padding:2px 8px;border-radius:9999px;border:1px solid var(--line);color:${nAuth.user.emailVerified ? "#22c55e" : "var(--text-muted)"};">
+                ${nAuth.user.emailVerified ? "Verified" : "Unverified"}
+              </span>
+            </div>
+            <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-top:4px;">${esc(nAuth.user.email)}</div>
+          </div>
+
+          ${!nAuth.user.emailVerified ? `
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-size:12px;color:var(--text-muted);">Verify email ownership</span>
+                <button type="button" class="btn btn-secondary" data-action="request-email-verification" ${loading ? "disabled" : ""} style="font-size:11.5px;padding:5px 10px;">Resend Verification</button>
+              </div>
+              <input id="koda-auth-verify-token" type="text" autocomplete="one-time-code" placeholder="Paste verification token" style="${inputStyle}" />
+              <button type="button" class="btn btn-primary" data-action="confirm-email-verification" ${loading ? "disabled" : ""} style="font-size:12px;font-weight:700;padding:8px 14px;">Confirm Verification</button>
+            </div>
+          ` : ""}
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:12px;">
+            <button type="button" class="btn btn-secondary" data-action="revoke-all-sessions" style="font-size:12px;padding:6px 12px;">Sign Out All</button>
+            <button type="button" class="btn btn-secondary" data-action="koda-sign-out" style="font-size:12px;padding:6px 12px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Log Out</button>
+          </div>
+        </div>
+      ` : ""}
+    </div>
+  </div>`;
+}
+
 // ─── Anthropic Claude Sign-In & Connect Modal ────────────────────────────────
 function renderClaudeAuthModal(s) {
   if (!s.claudeAuthModalOpen) return "";
-  const userEmail = s.googleAuth?.user?.email || s.profile?.email || "aarancooldki@gmail.com";
+  const userEmail = s.googleAuth?.user?.email || s.nativeAuth?.user?.email || s.profile?.email || "";
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="claude-auth-modal-title">
@@ -1537,7 +2509,7 @@ function renderClaudeAuthModal(s) {
       </div>
 
       <p style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin:0 0 16px;">
-        Sign into your Claude account to use Claude directly in Koda — zero API keys required.
+        Sign into your Claude account to use Claude directly in Koda (zero API keys required).
       </p>
 
       <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:20px;">
@@ -1571,7 +2543,7 @@ function renderClaudeAuthModal(s) {
 // ─── OpenAI ChatGPT Sign-In & Connect Modal ──────────────────────────────────
 function renderChatGPTAuthModal(s) {
   if (!s.chatgptAuthModalOpen) return "";
-  const userEmail = s.googleAuth?.user?.email || s.profile?.email || "aarancooldki@gmail.com";
+  const userEmail = s.googleAuth?.user?.email || s.nativeAuth?.user?.email || s.profile?.email || "";
 
   return `
   <div class="gateway-overlay-backdrop is-dismissible" role="dialog" aria-modal="true" aria-labelledby="chatgpt-auth-modal-title">
@@ -1585,7 +2557,7 @@ function renderChatGPTAuthModal(s) {
       </div>
 
       <p style="font-size:12.5px;color:var(--text-muted);line-height:1.5;margin:0 0 16px;">
-        Sign into your ChatGPT account to use GPT-4o directly in Koda — zero API keys required.
+        Sign into your ChatGPT account to use GPT-4o directly in Koda (zero API keys required).
       </p>
 
       <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:20px;">
@@ -1680,6 +2652,21 @@ function renderSnapshotVerifyModal(s) {
 let _lastRenderedConn = null;
 let _lastRoundCount   = -1;
 
+function checkIsDesktop() {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname || "";
+  if (host === "koda-genesis.vercel.app" || host.endsWith(".vercel.app") || host.endsWith(".kodadev.in")) {
+    return false;
+  }
+  return (
+    window.location.hostname === "tauri.localhost" ||
+    window.location.protocol === "tauri:" ||
+    !!window.__TAURI_INTERNALS__ ||
+    !!window.__TAURI__ ||
+    !!window.__KODA_DESKTOP__
+  );
+}
+
 /**
  * Full render. Called after every state change.
  * The DOM structure is a flat grid that CSS positions into areas.
@@ -1690,10 +2677,114 @@ export function render() {
   const app = document.getElementById("koda-app");
   if (!app) return;
 
+  const isDesktop = checkIsDesktop();
+
+  const isUserAuthenticated = !!(s.googleAuth?.authenticated && s.googleAuth?.user?.email) || !!(s.nativeAuth?.authenticated && s.nativeAuth?.user?.email);
+
+  // Enforce auth gate: user must be signed in with a verified account to access Koda Chat or API Keys
+  if (s.bootstrapped && !isUserAuthenticated) {
+    app.dataset.rendered = "";
+    app.className = "app-auth-gate";
+    if (isDesktop) {
+      app.innerHTML = `
+        <div style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#050608);color:var(--text,#f5f7fa);">
+          <div style="max-width:440px;width:100%;padding:36px;border-radius:18px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.7);text-align:center;">
+            <div style="display:inline-flex;align-items:center;gap:8px;margin-bottom:16px;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,0.06);font-size:11px;font-family:var(--font-mono);letter-spacing:0.06em;color:var(--text-muted);">
+              <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;"></span>
+              KODA DESKTOP &middot; GOVERNED AI OS
+            </div>
+            <h1 id="koda-desktop-title" style="font-size:24px;font-weight:700;margin:0 0 8px;letter-spacing:-0.02em;">Welcome to Koda</h1>
+            <p id="koda-desktop-subtitle" style="font-size:13.5px;color:var(--text-muted);line-height:1.55;margin:0 0 24px;">
+              Sign in to access your local workspace, configure AI provider API keys, and run multi-model routing.
+            </p>
+
+            <div id="koda-desktop-auth-form" style="display:flex;flex-direction:column;gap:12px;text-align:left;">
+              <div id="koda-desktop-auth-error" style="display:none;padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:#fca5a5;font-size:12.5px;"></div>
+
+              <div id="koda-desktop-name-group" style="display:none;">
+                <label style="display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:4px;">NAME</label>
+                <input id="koda-desktop-name" type="text" placeholder="Your name" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.4);color:#fff;font-size:13.5px;" />
+              </div>
+
+              <div>
+                <label style="display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:4px;">EMAIL</label>
+                <input id="koda-desktop-email" type="email" autocomplete="email" placeholder="you@company.com" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.4);color:#fff;font-size:13.5px;" />
+              </div>
+
+              <div>
+                <label style="display:block;font-size:11px;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:4px;">PASSWORD</label>
+                <input id="koda-desktop-password" type="password" autocomplete="current-password" placeholder="••••••••" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(0,0,0,0.4);color:#fff;font-size:13.5px;" />
+              </div>
+
+              <button type="button" id="koda-desktop-auth-submit" data-action="desktop-submit-auth" style="margin-top:6px;width:100%;padding:12px;border-radius:10px;border:none;background:#ffffff;color:#000000;font-size:14px;font-weight:600;cursor:pointer;">
+                Sign In
+              </button>
+
+              <div style="display:flex;justify-content:center;margin-top:4px;">
+                <button type="button" data-action="desktop-toggle-mode" style="background:none;border:none;color:var(--text-muted);font-size:12.5px;cursor:pointer;">
+                  Need an account? <span style="color:#ffffff;text-decoration:underline;">Create one</span>
+                </button>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:12px;margin:8px 0 4px;">
+                <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+                <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">OR</span>
+                <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+              </div>
+
+              <button type="button" data-action="desktop-continue-operator" style="width:100%;padding:11px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:transparent;color:#ffffff;font-size:13px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+                <span>⚡ Continue as Local Workspace Operator</span>
+              </button>
+              <div style="font-size:11px;color:var(--text-muted);text-align:center;">
+                Instant offline access &mdash; credentials never leave your machine
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    app.innerHTML = `
+      <div style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#050608);color:var(--text,#f5f7fa);">
+        <div style="max-width:440px;width:100%;padding:32px;border-radius:16px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.12);box-shadow:0 24px 60px rgba(0,0,0,0.65);text-align:center;">
+          <div style="display:inline-flex;align-items:center;gap:8px;margin-bottom:14px;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,0.06);font-size:11px;font-family:var(--font-mono);letter-spacing:0.06em;color:var(--text-muted);">
+            KODA WORKSPACE &middot; AUTONOMOUS AI OS
+          </div>
+          <h1 style="font-size:22px;font-weight:700;margin:0 0 8px;">Sign in to Koda</h1>
+          <p style="font-size:13.5px;color:var(--text-muted);line-height:1.55;margin:0 0 22px;">
+            Sign in with your Google account or enter with the Judge Evaluation Pass to test multi-model routing and the workspace.
+          </p>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <a href="/auth/google/login?return_to=/app" class="btn btn--primary" style="display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;box-sizing:border-box;padding:12px 18px;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none;">
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+              <span>Continue with Google</span>
+            </a>
+            <div style="display:flex;align-items:center;gap:12px;margin:4px 0;">
+              <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+              <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">OR</span>
+              <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+            </div>
+            <button type="button" data-action="login-judge-demo" style="width:100%;box-sizing:border-box;padding:11px 16px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.06);color:#ffffff;font-size:13.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+              <span>⚡ Enter with Judge Evaluation Pass</span>
+            </button>
+            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
+              Direct evaluation access for live judges &amp; evaluators
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const activeConv = (s.conversations || []).find(c => c.id === s.activeConversationId);
+  const isEmptyChat = (!activeConv || !activeConv.messages || activeConv.messages.length === 0) && !(s.rounds && s.rounds.length > 0);
+
   // First render: build the full shell
   if (!app.dataset.rendered) {
     app.dataset.rendered = "1";
-    app.className = s.sidebarExpanded ? "app is-sidebar-expanded" : "app";
+    app.className = (s.sidebarExpanded ? "app is-sidebar-expanded" : "app") + (isEmptyChat ? " is-empty-chat" : "");
     app.dataset.vault = s.vaultCollapsed ? "collapsed" : "open";
     app.innerHTML = `
       ${renderRail(s)}
@@ -1723,6 +2814,7 @@ export function render() {
   } else {
     app.classList.remove("is-sidebar-expanded");
   }
+  app.classList.toggle("is-empty-chat", isEmptyChat);
 }
 
 // ─── Patch helpers ────────────────────────────────────────────────────────────
@@ -1762,8 +2854,21 @@ function _patchFeed(s) {
     return;
   }
 
-  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
-  if (!conv || feed.dataset.convId !== (conv?.id || "")) {
+  const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
+  if (!conv) {
+    if (feed.dataset.convId !== "") {
+      _rebuildFeedInner(s);
+      return;
+    }
+    const inner = feed.querySelector(".feed__inner");
+    if (!inner || !inner.querySelector(".home-hero")) {
+      _rebuildFeedInner(s);
+    }
+    return;
+  }
+
+  const targetConvId = conv.id || "";
+  if (feed.dataset.convId !== targetConvId) {
     _rebuildFeedInner(s);
     return;
   }
@@ -1794,7 +2899,7 @@ function _patchFeed(s) {
 
   // Smooth append for new messages without touching prior nodes or scrolling to top
   if (existingCards.length < realMessages.length) {
-    const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
+    const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 40;
     const newMessages = realMessages.slice(existingCards.length);
     for (const m of newMessages) {
       const tmp = document.createElement("div");
@@ -1803,7 +2908,7 @@ function _patchFeed(s) {
         inner.appendChild(tmp.firstElementChild);
       }
     }
-    if (wasAtBottom || s.scrollAtBottom) {
+    if (wasAtBottom && s.conn === "live") {
       feed.scrollTop = feed.scrollHeight;
     }
     return;
@@ -1822,7 +2927,14 @@ function _patchFeed(s) {
       _rebuildFeedInner(s);
       return;
     }
+    const renderedVer = `${m.role}_${m.isStreaming ? 'stream' : 'done'}_${(m.content || '').length}_${m.modelId || ''}_${m.error_code || ''}`;
+    if (existing.dataset.renderedVer === renderedVer) {
+      // Node is identical, do not touch DOM
+      continue;
+    }
+
     if (m.isStreaming) {
+      existing.dataset.renderedVer = renderedVer;
       const body = existing.querySelector(".message-card__body") || existing.querySelector(".turn-card__body");
       if (body) {
         body.innerHTML = renderMarkdownSafe(m.content || "") + `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>`;
@@ -1832,11 +2944,27 @@ function _patchFeed(s) {
       const tmp = document.createElement("div");
       tmp.innerHTML = newHTML;
       const newCard = tmp.firstElementChild;
-      if (newCard && existing.outerHTML !== newCard.outerHTML) {
+      if (newCard) {
+        newCard.dataset.renderedVer = renderedVer;
         existing.replaceWith(newCard);
       }
     }
   }
+}
+
+export function fastPatchStreamingCard(msgId) {
+  const card = document.querySelector(`[data-msg-id="${msgId}"]`);
+  if (!card) return false;
+  const s = getState();
+  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId);
+  const msg = conv?.messages?.find(m => m.id === msgId);
+  if (!msg) return false;
+  const body = card.querySelector(".message-card__body") || card.querySelector(".turn-card__body");
+  if (body) {
+    body.innerHTML = renderMarkdownSafe(msg.content || "") + `<span class="caret" aria-hidden="true" style="display:inline-block;width:2px;height:1em;background:#ffffff;margin-left:2px;vertical-align:text-bottom;"></span>`;
+    return true;
+  }
+  return false;
 }
 
 function _patchFeedRounds(s) {
@@ -1882,12 +3010,10 @@ function _rebuildFeedInner(s) {
   const feed = document.getElementById("koda-feed");
   if (!feed) return;
 
-  const conv = (s.conversations || []).find(c => c.id === s.activeConversationId) || (s.conversations && s.conversations[0]) || null;
+  const conv = s.activeConversationId ? ((s.conversations || []).find(c => c.id === s.activeConversationId) || null) : null;
   feed.dataset.convId = conv?.id || "";
 
-  const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120;
-  const prevScrollTop = feed.scrollTop;
-  const prevScrollHeight = feed.scrollHeight;
+  const wasAtBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 40;
 
   const temp = document.createElement("div");
   temp.innerHTML = renderFeed(s);
@@ -1903,10 +3029,8 @@ function _rebuildFeedInner(s) {
     feed.innerHTML = newFeed.innerHTML;
   }
 
-  if (wasAtBottom || s.scrollAtBottom) {
+  if (wasAtBottom && s.conn === "live") {
     feed.scrollTop = feed.scrollHeight;
-  } else {
-    feed.scrollTop = Math.max(0, prevScrollTop + (feed.scrollHeight - prevScrollHeight));
   }
 }
 
@@ -1947,8 +3071,16 @@ function _patchComposer(s) {
   const oldSelect = existing.querySelector("#model-select");
   const isFocused = document.activeElement === oldTa;
   const isSelectFocused = document.activeElement === oldSelect;
-  const isSending = s.composer?.state === "sending";
+  const isSending = s.conn === "live";
   const taVal = oldTa ? oldTa.value : (s.composer?.draft || "");
+
+  // Keep textarea fully enabled and interactive at all times so user can type next message
+  if (oldTa) {
+    oldTa.disabled = false;
+    oldTa.placeholder = "Ask Koda";
+    oldTa.style.opacity = "1";
+    oldTa.style.cursor = "text";
+  }
 
   // Update send button state without recreating the DOM
   const sendBtn = existing.querySelector("#koda-send");
@@ -1963,8 +3095,8 @@ function _patchComposer(s) {
       : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
   }
 
-  // If user is focused on the textarea or model dropdown, NEVER replace the composer DOM!
-  if (isFocused || isSelectFocused) {
+  // When streaming or focused or typing, NEVER replace composer DOM!
+  if (isSending || isFocused || isSelectFocused || (taVal && taVal.length > 0)) {
     return;
   }
 
@@ -1991,7 +3123,7 @@ function _patchComposer(s) {
 function _patchOverlays(s) {
   const el = document.getElementById("koda-overlays");
   if (!el) return;
-  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderClaudeAuthModal(s) + renderChatGPTAuthModal(s) + renderSnapshotVerifyModal(s) + renderWalletModal(s);
+  el.innerHTML = renderAccountCenterOverlay(s) + renderToast(s) + renderScrollPill(s) + renderScrim(s) + renderContextPreviewModal(s) + renderAddContextModal(s) + renderAddTaskModal(s) + renderSearchModal(s) + renderGoogleAuthModal(s) + renderNativeAuthModal(s) + renderSnapshotVerifyModal(s) + renderAPIKeysModal(s);
 }
 
 function _patchTraceProgress(s) {
@@ -2010,55 +3142,80 @@ export function attachEventListeners(root, initialState) {
   root.addEventListener("touchstart", handleMousedown, { passive: true });
   root.addEventListener("touchend", handleMouseup, { passive: true });
 
-  // Model selection listener
+  // Model selection & routing persistence listener
   root.addEventListener("change", (e) => {
     if (e.target && e.target.dataset.action === "select-model") {
-      const val = e.target.value;
-      const parts = val.split(":");
-      if (parts.length === 2) {
-        if (parts[0] === "auto" && parts[1] === "auto") {
-          setState({
-            selectedProviderId: "auto",
-            selectedModelId: "auto",
-            router: { ...getState().router, mode: "auto" }
-          });
-          showToast("Routing: Auto (Koda chooses)", "ok", 1800);
-        } else if (parts[0] === "debate") {
-          setState({
-            router: { ...getState().router, mode: "debate" }
-          });
-          showToast("Routing: Multi-Model Debate", "ok", 1800);
-        } else {
-          setState({
-            selectedProviderId: parts[0],
-            selectedModelId: parts[1],
-            router: { ...getState().router, mode: "single" }
-          });
-          showToast(`Model: ${parts[1]} (${parts[0]})`, "ok", 1800);
-        }
+      const val = (e.target.value || "").trim();
+      const parts = val.includes("/") ? val.split("/") : val.split(":");
+      if (parts.length === 2 && parts[0] && parts[1]) {
+        const key = `${parts[0]}/${parts[1]}`;
+        const curPrefs = getState().userModelPreferences || { routingMode: "manual", enabledModels: [] };
+        setState({
+          routingMode: "manual",
+          selectedProviderId: parts[0],
+          selectedModelId: parts[1],
+          userModelPreferences: { ...curPrefs, routingMode: "manual", preferredManualModel: key },
+          router: { ...getState().router, mode: "manual" }
+        });
+        kodaAPI.updateUserPreferences?.({ routingMode: "manual", preferredManualModel: key }).catch(() => {});
+        showToast(`Manual Model: ${parts[1]}`, "ok", 1800);
         render();
       }
     }
   });
 
-  // Scroll monitoring (debounced state update, passive & captured)
-  const onFeedScroll = (targetFeed) => {
-    if (!targetFeed) return;
-    const atBottom = targetFeed.scrollHeight - targetFeed.scrollTop - targetFeed.clientHeight < 80;
-    if (getState().scrollAtBottom !== atBottom) {
-      setState({ scrollAtBottom: atBottom });
-    }
-  };
-
+  // Scroll monitoring: buttery-smooth passive listener, zero full re-renders
   const feed = root.querySelector("#koda-feed");
   if (feed) {
-    feed.addEventListener("scroll", () => onFeedScroll(feed), { passive: true });
+    let scrollTicking = false;
+    const checkScrollState = () => {
+      const distFromBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+      const atBottom = distFromBottom <= 32;
+      const s = getState();
+      if (s.scrollAtBottom !== atBottom) {
+        s.scrollAtBottom = atBottom;
+        updateScrollPill(atBottom, s.conn === "live");
+      }
+    };
+
+    feed.addEventListener("scroll", () => {
+      if (!scrollTicking) {
+        scrollTicking = true;
+        requestAnimationFrame(() => {
+          scrollTicking = false;
+          checkScrollState();
+        });
+      }
+    }, { passive: true });
+
+    // User gesture detection: scrolling or wheeling up immediately unpins from bottom
+    feed.addEventListener("wheel", (e) => {
+      if (e.deltaY < 0) {
+        const s = getState();
+        if (s.scrollAtBottom) {
+          s.scrollAtBottom = false;
+          updateScrollPill(false, s.conn === "live");
+        }
+      }
+    }, { passive: true });
+
+    let touchStartY = 0;
+    feed.addEventListener("touchstart", (e) => {
+      if (e.touches?.[0]) touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+    feed.addEventListener("touchmove", (e) => {
+      if (e.touches?.[0]) {
+        const currentY = e.touches[0].clientY;
+        if (currentY > touchStartY + 8) {
+          const s = getState();
+          if (s.scrollAtBottom) {
+            s.scrollAtBottom = false;
+            updateScrollPill(false, s.conn === "live");
+          }
+        }
+      }
+    }, { passive: true });
   }
-  root.addEventListener("scroll", (e) => {
-    if (e.target && e.target.id === "koda-feed") {
-      onFeedScroll(e.target);
-    }
-  }, { capture: true, passive: true });
 
   // Composer auto-grow
   root.addEventListener("input", (e) => {
@@ -2082,13 +3239,16 @@ function handleClick(e) {
       accountCenterModalOpen: false,
       googleAuthModalOpen: false,
       googleAuthDetailsOpen: false,
+      authModalOpen: false,
+      authModalError: "",
+      authModalNotice: "",
       contextPreviewModal: null,
       addContextModalOpen: false,
       addTaskModalOpen: false,
       searchModalOpen: false,
       snapshotVerifyModalOpen: false,
       showAddAccountForm: false,
-      walletModalOpen: false,
+      apiKeysModalOpen: false,
     });
     render();
     return;
@@ -2104,65 +3264,354 @@ function handleClick(e) {
   if (!action) return;
 
   switch (action) {
-    case "open-wallet-modal": {
-      Promise.all([
-        kodaAPI.getWalletSummary ? kodaAPI.getWalletSummary() : Promise.resolve({ availableBalance: 10000, reservedBalance: 0, balance: 10000, currency: "CREDITS" }),
-        kodaAPI.getWalletUsage ? kodaAPI.getWalletUsage() : Promise.resolve({ totalCreditsConsumed: 0, byProvider: [] }),
-        kodaAPI.getWalletTransactions ? kodaAPI.getWalletTransactions() : Promise.resolve([])
-      ]).then(([summary, usage, txs]) => {
-        setState({ wallet: summary, walletUsage: usage, walletTransactions: txs || [], walletModalOpen: true });
+    case "desktop-submit-auth": {
+      const emailEl = document.getElementById("koda-desktop-email");
+      const passEl = document.getElementById("koda-desktop-password");
+      const nameEl = document.getElementById("koda-desktop-name");
+      const nameGroup = document.getElementById("koda-desktop-name-group");
+      const errEl = document.getElementById("koda-desktop-auth-error");
+      const btn = document.getElementById("koda-desktop-auth-submit");
+
+      const email = emailEl?.value?.trim() || "";
+      const password = passEl?.value || "";
+      const displayName = nameEl?.value?.trim() || "";
+      const isRegister = nameGroup && nameGroup.style.display !== "none";
+
+      if (!email || !password) {
+        if (errEl) { errEl.textContent = "Please enter both email and password."; errEl.style.display = "block"; }
+        break;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = isRegister ? "Creating account…" : "Signing in…"; }
+
+      const authAction = isRegister
+        ? kodaAPI.registerNative({ email, password, displayName })
+        : kodaAPI.loginNative({ email, password });
+
+      authAction.then(async () => {
+        try { localStorage.setItem("koda_desktop_operator", "false"); } catch (_) {}
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(false);
+        }
+        const app = document.getElementById("koda-app");
+        if (app) app.dataset.rendered = "";
         render();
-      }).catch(() => {
-        setState({ walletModalOpen: true });
-        render();
+        showToast(isRegister ? "Account created and signed in" : "Signed in successfully", "ok", 3000);
+      }).catch(err => {
+        if (btn) { btn.disabled = false; btn.textContent = isRegister ? "Create Account" : "Sign In"; }
+        if (errEl) { errEl.textContent = err.message || "Authentication failed. Try again."; errEl.style.display = "block"; }
       });
       break;
     }
-    case "close-wallet-modal": {
-      setState({ walletModalOpen: false });
+    case "desktop-toggle-mode": {
+      const nameGroup = document.getElementById("koda-desktop-name-group");
+      const btn = document.getElementById("koda-desktop-auth-submit");
+      const title = document.getElementById("koda-desktop-title");
+      const subtitle = document.getElementById("koda-desktop-subtitle");
+      const toggleBtn = e.target.closest("[data-action='desktop-toggle-mode']");
+
+      if (nameGroup) {
+        const isRegistering = nameGroup.style.display !== "none";
+        if (isRegistering) {
+          nameGroup.style.display = "none";
+          if (btn) btn.textContent = "Sign In";
+          if (title) title.textContent = "Welcome to Koda";
+          if (subtitle) subtitle.textContent = "Sign in to access your local workspace, configure AI provider API keys, and run multi-model routing.";
+          if (toggleBtn) toggleBtn.innerHTML = `Need an account? <span style="color:#ffffff;text-decoration:underline;">Create one</span>`;
+        } else {
+          nameGroup.style.display = "block";
+          if (btn) btn.textContent = "Create Account";
+          if (title) title.textContent = "Create Koda Account";
+          if (subtitle) subtitle.textContent = "Create a local account with email and password to store your workspace conversations and keys.";
+          if (toggleBtn) toggleBtn.innerHTML = `Already have an account? <span style="color:#ffffff;text-decoration:underline;">Sign in</span>`;
+        }
+      }
+      break;
+    }
+    case "desktop-continue-operator": {
+      try { localStorage.setItem("koda_desktop_operator", "true"); } catch (_) {}
+      const runReload = async () => {
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(false);
+        }
+        const app = document.getElementById("koda-app");
+        if (app) app.dataset.rendered = "";
+        render();
+        showToast("Entered workspace as Local Operator", "ok", 3000);
+      };
+      runReload();
+      break;
+    }
+    case "user-logout": {
+      kodaAPI.logout().then(async () => {
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(false);
+        }
+        const app = document.getElementById("koda-app");
+        if (app) app.dataset.rendered = "";
+        render();
+        showToast("Signed out of Koda workspace", "ok", 3000);
+      });
+      break;
+    }
+    case "open-apikeys-modal": {
+      setState({ apiKeysModalOpen: true });
+      render();
+      kodaAPI.listUserAPIKeys?.().then(res => {
+        if (res) {
+          setState({
+            userApiKeys: Array.isArray(res.apiKeys) ? res.apiKeys : [],
+            airouterConfigured: !!res.airouterConfigured,
+            hasConfiguredProviders: !!res.hasConfiguredProviders,
+            executableModels: Array.isArray(res.executableModels) ? res.executableModels : getState().executableModels,
+            apiKeysModalOpen: true,
+          });
+          render();
+        }
+      }).catch(() => render());
+      break;
+    }
+    case "close-apikeys-modal": {
+      if (e.target.closest(".modal-window") && !e.target.closest("button[data-action='close-apikeys-modal']")) {
+        break;
+      }
+      setState({ apiKeysModalOpen: false });
+      render();
+      break;
+    }
+    case "login-judge-demo": {
+      const btn = e.target.closest("[data-action='login-judge-demo']");
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<span>Authenticating with Judge Pass...</span>`;
+      }
+      kodaAPI.loginJudgeDemo().then(async (data) => {
+        showToast("✓ Authenticated with Judge Pass!", "ok", 3000);
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        } else {
+          setState({
+            googleAuth: {
+              configured: true,
+              authenticated: true,
+              user: data.user,
+            },
+            profile: data.user,
+          });
+        }
+        render();
+      }).catch(err => {
+        showToast("Sign in failed: " + err.message, "err", 4000);
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = `<span>⚡ Enter with Judge Evaluation Pass</span>`;
+        }
+      });
+      break;
+    }
+    case "preset-airouter-url": {
+      const btn = e.target.closest("[data-action='preset-airouter-url']");
+      const url = btn?.dataset.url || "";
+      const input = document.getElementById("airouter-base-url-input");
+      if (input && url) input.value = url;
+      break;
+    }
+    case "save-user-apikey": {
+      const btn = e.target.closest("[data-action='save-user-apikey']");
+      const provId = btn?.dataset.provider || "airouter";
+      const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+      const baseInput = provId === "airouter" ? document.getElementById("airouter-base-url-input") : null;
+      const apiKey = keyInput?.value?.trim() || _apiKeyDrafts[provId] || "";
+      const baseUrl = baseInput?.value?.trim() || "";
+      if (!apiKey) {
+        showToast("Please enter an API key first", "err", 2500);
+        break;
+      }
+      _apiKeyDrafts[provId] = apiKey;
+      showToast("API key saved. Testing connection...", "ok", 2500);
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `Testing connection...`;
+      }
+      kodaAPI.saveUserAPIKey({ providerId: provId, apiKey, baseUrl, validate: true }).then(res => {
+        delete _apiKeyDrafts[provId];
+        if (keyInput) keyInput.value = "";
+        setState({
+          userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
+          airouterConfigured: !!res?.airouterConfigured,
+          hasConfiguredProviders: !!res?.hasConfiguredProviders,
+          executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
+          userModelPreferences: res?.preferences || getState().userModelPreferences,
+        });
+        showToast(`Connected · ${res?.detectedLabel || (provId === "airouter" ? "AiRouter" : provId.toUpperCase())} verified`, "ok", 4000);
+        render();
+      }).catch(err => {
+        _apiKeyDrafts[provId] = apiKey;
+        showToast(`Connection failed — ${err.message}`, "err", 5500);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Retry Test";
+        }
+        kodaAPI.listUserAPIKeys().then(summary => {
+          setState({
+            userApiKeys: summary?.apiKeys || [],
+            airouterConfigured: !!summary?.airouterConfigured,
+            hasConfiguredProviders: !!summary?.hasConfiguredProviders,
+          });
+          render();
+          const restoredInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+          if (restoredInput) restoredInput.value = apiKey;
+        }).catch(() => {
+          render();
+          const restoredInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+          if (restoredInput) restoredInput.value = apiKey;
+        });
+      });
+      break;
+    }
+    case "validate-user-apikey": {
+      const btn = e.target.closest("[data-action='validate-user-apikey']");
+      const provId = btn?.dataset.provider || "airouter";
+      const keyInput = document.getElementById(provId === "airouter" ? "airouter-api-key-input" : `byok-key-${provId}`);
+      const baseInput = provId === "airouter" ? document.getElementById("airouter-base-url-input") : null;
+      const apiKey = keyInput?.value?.trim() || "";
+      const baseUrl = baseInput?.value?.trim() || "";
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `Testing...`;
+      }
+      kodaAPI.validateUserAPIKey(provId, apiKey, baseUrl).then(res => {
+        if (res?.valid) {
+          showToast(`✓ ${res?.label || provId.toUpperCase()} verified with upstream!`, "ok", 3500);
+        } else {
+          showToast(`✗ Verification failed: ${res?.error || "Invalid API key"}`, "err", 5000);
+        }
+        kodaAPI.listUserAPIKeys().then(summary => {
+          setState({
+            userApiKeys: summary?.apiKeys || [],
+            airouterConfigured: !!summary?.airouterConfigured,
+            hasConfiguredProviders: !!summary?.hasConfiguredProviders,
+          });
+          render();
+        });
+      }).catch(err => {
+        showToast("Test error: " + err.message, "err", 4000);
+        if (btn) { btn.disabled = false; btn.textContent = "Test"; }
+      });
+      break;
+    }
+    case "delete-user-apikey": {
+      const btn = e.target.closest("[data-action='delete-user-apikey']");
+      const provId = btn?.dataset.provider || "";
+      if (!provId) break;
+      kodaAPI.deleteUserAPIKey(provId).then(res => {
+        setState({
+          userApiKeys: Array.isArray(res?.apiKeys) ? res.apiKeys : [],
+          airouterConfigured: !!res?.airouterConfigured,
+          hasConfiguredProviders: !!res?.hasConfiguredProviders,
+          executableModels: Array.isArray(res?.executableModels) ? res.executableModels : getState().executableModels,
+        });
+        showToast(`${provId.toUpperCase()} disconnected`, "ok", 3000);
+        render();
+      }).catch(err => {
+        showToast("Failed to disconnect: " + err.message, "err", 3000);
+      });
+      break;
+    }
+    case "toggle-model-menu": {
+      setState({ modelMenuOpen: !getState().modelMenuOpen });
+      render();
+      break;
+    }
+    case "pick-manual-model": {
+      const btn = e.target.closest("[data-action='pick-manual-model']");
+      const prov = btn?.dataset.provider || "";
+      const mod = btn?.dataset.model || "";
+      if (!prov || !mod) break;
+      const s = getState();
+      const prefs = s.userModelPreferences || { routingMode: "manual", preferredManualModel: "", enabledModels: [] };
+      const nextKey = `${prov}/${mod}`;
+      setState({
+        routingMode: "manual",
+        selectedProviderId: prov,
+        selectedModelId: mod,
+        modelMenuOpen: false,
+        userModelPreferences: { ...prefs, routingMode: "manual", preferredManualModel: nextKey },
+        router: { ...(s.router || {}), mode: "manual" }
+      });
+      kodaAPI.updateUserPreferences?.({ routingMode: "manual", preferredManualModel: nextKey }).catch(() => {});
       render();
       break;
     }
     case "switch-to-manual-mode": {
       const s = getState();
+      const prefs = s.userModelPreferences || { routingMode: "manual", preferredManualModel: "", enabledModels: [] };
+      const enabledSet = new Set(prefs.enabledModels || []);
+      const enabledExec = (s.executableModels || []).filter(m => m.executable && enabledSet.has(m.key));
+      let prov = s.selectedProviderId;
+      let mod = s.selectedModelId;
+      if (!prov || prov === "auto" || !enabledExec.some(m => m.providerId === prov && m.modelId === mod)) {
+        const prefKey = prefs.preferredManualModel;
+        const chosen = enabledExec.find(m => m.key === prefKey) || enabledExec[0];
+        prov = chosen?.providerId || "";
+        mod = chosen?.modelId || "";
+      }
+      const nextKey = (prov && mod) ? `${prov}/${mod}` : "";
       setState({
         routingMode: "manual",
-        router: { ...(s.router || {}), mode: "single" }
+        selectedProviderId: prov,
+        selectedModelId: mod,
+        userModelPreferences: { ...prefs, routingMode: "manual", preferredManualModel: nextKey },
+        router: { ...(s.router || {}), mode: "manual" }
       });
+      kodaAPI.updateUserPreferences?.({ routingMode: "manual", preferredManualModel: nextKey || undefined }).catch(() => {});
       showToast("Switched to Manual Model Selection", "ok", 1500);
       render();
       break;
     }
     case "switch-to-auto-mode": {
       const s = getState();
+      const prefs = s.userModelPreferences || { routingMode: "auto", preferredManualModel: "", enabledModels: [] };
       setState({
         routingMode: "auto",
         selectedProviderId: "auto",
         selectedModelId: "auto",
+        userModelPreferences: { ...prefs, routingMode: "auto" },
         router: { ...(s.router || {}), mode: "auto" }
       });
+      kodaAPI.updateUserPreferences?.({ routingMode: "auto" }).catch(() => {});
       showToast("Mode: Auto (Koda chooses)", "ok", 1500);
       render();
       break;
     }
-    case "simulate-topup": {
-      const btn = e.target.closest("[data-action='simulate-topup']");
-      const pkg = btn?.dataset.pkg || "starter_1000";
-      const amountCents = pkg === "pro_5000" ? 45000 : (pkg === "team_20000" ? 160000 : 9900);
-      showToast("Simulating secure top-up order...", "ok", 1500);
-      if (kodaAPI.createPaymentOrder && kodaAPI.simulatePaymentComplete) {
-        kodaAPI.createPaymentOrder(pkg, amountCents, "INR").then(order => {
-          return kodaAPI.simulatePaymentComplete(order.id, "success");
-        }).then(() => {
-          return Promise.all([kodaAPI.getWalletSummary(), kodaAPI.getWalletUsage(), kodaAPI.getWalletTransactions()]);
-        }).then(([summary, usage, txs]) => {
-          setState({ wallet: summary, walletUsage: usage, walletTransactions: txs || [] });
-          showToast("Simulation complete: Credits added to wallet!", "ok", 3000);
+    case "rename-conversation": {
+      const btn = e.target.closest("[data-action='rename-conversation']");
+      const convId = btn?.dataset.id;
+      if (!convId) break;
+      const curTitle = btn?.dataset.title || "";
+      const nextTitle = window.prompt("Rename conversation:", curTitle);
+      if (nextTitle !== null && nextTitle.trim() !== "" && nextTitle.trim() !== curTitle) {
+        const trimmed = nextTitle.trim();
+        kodaAPI.updateConversation(convId, { title: trimmed }).then(() => {
+          updateConversationTitle(convId, trimmed);
           render();
-        }).catch(err => {
-          showToast("Top-up simulation error: " + err.message, "err", 4000);
-        });
+          showToast("Conversation renamed", "ok", 1500);
+        }).catch(err => showToast("Rename failed: " + err.message, "err", 2500));
       }
+      break;
+    }
+    case "delete-conversation": {
+      const btn = e.target.closest("[data-action='delete-conversation']");
+      const convId = btn?.dataset.id;
+      if (!convId) break;
+      kodaAPI.deleteConversation(convId).then(() => {
+        const s = getState();
+        const remaining = (s.conversations || []).filter(c => c.id !== convId);
+        const nextActive = s.activeConversationId === convId ? (remaining[0]?.id || null) : s.activeConversationId;
+        setState({ conversations: remaining, activeConversationId: nextActive });
+        render();
+        showToast("Conversation deleted", "ok", 1500);
+      }).catch(err => showToast("Delete failed: " + err.message, "err", 2500));
       break;
     }
     case "toggle-theme": {
@@ -2205,6 +3654,209 @@ function handleClick(e) {
       }
       break;
     }
+    case "download-code-file": {
+      const btn = e.target.closest("[data-action='download-code-file']");
+      const filename = btn?.getAttribute("data-filename") || "script.txt";
+      let text = "";
+
+      const wrapper = btn?.closest(".code-wrapper");
+      if (wrapper) {
+        const codeEl = wrapper.querySelector("code");
+        text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+      } else {
+        const fileIdx = btn?.getAttribute("data-file-index");
+        const container = btn?.closest(".message-card") || document.getElementById("koda-feed") || document.body;
+        const allWrappers = container.querySelectorAll(".code-wrapper");
+        if (fileIdx !== null && allWrappers[fileIdx]) {
+          const codeEl = allWrappers[fileIdx].querySelector("code");
+          text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+        } else {
+          const match = container.querySelector(`.code-wrapper[data-filename="${filename}"]`);
+          if (match) {
+            const codeEl = match.querySelector("code");
+            text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+          }
+        }
+      }
+
+      if (text) {
+        const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        showToast(`Downloaded ${filename}`, "ok", 2000);
+      } else {
+        showToast("File content unavailable", "err", 2000);
+      }
+      break;
+    }
+    case "download-all-zip": {
+      const btn = e.target.closest("[data-action='download-all-zip']");
+      const container = btn?.closest(".message-card") || document.getElementById("koda-feed") || document.body;
+      const allWrappers = container.querySelectorAll(".code-wrapper");
+
+      if (allWrappers.length === 0) {
+        showToast("No code files found to package", "err", 2000);
+        break;
+      }
+
+      const files = [];
+      const usedNames = new Set();
+
+      allWrappers.forEach((wrap, i) => {
+        let name = wrap.getAttribute("data-filename") || `file_${i + 1}.txt`;
+        if (usedNames.has(name)) {
+          const parts = name.split(".");
+          const ext = parts.length > 1 ? "." + parts.pop() : "";
+          name = `${parts.join(".")}_${i + 1}${ext}`;
+        }
+        usedNames.add(name);
+
+        const codeEl = wrap.querySelector("code");
+        const text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+        if (text) {
+          files.push({ name, content: text });
+        }
+      });
+
+      if (files.length === 0) {
+        showToast("No code files available to download", "err", 2000);
+        break;
+      }
+
+      try {
+        const zipBlob = createZipBlob(files);
+        const url = URL.createObjectURL(zipBlob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "koda-project.zip";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        showToast(`Downloaded koda-project.zip (${files.length} file${files.length > 1 ? 's' : ''})`, "ok", 3000);
+      } catch (err) {
+        console.error("ZIP creation error:", err);
+        showToast("Failed to create ZIP package", "err", 2500);
+      }
+      break;
+    }
+    case "copy-code": {
+      const btn = e.target.closest("[data-action='copy-code']");
+      const wrapper = btn?.closest(".code-wrapper");
+      const codeEl = wrapper?.querySelector("code");
+      const text = codeEl ? (codeEl.innerText || codeEl.textContent) : "";
+      if (text) {
+        navigator.clipboard?.writeText(text).catch(() => {});
+        const origHTML = btn.innerHTML;
+        btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#48c78e" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg><span style="color:#48c78e;margin-left:4px;font-weight:600;">Copied!</span>`;
+        btn.style.borderColor = "rgba(72,199,142,0.4)";
+        showToast("Code copied to clipboard", "ok", 2000);
+        setTimeout(() => {
+          if (btn) {
+            btn.innerHTML = origHTML;
+            btn.style.borderColor = "";
+          }
+        }, 2200);
+      }
+      break;
+    }
+    case "toggle-code-view": {
+      const btn = e.target.closest("[data-action='toggle-code-view']");
+      const wrapper = btn?.closest(".code-wrapper");
+      if (!wrapper) break;
+      const targetView = btn.getAttribute("data-view");
+      const previewPane = wrapper.querySelector(".code-preview-pane");
+      const textPane = wrapper.querySelector(".code-text-pane");
+      const allTabs = wrapper.querySelectorAll("[data-action='toggle-code-view']");
+      allTabs.forEach(t => {
+        const isActive = t === btn;
+        t.classList.toggle("is-active", isActive);
+        t.style.background = isActive ? "rgba(255,255,255,0.14)" : "transparent";
+        t.style.color = isActive ? "#fff" : "var(--text-muted)";
+      });
+      if (targetView === "preview") {
+        if (previewPane) previewPane.style.display = "flex";
+        if (textPane) textPane.style.display = "none";
+      } else {
+        if (previewPane) previewPane.style.display = "none";
+        if (textPane) textPane.style.display = "block";
+      }
+      break;
+    }
+    case "toggle-graphic-zoom": {
+      const btn = e.target.closest("[data-action='toggle-graphic-zoom']");
+      const wrapper = btn?.closest(".code-wrapper");
+      if (!wrapper) break;
+      const previewPane = wrapper.querySelector(".code-preview-pane");
+      const isExpanded = wrapper.classList.toggle("is-expanded");
+      if (previewPane) {
+        previewPane.style.maxHeight = isExpanded ? "900px" : "540px";
+      }
+      btn.innerHTML = isExpanded
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Contract</span>`
+        : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Expand</span>`;
+      break;
+    }
+    case "toggle-preview-zoom": {
+      const btn = e.target.closest("[data-action='toggle-preview-zoom']");
+      const wrapper = btn?.closest(".code-wrapper");
+      if (!wrapper) break;
+      const previewPane = wrapper.querySelector(".code-preview-pane");
+      const isExpanded = wrapper.classList.toggle("is-expanded");
+      if (previewPane) {
+        previewPane.style.height = isExpanded ? "850px" : "520px";
+      }
+      btn.innerHTML = isExpanded
+        ? `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Contract</span>`
+        : `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Expand</span>`;
+      break;
+    }
+    case "retry-message": {
+      const s = getState();
+      const messages = s.messages || [];
+      let lastUserPrompt = "";
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === "user" && messages[i].content) {
+          lastUserPrompt = messages[i].content;
+          break;
+        }
+      }
+      if (lastUserPrompt && typeof window.kodaDispatchUserPrompt === "function") {
+        showToast("Retrying generation...", "ok", 1500);
+        window.kodaDispatchUserPrompt(lastUserPrompt);
+      } else {
+        showToast("Unable to automatically retry. Please re-enter your message.", "warn", 3000);
+      }
+      break;
+    }
+    case "quick-generate-photo": {
+      const btn = e.target.closest("[data-action='quick-generate-photo']");
+      const prompt = btn?.getAttribute("data-prompt");
+      if (!prompt) break;
+      const container = btn.parentElement;
+      const encoded = encodeURIComponent(prompt.trim());
+      const imgUrl = `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&nologo=true`;
+      container.innerHTML = `
+      <div class="koda-media-card" style="margin:12px 0;max-width:620px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.03);box-shadow:0 6px 24px rgba(0,0,0,0.4);">
+        <div style="position:relative;background:#0d0d11;display:flex;align-items:center;justify-content:center;min-height:240px;max-height:520px;overflow:hidden;">
+          <img src="${imgUrl}" alt="${esc(prompt)}" loading="lazy" style="width:100%;height:auto;max-height:520px;object-fit:contain;display:block;" />
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:rgba(255,255,255,0.04);border-top:1px solid rgba(255,255,255,0.08);font-size:11.5px;color:var(--text-muted);">
+          <span style="display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text);">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#ff5500" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            Generated Photo
+          </span>
+          <a href="${imgUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--tx-3);text-decoration:none;font-size:11px;">Open Full Res</a>
+        </div>
+      </div>`;
+      break;
+    }
     case "set-mode": {
       const btn = e.target.closest("[data-action='set-mode']");
       const m = btn?.dataset.mode || "auto";
@@ -2239,37 +3891,16 @@ function handleClick(e) {
       break;
     }
     case "new-conversation": {
-      const s = getState();
-      const projId = (s.projects && s.projects[0]?.id) || "proj_genesis01";
-      let targetProv = s.selectedProviderId;
-      let targetMod = s.selectedModelId;
-      if (!targetProv) {
-        const readyProv = (s.providers || []).find(p => (p.authConfigured || p.connectionState === "connected" || p.connectionState === "connected_validated") && p.id !== "koda-sandbox");
-        if (readyProv) {
-          targetProv = readyProv.id;
-          targetMod = (readyProv.models && readyProv.models[0]?.id) || "";
-        } else {
-          targetProv = "koda-sandbox";
-          targetMod = "koda-diagnostic-v1";
-        }
-      }
-      kodaAPI.createConversation({
-        projectId: projId,
-        title: "New Workspace Thread",
-        providerId: targetProv,
-        modelId: targetMod,
-      }).then(newConv => {
-        setState({
-          conversations: [newConv, ...(s.conversations || [])],
-          activeConversationId: newConv.id,
-          selectedProviderId: targetProv,
-          selectedModelId: targetMod,
-        });
-        showToast("Started new workspace thread", "ok", 2000);
-        render();
-      }).catch(err => {
-        showToast("Failed to create thread: " + err.message, "err");
+      setState({
+        activeConversationId: null,
+        composer: { ...getState().composer, draft: "", state: "empty" },
       });
+      const ta = document.getElementById("koda-textarea");
+      if (ta) {
+        ta.value = "";
+        ta.focus();
+      }
+      render();
       break;
     }
     case "select-diagnostic-sandbox": {
@@ -2306,7 +3937,8 @@ function handleClick(e) {
       break;
     }
     case "copy-google-login-url": {
-      const url = kodaAPI.getGoogleLoginURL ? kodaAPI.getGoogleLoginURL("/app.html") : window.location.origin + "/auth/google/login";
+      const returnDest = typeof window !== "undefined" ? `${window.location.origin}/app.html` : "/app.html";
+      const url = kodaAPI.getGoogleLoginURL ? kodaAPI.getGoogleLoginURL(returnDest) : window.location.origin + "/auth/google/login";
       if (url && navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(url).then(() => {
           showToast("Copied Google sign-in link to clipboard! Paste into your regular browser window.", "ok", 4000);
@@ -2319,6 +3951,11 @@ function handleClick(e) {
       break;
     }
     case "quick-prompt": {
+      const s = getState();
+      if (s.conn === "live" || s.composer?.state === "sending") {
+        showToast("Please wait for Koda to finish responding.", "warn", 2500);
+        break;
+      }
       const btn = e.target.closest("[data-action='quick-prompt']");
       const promptText = btn?.dataset.prompt || "";
       if (promptText) {
@@ -2328,7 +3965,6 @@ function handleClick(e) {
           ta.focus();
           ta.setSelectionRange(promptText.length, promptText.length);
         }
-        const s = getState();
         if (s.composer) {
           s.composer.draft = promptText;
           s.composer.state = "ready";
@@ -2340,7 +3976,12 @@ function handleClick(e) {
     }
     case "scroll-to-bottom": {
       const feed = document.getElementById("koda-feed");
-      if (feed) { feed.scrollTop = feed.scrollHeight; setState({ scrollAtBottom: true }); }
+      if (feed) {
+        feed.scrollTop = feed.scrollHeight;
+        const s = getState();
+        s.scrollAtBottom = true;
+        updateScrollPill(true, s.conn === "live");
+      }
       break;
     }
     case "close-sheets":
@@ -2356,7 +3997,11 @@ function handleClick(e) {
       render();
       break;
     case "google-sign-in": {
-      kodaAPI.initiateGoogleLogin("/app.html");
+      const returnDest = typeof window !== "undefined" ? `${window.location.origin}/app.html` : "/app.html";
+      if (!kodaAPI.initiateGoogleLogin(returnDest)) {
+        setState({ authModalError: "Canonical Koda Go backend URL is not configured yet." });
+        render();
+      }
       break;
     }
     case "connect-backend-url": {
@@ -2408,6 +4053,284 @@ function handleClick(e) {
       setState({ googleAuthModalOpen: false });
       render();
       break;
+    case "open-native-auth": {
+      const btn = e.target.closest("[data-action='open-native-auth']");
+      const rawMode = btn?.dataset.mode || "entry";
+      const mode = rawMode === "signin" ? "entry" : rawMode;
+      setState({
+        authModalOpen: true,
+        authModalMode: mode,
+        authModalError: "",
+        authModalNotice: "",
+        accountCenterModalOpen: false,
+        googleAuthModalOpen: false,
+      });
+      render();
+      setTimeout(() => {
+        const focusEl = document.getElementById("koda-auth-email") || document.getElementById("koda-auth-name") || document.getElementById("koda-auth-reset-email") || document.getElementById("koda-auth-verify-token");
+        focusEl?.focus();
+      }, 40);
+      break;
+    }
+    case "close-native-auth":
+      setState({ authModalOpen: false, authModalError: "", authModalNotice: "", authModalLoading: false });
+      render();
+      break;
+    case "toggle-auth-password": {
+      const btn = e.target.closest("[data-action='toggle-auth-password']");
+      const targetId = btn?.dataset.target;
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (input && btn) {
+        const showing = input.type === "text";
+        input.type = showing ? "password" : "text";
+        btn.setAttribute("aria-pressed", showing ? "false" : "true");
+        btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+        btn.textContent = showing ? "Show" : "Hide";
+      }
+      break;
+    }
+    case "switch-auth-mode": {
+      const btn = e.target.closest("[data-action='switch-auth-mode']");
+      const mode = btn?.dataset.mode || "entry";
+      const typedEmail = document.getElementById("koda-auth-email")?.value?.trim();
+      setState({
+        authModalMode: mode,
+        authModalEmail: typedEmail || getState().authModalEmail || "",
+        authModalError: "",
+        authModalNotice: "",
+      });
+      render();
+      setTimeout(() => {
+        const focusEl = document.getElementById("koda-auth-password") || document.getElementById("koda-auth-email") || document.getElementById("koda-auth-name");
+        focusEl?.focus();
+      }, 40);
+      break;
+    }
+    case "submit-email-continue": {
+      const email = document.getElementById("koda-auth-email")?.value?.trim() || "";
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        setState({ authModalError: "Enter a valid email address." });
+        render();
+        break;
+      }
+      setState({
+        authModalMode: "password",
+        authModalEmail: email,
+        authModalError: "",
+        authModalNotice: "",
+      });
+      render();
+      setTimeout(() => document.getElementById("koda-auth-password")?.focus(), 40);
+      break;
+    }
+    case "submit-native-login": {
+      const email = document.getElementById("koda-auth-email")?.value?.trim() || getState().authModalEmail || "";
+      const password = document.getElementById("koda-auth-password")?.value || "";
+      if (!email || !password) {
+        setState({ authModalError: "Email address and password are required." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.loginNative({ email, password }).then(async (res) => {
+        try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+        setState({ authModalLoading: false, authModalOpen: false, authModalMode: "entry", authModalEmail: "", authModalError: "", authModalNotice: "" });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        } else {
+          setState({
+            nativeAuth: {
+              enabled: true,
+              authenticated: true,
+              authMethod: res.authMethod || "koda_native",
+              user: res.user || null,
+              emailProviderConfigured: !!res.emailProviderConfigured,
+            }
+          });
+        }
+        showToast("Signed in to Koda", "ok", 3000);
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Sign in failed." });
+        render();
+      });
+      break;
+    }
+    case "submit-native-register": {
+      const displayName = document.getElementById("koda-auth-name")?.value?.trim() || "";
+      const email = document.getElementById("koda-auth-email")?.value?.trim() || getState().authModalEmail || "";
+      const password = document.getElementById("koda-auth-password")?.value || "";
+      const confirmPassword = document.getElementById("koda-auth-password-confirm")?.value || "";
+      if (!email || password.length < 8) {
+        setState({ authModalError: "Enter a valid email address and a password of at least 8 characters." });
+        render();
+        break;
+      }
+      if (password !== confirmPassword) {
+        setState({ authModalError: "Passwords do not match." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.registerNative({ email, password, displayName }).then(async (res) => {
+        try { localStorage.removeItem("koda_google_user"); } catch (_) {}
+        const needsVerify = !!res.emailVerificationSent;
+        setState({
+          authModalLoading: false,
+          authModalOpen: needsVerify,
+          authModalMode: needsVerify ? "verify" : "entry",
+          authModalEmail: "",
+          authModalError: "",
+          authModalNotice: needsVerify ? "Account created! Check your inbox for the verification token." : "",
+        });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        } else {
+          setState({
+            nativeAuth: {
+              enabled: true,
+              authenticated: true,
+              authMethod: res.authMethod || "koda_native",
+              user: res.user || null,
+              emailProviderConfigured: !!res.emailProviderConfigured,
+            }
+          });
+        }
+        const msg = res.emailVerificationSent
+          ? "Account created! Verification email sent."
+          : "Account created! You can verify email once email delivery is configured.";
+        showToast(msg, "ok", 4000);
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Unable to create account with the provided details." });
+        render();
+      });
+      break;
+    }
+    case "request-email-verification": {
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.requestEmailVerification().then((res) => {
+        setState({
+          authModalLoading: false,
+          authModalNotice: res.message || "Verification email dispatched if eligible.",
+        });
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Verification email delivery unavailable." });
+        render();
+      });
+      break;
+    }
+    case "confirm-email-verification": {
+      const token = document.getElementById("koda-auth-verify-token")?.value?.trim() || "";
+      if (!token) {
+        setState({ authModalError: "Enter your verification token." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.confirmEmailVerification(token).then(async () => {
+        setState({ authModalLoading: false, authModalNotice: "Email address verified." });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        }
+        showToast("Email verified!", "ok", 3000);
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Invalid or expired verification token." });
+        render();
+      });
+      break;
+    }
+    case "submit-password-reset-request": {
+      const email = document.getElementById("koda-auth-reset-email")?.value?.trim() || "";
+      if (!email) {
+        setState({ authModalError: "Enter your account email address." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.requestPasswordReset(email).then((res) => {
+        setState({
+          authModalLoading: false,
+          authModalNotice: res.message || "If an account exists for that email, reset instructions have been sent.",
+        });
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Unable to send password reset email." });
+        render();
+      });
+      break;
+    }
+    case "submit-password-reset-confirm": {
+      const token = document.getElementById("koda-auth-reset-token")?.value?.trim() || "";
+      const newPassword = document.getElementById("koda-auth-new-password")?.value || "";
+      if (!token || newPassword.length < 8) {
+        setState({ authModalError: "Enter the reset token and a new password (8+ characters)." });
+        render();
+        break;
+      }
+      setState({ authModalLoading: true, authModalError: "", authModalNotice: "" });
+      render();
+      kodaAPI.confirmPasswordReset({ token, newPassword }).then(async () => {
+        localStorage.removeItem("koda_google_user");
+        setState({
+          authModalLoading: false,
+          authModalMode: "signin",
+          authModalError: "",
+          authModalNotice: "Password updated and prior sessions revoked. Sign in with your new password.",
+          nativeAuth: { ...(getState().nativeAuth || {}), authenticated: false, user: null, authMethod: "" },
+        });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        }
+        render();
+      }).catch((err) => {
+        setState({ authModalLoading: false, authModalError: err.message || "Invalid or expired reset token." });
+        render();
+      });
+      break;
+    }
+    case "revoke-all-sessions":
+      kodaAPI.revokeAllSessions().then(async () => {
+        localStorage.removeItem("koda_google_user");
+        setState({
+          authModalOpen: false,
+          nativeAuth: { ...(getState().nativeAuth || {}), authenticated: false, user: null, authMethod: "" },
+          googleAuth: { configured: !!s.googleAuth?.configured, authenticated: false, user: null },
+        });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        }
+        showToast("Signed out across all sessions", "ok", 3000);
+        render();
+      }).catch((err) => {
+        showToast("Session revocation failed: " + err.message, "err", 4000);
+      });
+      break;
+    case "koda-sign-out":
+      localStorage.removeItem("koda_google_user");
+      kodaAPI.logout().then(async () => {
+        setState({
+          authModalOpen: false,
+          nativeAuth: { ...(getState().nativeAuth || {}), authenticated: false, user: null, authMethod: "" },
+          googleAuth: { configured: !!s.googleAuth?.configured, authenticated: false, user: null },
+          profile: null,
+        });
+        if (typeof window !== "undefined" && typeof window.__kodaReloadBootstrap === "function") {
+          await window.__kodaReloadBootstrap(true);
+        }
+        showToast("Signed out", "ok", 3000);
+        render();
+      }).catch(err => {
+        showToast("Logout failed: " + err.message, "err", 4000);
+      });
+      break;
     case "google-sign-out":
       localStorage.removeItem("koda_google_user");
       kodaAPI.logout().then(() => {
@@ -2453,7 +4376,7 @@ function handleClick(e) {
         render();
         break;
       }
-      const userEmail = getState().googleAuth?.user?.email || getState().profile?.email || "aarancooldki@gmail.com";
+      const userEmail = getState().googleAuth?.user?.email || getState().nativeAuth?.user?.email || getState().profile?.email || "";
       const provNames = { gemini: "Google Gemini", claude: "Anthropic Claude", chatgpt: "OpenAI ChatGPT", deepseek: "DeepSeek", perplexity: "Perplexity AI", grok: "xAI Grok", meta: "Meta AI", mistral: "Mistral AI" };
       const label = (provNames[prov] || prov.toUpperCase()) + " Account";
 
@@ -2493,7 +4416,7 @@ function handleClick(e) {
     case "submit-claude-signin": {
       const emailInput = document.getElementById("claude-signin-email");
       const tierSelect = document.getElementById("claude-signin-tier");
-      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().profile?.email || "aarancooldki@gmail.com";
+      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().nativeAuth?.user?.email || getState().profile?.email || "";
       const tier = tierSelect?.value || "Claude Pro Session";
 
       kodaAPI.addAccount({
@@ -2534,7 +4457,7 @@ function handleClick(e) {
     case "submit-chatgpt-signin": {
       const emailInput = document.getElementById("chatgpt-signin-email");
       const tierSelect = document.getElementById("chatgpt-signin-tier");
-      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().profile?.email || "aarancooldki@gmail.com";
+      const userEmail = emailInput?.value?.trim() || getState().googleAuth?.user?.email || getState().nativeAuth?.user?.email || getState().profile?.email || "";
       const tier = tierSelect?.value || "ChatGPT Plus Session";
 
       kodaAPI.addAccount({
@@ -3132,12 +5055,13 @@ function downloadFile(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
+let _searchDebounceTimer = null;
+
 function handleInput(e) {
   if (e.target.id === "workspace-search-input") {
     const q = e.target.value;
-    const s = getState();
-    const projId = s.activeProjectId || (s.projects && s.projects[0]?.id) || "proj_genesis01";
     setState({ searchQuery: q });
+    clearTimeout(_searchDebounceTimer);
     if (!q.trim()) {
       setState({ searchResults: [] });
       render();
@@ -3148,15 +5072,19 @@ function handleInput(e) {
       }
       return;
     }
-    kodaAPI.searchProject(projId, q.trim()).then(res => {
-      setState({ searchResults: res.results || [] });
-      render();
-      const inp = document.getElementById("workspace-search-input");
-      if (inp) {
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
-      }
-    }).catch(() => {});
+    _searchDebounceTimer = setTimeout(() => {
+      const s = getState();
+      const projId = s.activeProjectId || (s.projects && s.projects[0]?.id) || "proj_genesis01";
+      kodaAPI.searchProject(projId, q.trim()).then(res => {
+        setState({ searchResults: res.results || [] });
+        render();
+        const inp = document.getElementById("workspace-search-input");
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+        }
+      }).catch(() => {});
+    }, 180);
     return;
   }
 
@@ -3179,12 +5107,15 @@ function handleInput(e) {
 function handleKeydown(e) {
   if (e.key === "Escape") {
     const s = getState();
-    if (s.accountCenterModalOpen || s.googleAuthModalOpen || s.contextPreviewModal || s.addContextModalOpen || s.addTaskModalOpen || s.searchModalOpen) {
+    if (s.accountCenterModalOpen || s.googleAuthModalOpen || s.authModalOpen || s.contextPreviewModal || s.addContextModalOpen || s.addTaskModalOpen || s.searchModalOpen) {
       e.preventDefault();
       setState({
         accountCenterModalOpen: false,
         googleAuthModalOpen: false,
         googleAuthDetailsOpen: false,
+        authModalOpen: false,
+        authModalError: "",
+        authModalNotice: "",
         contextPreviewModal: null,
         addContextModalOpen: false,
         addTaskModalOpen: false,
@@ -3201,9 +5132,38 @@ function handleKeydown(e) {
   if (e.target === textarea) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      const s = getState();
+      if (s.conn === "live" || s.composer?.state === "sending") {
+        showToast("Koda is answering. Your draft is ready — hit Enter as soon as it finishes!", "info", 2500);
+        return;
+      }
       handleSend();
       return;
     }
+  }
+  if (e.key === "Enter") {
+    const eid = e.target?.id;
+    if (eid === "koda-desktop-email" || eid === "koda-desktop-password" || eid === "koda-desktop-name") {
+      e.preventDefault();
+      document.getElementById("koda-desktop-auth-submit")?.click();
+      return;
+    }
+    if (eid === "koda-auth-email") {
+      e.preventDefault();
+      const targetBtn = document.querySelector("[data-action='submit-email-continue']") || document.querySelector("[data-action='submit-native-register']") || document.querySelector("[data-action='submit-native-login']");
+      targetBtn?.click();
+      return;
+    }
+    if (eid === "koda-auth-password" || eid === "koda-auth-password-confirm") {
+      e.preventDefault();
+      const targetBtn = document.querySelector("[data-action='submit-native-register']") || document.querySelector("[data-action='submit-native-login']");
+      targetBtn?.click();
+      return;
+    }
+  }
+  const tag = e.target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) {
+    return;
   }
   // Global keys
   const mod = e.ctrlKey || e.metaKey;
@@ -3234,25 +5194,41 @@ function handleMouseup(e) {
 }
 
 function handleSend() {
-  const ta = document.getElementById("koda-textarea");
-  const draft = (ta ? ta.value : getState().composer.draft)?.trim();
-  if (!draft) return;
   const s = getState();
-  if (s.composer) {
-    s.composer.draft = "";
+  // Strictly prevent sending if a response is already streaming
+  if (s.conn === "live" || s.composer?.state === "sending") {
+    showToast("Koda is answering. Your draft is ready — send as soon as it finishes!", "info", 2500);
+    return;
   }
-  if (ta) {
-    ta.value = "";
-    ta.style.height = "auto";
-  }
-  const sendBtn = document.getElementById("koda-send");
-  if (sendBtn) sendBtn.disabled = true;
+
+  const ta = document.getElementById("koda-textarea");
+  const draft = (ta ? ta.value : s.composer?.draft)?.trim();
+  if (!draft) return;
+
   // Dispatch to the application-level send handler (set by main.js)
   document.dispatchEvent(new CustomEvent("koda:send", { detail: { prompt: draft } }));
 }
 
 function handleStopStream() {
   document.dispatchEvent(new CustomEvent("koda:stop-stream"));
+  const s = getState();
+  if (typeof s.closeStream === "function") {
+    try { s.closeStream(); } catch (_) {}
+  }
+  setState({
+    conn: "closed",
+    closeStream: null,
+    composer: { ...getState().composer, state: "ready" }
+  });
+  render();
+  const ta = document.getElementById("koda-textarea");
+  if (ta) {
+    ta.disabled = false;
+    ta.placeholder = "Ask Koda";
+    ta.style.opacity = "1";
+    ta.style.cursor = "text";
+    ta.focus();
+  }
 }
 
 function triggerReveal(accountId) {
@@ -3263,121 +5239,150 @@ function triggerReveal(accountId) {
 
 // ─── Auto-scroll on streaming ─────────────────────────────────────────────────
 export function autoScroll() {
-  if (!getState().scrollAtBottom) return;
+  const s = getState();
+  // Only autoscroll if active streaming is happening AND user hasn't scrolled up
+  if (s.conn !== "live" || !s.scrollAtBottom) return;
   const feed = document.getElementById("koda-feed");
-  if (feed) { feed.scrollTop = feed.scrollHeight; }
+  if (feed) {
+    feed.scrollTop = feed.scrollHeight;
+  }
 }
 
-// ─── Koda Wallet Modal & Pricing Simulation ──────────────────────────────────
-function renderWalletModal(s) {
-  if (!s.walletModalOpen) return "";
-  const w = s.wallet || { availableBalance: 10000, reservedBalance: 0, balance: 10000, currency: "CREDITS" };
-  const usage = s.walletUsage || { totalCreditsConsumed: 0, byProvider: [] };
-  const txs = s.walletTransactions || [];
+// ─── AiRouter & Provider API Keys Modal ──────────────────────────────────────
+function renderAPIKeysModal(s) {
+  if (!s.apiKeysModalOpen) return "";
+  const keys = Array.isArray(s.userApiKeys) ? s.userApiKeys : [];
+  const keyMap = new Map(keys.map(k => [k.providerId, k]));
+  const aiRouterRec = keyMap.get("airouter");
+  const aiRouterFailed = aiRouterRec?.status === "failed";
+  const aiRouterReady = (!!s.airouterConfigured || !!aiRouterRec?.configured) && !aiRouterFailed;
+
+  const directProviders = [
+    { id: "gemini", name: "Google Gemini", role: "General Conversation", placeholder: "AIza..." },
+    { id: "anthropic", name: "Anthropic Claude", role: "Design & UI/UX", placeholder: "sk-ant-..." },
+    { id: "openai", name: "OpenAI ChatGPT", role: "Programming", placeholder: "sk-proj-..." },
+    { id: "deepseek", name: "DeepSeek", role: "Mathematics & Reasoning", placeholder: "sk-..." },
+    { id: "perplexity", name: "Perplexity", role: "Research & Web Search", placeholder: "pplx-..." },
+  ];
 
   return `
-  <div class="modal-backdrop" data-action="close-wallet-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.85);backdrop-filter:blur(10px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;">
-    <div class="modal-window" onclick="event.stopPropagation()" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.9);">
+  <div class="modal-backdrop" data-action="close-apikeys-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.86);backdrop-filter:blur(10px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div class="modal-window" style="background:#0a0c10;border:1px solid rgba(255,255,255,0.14);border-radius:16px;max-width:760px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;color:var(--text);box-shadow:0 24px 60px rgba(0,0,0,0.92);">
 
       <!-- Modal Header -->
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;border-bottom:1px solid var(--line);padding-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <div style="width:36px;height:36px;border-radius:10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);display:flex;align-items:center;justify-content:center;font-size:18px;">🪙</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:14px;">
+        <div>
+          <h2 style="font-size:17px;font-weight:700;margin:0;">AiRouter &amp; Provider API Keys</h2>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Connect your unified AiRouter key or individual provider keys. Keys are validated upstream before displaying Connected.</div>
+        </div>
+        <button type="button" class="btn-icon" data-action="close-apikeys-modal" title="Close" aria-label="Close" style="font-size:18px;width:32px;height:32px;">&times;</button>
+      </div>
+
+      <!-- Primary Card: AiRouter -->
+      <div style="padding:18px;background:rgba(16,185,129,0.05);border:1px solid ${aiRouterReady ? 'rgba(16,185,129,0.45)' : (aiRouterFailed ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.14)')};border-radius:12px;margin-bottom:20px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
           <div>
-            <h2 style="font-size:17px;font-weight:700;margin:0;">Koda Wallet & Credit Balance</h2>
-            <div style="font-size:12px;color:var(--text-muted);">Real-time account balance, pre-flight reservation holds, and provider settlement ledger.</div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:15px;">AiRouter Unified Key</strong>
+              <span style="font-size:10.5px;font-family:var(--font-mono);padding:2px 8px;border-radius:999px;background:${aiRouterReady ? 'rgba(16,185,129,0.18)' : (aiRouterFailed ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.15)')};color:${aiRouterReady ? '#10b981' : (aiRouterFailed ? '#ef4444' : '#f59e0b')};font-weight:700;">
+                ${aiRouterReady ? '✓ CONNECTED · VERIFIED' : (aiRouterFailed ? '✗ CONNECTION FAILED' : 'NOT CONFIGURED')}
+              </span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+              Single unified gateway: unlocks Claude, GPT-4.1, Gemini, DeepSeek &amp; Sonar Pro with automatic task-based routing.
+            </div>
+            ${aiRouterFailed && aiRouterRec?.error ? `
+              <div style="margin-top:6px;font-size:11.5px;color:#ef4444;font-family:var(--font-mono);">
+                Error: ${esc(aiRouterRec.error)}
+              </div>
+            ` : ""}
           </div>
-        </div>
-        <button type="button" class="btn-icon" data-action="close-wallet-modal" title="Close" aria-label="Close" style="font-size:18px;width:32px;height:32px;">&times;</button>
-      </div>
-
-      <!-- Credit Stat Cards -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:24px;">
-        <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Available Balance</div>
-          <div class="num" style="font-size:26px;font-weight:800;color:#10b981;margin-top:4px;">${fmt(w.availableBalance ?? 0)} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">credits</span></div>
-        </div>
-        <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Reserved in Flight</div>
-          <div class="num" style="font-size:26px;font-weight:800;color:var(--text);margin-top:4px;">${fmt(w.reservedBalance ?? 0)} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">credits</span></div>
-        </div>
-        <div style="padding:16px;background:rgba(255,255,255,0.03);border:1px solid var(--panel-border);border-radius:12px;">
-          <div style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);text-transform:uppercase;">Total Consumed</div>
-          <div class="num" style="font-size:26px;font-weight:800;color:var(--text-muted);margin-top:4px;">${fmt(usage.totalCreditsConsumed ?? 0)} <span style="font-size:13px;font-weight:600;color:var(--text-muted);">credits</span></div>
-        </div>
-      </div>
-
-      <!-- Top-Up Packages & Pricing Calculation -->
-      <div style="padding:18px;background:rgba(255,255,255,0.02);border:1px solid var(--panel-border);border-radius:12px;margin-bottom:24px;">
-        <h3 style="font-size:14px;font-weight:700;margin:0 0 6px;">Credit Top-Up & Transparent Quote Calculation</h3>
-        <p style="font-size:12px;color:var(--text-muted);margin:0 0 14px;line-height:1.45;">
-          Credits are integer units used for model execution. Koda converts provider wholesale costs cleanly without arbitrary subscription markups.
-        </p>
-
-        <!-- Pricing Scenario Display -->
-        <div style="padding:12px 14px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;color:var(--text);margin-bottom:14px;line-height:1.6;">
-          <div style="color:var(--text-muted);margin-bottom:4px;font-weight:600;">ILLUSTRATIVE PRICING QUOTE BREAKDOWN:</div>
-          <div>· Intended Value: $100.00 USD</div>
-          <div>· Illustrative INR Conversion: ₹9,403.70</div>
-          <div>· Customer Quote: ₹9,600.00</div>
-          <div>· Conversion Buffer & Network Processing: ₹196.30</div>
-          <div style="margin-top:4px;color:#10b981;">→ Yields 15,000 Credits (Direct 1:1 settlement with zero token markups)</div>
+          ${aiRouterRec ? `
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--text-muted);">${esc(aiRouterRec.maskedSecret)}</span>
+              <button type="button" class="btn btn-secondary" data-action="validate-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;">${aiRouterFailed ? 'Retry Test' : 'Test Connection'}</button>
+              <button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="airouter" style="font-size:11.5px;padding:5px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
+            </div>
+          ` : ""}
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;margin-bottom:14px;">
-          <div style="padding:12px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);text-align:center;">
-            <div style="font-size:13px;font-weight:700;">Starter Boost</div>
-            <div class="num" style="font-size:18px;font-weight:800;color:#10b981;margin:4px 0;">1,000 Credits</div>
-            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">₹99.00 ($1.20)</div>
-            <button type="button" class="btn btn--primary" data-action="simulate-topup" data-pkg="pkg_starter" style="width:100%;font-size:11px;padding:6px;">Simulate Top-Up</button>
+        <div style="display:grid;gap:10px;margin-top:12px;">
+          <div>
+            <label for="airouter-api-key-input" style="display:block;font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Paste your API Key (AiRouter, OpenRouter, OpenAI, Claude, Gemini, DeepSeek)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input type="password" id="airouter-api-key-input" value="${esc(_apiKeyDrafts['airouter'] || '')}" placeholder="${aiRouterRec ? 'Enter new key to replace (' + esc(aiRouterRec.maskedSecret) + ')' : 'sk-...'}" style="flex:1;min-width:220px;padding:8px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:13px;font-family:var(--font-mono);" />
+              <button type="button" class="btn btn--primary" data-action="save-user-apikey" data-provider="airouter" style="font-size:12.5px;padding:8px 16px;">Connect &amp; Verify</button>
+            </div>
           </div>
-          <div style="padding:12px;border:1px solid rgba(16,185,129,0.3);border-radius:8px;background:rgba(16,185,129,0.03);text-align:center;">
-            <div style="font-size:13px;font-weight:700;">Builder Pack <span class="badge" style="background:#10b981;color:#000;font-size:9px;padding:1px 4px;">Popular</span></div>
-            <div class="num" style="font-size:18px;font-weight:800;color:#10b981;margin:4px 0;">6,000 Credits</div>
-            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">₹499.00 ($6.00)</div>
-            <button type="button" class="btn btn--primary" data-action="simulate-topup" data-pkg="pkg_builder" style="width:100%;font-size:11px;padding:6px;">Simulate Top-Up</button>
-          </div>
-          <div style="padding:12px;border:1px solid rgba(255,255,255,0.1);border-radius:8px;background:rgba(255,255,255,0.02);text-align:center;">
-            <div style="font-size:13px;font-weight:700;">Pro Fleet</div>
-            <div class="num" style="font-size:18px;font-weight:800;color:#10b981;margin:4px 0;">15,000 Credits</div>
-            <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px;">₹999.00 ($12.00)</div>
-            <button type="button" class="btn btn--primary" data-action="simulate-topup" data-pkg="pkg_pro" style="width:100%;font-size:11px;padding:6px;">Simulate Top-Up</button>
-          </div>
-        </div>
-
-        <div style="font-size:11px;color:#f59e0b;display:flex;align-items:center;gap:6px;">
-          <span>ℹ️</span>
-          <span>Simulation Active: Real card/gateway payment collection is not enabled for this milestone. Simulated top-ups credit your wallet immediately for testing.</span>
+          <details style="margin-top:2px;">
+            <summary style="font-size:11.5px;color:var(--text-muted);cursor:pointer;user-select:none;">Advanced: Custom Router Base URL (auto-detected by default)</summary>
+            <div style="margin-top:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-wrap:wrap;gap:6px;">
+                <label for="airouter-base-url-input" style="font-size:11.5px;color:var(--text-muted);">Router Endpoint Base URL</label>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://api.airouter.in/v1" style="font-size:10.5px;padding:2px 8px;">api.airouter.in</button>
+                  <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://airouter.one/v1" style="font-size:10.5px;padding:2px 8px;">airouter.one</button>
+                  <button type="button" class="btn btn-secondary" data-action="preset-airouter-url" data-url="https://openrouter.ai/api/v1" style="font-size:10.5px;padding:2px 8px;">openrouter.ai</button>
+                </div>
+              </div>
+              <input type="text" id="airouter-base-url-input" value="" placeholder="https://api.airouter.in/v1 (default)" style="width:100%;padding:7px 12px;background:#050608;border:1px solid var(--panel-border);border-radius:8px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+            </div>
+          </details>
         </div>
       </div>
 
-      <!-- Per-Provider Usage Breakdown -->
-      <div style="margin-bottom:20px;">
-        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Per-Provider Usage Analytics</h3>
-        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
-          <thead>
-            <tr style="border-bottom:1px solid var(--line);color:var(--text-muted);">
-              <th style="padding:8px 6px;">Provider</th>
-              <th style="padding:8px 6px;text-align:right;">Credits Used</th>
-              <th style="padding:8px 6px;text-align:right;">Requests</th>
-              <th style="padding:8px 6px;text-align:right;">Total Tokens</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(usage.byProvider && usage.byProvider.length > 0) ? usage.byProvider.map(p => `
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.04);">
-                <td style="padding:8px 6px;font-weight:600;">${esc(p.displayName || p.provider)}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:${p.creditsUsed > 0 ? '#10b981' : 'var(--text-muted)'};">${fmt(p.creditsUsed || 0)}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${fmt(p.requestCount || 0)}</td>
-                <td class="num" style="padding:8px 6px;text-align:right;color:var(--text-muted);">${fmt(p.totalTokens || 0)}</td>
-              </tr>
-            `).join("") : `
-              <tr>
-                <td colspan="4" style="padding:16px;text-align:center;color:var(--text-muted);font-size:12px;">No billable usage recorded yet. Start chatting to see real token deductions.</td>
-              </tr>
-            `}
-          </tbody>
-        </table>
+      <!-- Direct Provider API Keys -->
+      <div>
+        <h3 style="font-size:13px;font-weight:700;margin:0 0 10px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Direct Specialist Provider Keys</h3>
+        <div style="display:grid;gap:8px;">
+          ${directProviders.map(p => {
+            const rec = keyMap.get(p.id);
+            const isFailed = rec?.status === "failed";
+            const isConn = (rec?.configured || rec?.status === "connected") && !isFailed;
+            let statusLabel = "Not configured";
+            let statusColor = "var(--text-muted)";
+            let badgeBg = "rgba(255,255,255,0.06)";
+            let badgeText = "NOT CONFIGURED";
+
+            if (isConn) {
+              statusLabel = "Connected · " + esc(rec.maskedSecret);
+              statusColor = "#10b981";
+              badgeBg = "rgba(16,185,129,0.18)";
+              badgeText = "✓ CONNECTED";
+            } else if (isFailed) {
+              statusLabel = "Connection failed: " + esc(rec.error || "Rejected upstream");
+              statusColor = "#ef4444";
+              badgeBg = "rgba(239,68,68,0.18)";
+              badgeText = "✗ FAILED";
+            }
+
+            return `
+            <div style="padding:12px;background:rgba(255,255,255,0.025);border:1px solid ${isConn ? 'rgba(16,185,129,0.35)' : (isFailed ? 'rgba(239,68,68,0.35)' : 'var(--panel-border)')};border-radius:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <div style="font-size:13px;font-weight:600;">${esc(p.name)}</div>
+                    <span style="font-size:10px;font-family:var(--font-mono);padding:1px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:var(--text-muted);">${esc(p.role)}</span>
+                    <span style="font-size:10px;font-family:var(--font-mono);padding:2px 7px;border-radius:999px;background:${badgeBg};color:${statusColor};font-weight:700;">${badgeText}</span>
+                  </div>
+                  <div style="font-size:11px;font-family:var(--font-mono);color:${statusColor};margin-top:2px;">
+                    ${statusLabel}
+                  </div>
+                </div>
+                ${rec?.apiKey ? `
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" class="btn btn-secondary" data-action="validate-user-apikey" data-provider="${esc(p.id)}" style="font-size:11px;padding:4px 10px;">${isFailed ? 'Retry' : 'Test'}</button>
+                    <button type="button" class="btn btn-secondary" data-action="delete-user-apikey" data-provider="${esc(p.id)}" style="font-size:11px;padding:4px 10px;color:#ef4444;border-color:rgba(239,68,68,0.35);">Disconnect</button>
+                  </div>
+                ` : ""}
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <input type="password" id="byok-key-${esc(p.id)}" value="${esc(_apiKeyDrafts[p.id] || '')}" placeholder="${rec ? 'Enter new key to replace' : esc(p.placeholder)}" style="flex:1;min-width:200px;padding:7px 10px;background:#050608;border:1px solid var(--panel-border);border-radius:7px;color:var(--text);font-size:12px;font-family:var(--font-mono);" />
+                <button type="button" class="btn btn-secondary" data-action="save-user-apikey" data-provider="${esc(p.id)}" style="font-size:11.5px;padding:7px 14px;">Save &amp; Verify</button>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>
       </div>
 
     </div>

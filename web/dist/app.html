@@ -12,6 +12,9 @@
   
   <!-- Instant Theme Initializer (prevents flash of wrong theme) -->
   <script>
+    if (typeof window !== 'undefined' && (window.location.hostname === 'tauri.localhost' || window.location.protocol === 'tauri:' || window.__TAURI_INTERNALS__ || window.__TAURI__)) {
+      window.__KODA_DESKTOP__ = true;
+    }
     (function() {
       try {
         const stored = localStorage.getItem('koda-theme-v3') || localStorage.getItem('koda-theme');
@@ -29,7 +32,7 @@
   </script>
 
   <!-- Monochrome Precision Unified Stylesheet -->
-  <link rel="stylesheet" href="/styles/koda.css?v=20261104_orch_v3" />
+  <link rel="stylesheet" href="/styles/koda.css?v=20261113_centered_composer_v4" />
 </head>
 <body>
   <!-- Background Video Layer & Fallback -->
@@ -44,7 +47,7 @@
       <style>@keyframes koda-spin { to { transform: rotate(360deg); } }</style>
     </div>
   </div>
-  <script type="module" src="/app/koda-main.js?v=20261106_auth_v5"></script>
+  <script type="module" src="/app/koda-main.js?v=20261114_auth_v12"></script>
 </body>
 </html>
 

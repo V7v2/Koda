@@ -39,21 +39,10 @@ export const DEFAULT_SETTINGS = {
   // ── 3. AI & Model Settings ────────────────────────────────────────────────
   ai: {
     routingMode: "auto", // "auto" | "manual"
-    enabledModels: [
-      "chatgpt:gpt-4o",
-      "chatgpt:o3-mini",
-      "claude:claude-3-7-sonnet-latest",
-      "claude:claude-3-5-sonnet-20241022",
-      "gemini:gemini-2.0-flash",
-      "gemini:gemini-2.5-pro",
-      "perplexity:sonar",
-      "perplexity:sonar-pro",
-      "deepseek:deepseek-chat",
-      "deepseek:deepseek-reasoner"
-    ],
-    preferredManualModel: "gemini:gemini-2.0-flash",
-    defaultProvider: "chatgpt", // "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity"
-    defaultModel: "ChatGPT 4o (Demo)",
+    enabledModels: [],
+    preferredManualModel: "",
+    defaultProvider: "auto",
+    defaultModel: "Auto (Koda chooses)",
     taskRouting: {
       coding: "claude",
       research: "perplexity",
@@ -167,15 +156,7 @@ export const DEFAULT_SETTINGS = {
 
   // ── 10. Developer Settings ────────────────────────────────────────────────
   developer: {
-    developerApiAccess: false,
-    localToken: "",
-    debugMode: false,
-    ollamaHost: "http://127.0.0.1:11434",
-    fastStreaming: true,
-    experimentalMultiModelDebate: true,
-    canvasPreview: false,
-    requestLogging: true,
-    webhooks: [],
+    backendUrl: "",
   },
 
   // ── 11. Usage, Limits & Billing ───────────────────────────────────────────

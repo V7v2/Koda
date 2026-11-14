@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kodadev.in/koda/internal/agent"
@@ -32,6 +34,8 @@ import (
 	"kodadev.in/koda/internal/provider"
 	"kodadev.in/koda/internal/security"
 	"kodadev.in/koda/internal/store"
+
+	_ "github.com/lib/pq"
 )
 
 func init() {
@@ -58,31 +62,61 @@ func findPostgresDriver() string {
 
 // Server wires HTTP REST & SSE routes, security headers, persistent store, providers, and embedded web assets.
 type Server struct {
-	cfg              config.Config
-	store            *store.Store
-	providers        *provider.Registry
-	federation       *auth.FederationManager
-	router           *provider.OmniRouter
-	agentRuntime     *agent.Runtime
-	planner          *agent.Planner
-	consensus        *agent.ConsensusEngine
-	googleAuth       *auth.GoogleOAuthService
-	webFS            fs.FS
-	sessionToken     string
-	operatorToken    string
-	engine           *engine.Engine
-	walletService    *billing.WalletService
-	billingRepo      billing.Repository
-	attemptTracker   *billing.AttemptTracker
-	paymentEngine    *payment.PaymentEngine
-	reconcilerCancel context.CancelFunc
-	dbCloser         io.Closer
-	mux              *http.ServeMux
+	cfg                 config.Config
+	store               *store.Store
+	providers           *provider.Registry
+	federation          *auth.FederationManager
+	router              *provider.OmniRouter
+	agentRuntime        *agent.Runtime
+	planner             *agent.Planner
+	consensus           *agent.ConsensusEngine
+	googleAuth          *auth.GoogleOAuthService
+	nativeAuth          *auth.NativeAuthService
+	webFS               fs.FS
+	sessionToken        string
+	operatorToken       string
+	engine              *engine.Engine
+	walletService       *billing.WalletService
+	billingRepo         billing.Repository
+	attemptTracker      *billing.AttemptTracker
+	paymentEngine       *payment.PaymentEngine
+	reconcilerCancel    context.CancelFunc
+	shutdownCtx         context.Context
+	shutdownCancel      context.CancelFunc
+	bgWG                sync.WaitGroup
+	dbCloser            io.Closer
+	mux                 *http.ServeMux
+	shuttingDown        atomic.Bool
 	idempotencyRequests sync.Map
+	titleInFlight       sync.Map
+	rateBuckets         sync.Map
+}
+
+type redactedError struct {
+	msg   string
+	cause error
+}
+
+func (e redactedError) Error() string { return e.msg }
+func (e redactedError) Unwrap() error { return e.cause }
+
+func wrapRedactedError(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	safeErr, _ := security.RedactSecrets(err.Error())
+	return redactedError{
+		msg:   fmt.Sprintf("%s: %s", prefix, safeErr),
+		cause: err,
+	}
 }
 
 // New constructs a new Koda HTTP server instance.
 func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.Runtime, webFS fs.FS) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid server configuration: %w", err)
+	}
+
 	tok, err := security.GenerateSessionToken()
 	if err != nil {
 		return nil, err
@@ -103,6 +137,7 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 
 	// Persistence assessment and repository wiring
 	var billingRepo billing.Repository
+	var nativeAuthRepo auth.NativeAuthRepository
 	var dbCloser io.Closer
 
 	dbURL := strings.TrimSpace(cfg.DatabaseURL)
@@ -119,31 +154,66 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 
 		db, err := sql.Open(driverName, dbURL)
 		if err != nil {
-			return nil, fmt.Errorf("failed to open postgresql database connection: %w", err)
+			return nil, wrapRedactedError("failed to open postgresql database connection", err)
 		}
 
 		pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer pingCancel()
 		if err := db.PingContext(pingCtx); err != nil {
 			_ = db.Close()
-			return nil, fmt.Errorf("failed to connect to postgresql database at configured DATABASE_URL: %w", err)
+			return nil, wrapRedactedError("failed to connect to postgresql database at configured DATABASE_URL", err)
 		}
 
 		db.SetMaxOpenConns(25)
 		db.SetMaxIdleConns(5)
 		db.SetConnMaxLifetime(5 * time.Minute)
 
+		if cfg.ShouldAutoMigrate() {
+			if _, mErr := billing.ApplyMigrations(context.Background(), db); mErr != nil {
+				_ = db.Close()
+				return nil, wrapRedactedError("failed to apply postgresql migrations", mErr)
+			}
+		} else {
+			if mErr := billing.VerifyEmbeddedSchemaApplied(context.Background(), db); mErr != nil {
+				_ = db.Close()
+				return nil, wrapRedactedError("postgresql schema verification failed (run koda -migrate or set KODA_AUTO_MIGRATE=true)", mErr)
+			}
+		}
+
 		billingRepo = billing.NewPostgresRepository(db)
+		nativeAuthRepo = auth.NewPostgresNativeAuthRepository(db)
 		dbCloser = db
+	} else if (cfg.IsProduction() || (cfg.IsStaging() && cfg.RequirePostgres)) && !cfg.AllowInMemoryStoreInTest {
+		return nil, fmt.Errorf("%w: %s environment cannot run with ephemeral in-memory wallet storage", billing.ErrPostgresUnconfigured, cfg.Environment)
 	} else {
 		// Explicit development / standalone in-memory mode
 		billingRepo = billing.NewMemoryRepository()
+		nativeAuthRepo = auth.NewMemoryNativeAuthRepository()
 	}
+	var emailSender auth.EmailSender = &auth.UnconfiguredEmailSender{}
+	if strings.TrimSpace(cfg.ResendAPIKey) != "" {
+		emailSender = auth.NewResendEmailSender(cfg.ResendAPIKey, cfg.AuthEmailFrom)
+	}
+	nativeAuth := auth.NewNativeAuthService(nativeAuthRepo, emailSender)
 
 	walletService := billing.NewWalletService(billingRepo, nil)
 	attemptTracker := billing.NewAttemptTracker(billingRepo, walletService)
 	eng.SetBillingAuthorizer(engine.NewWalletBillingAdapter(walletService))
 	paymentEngine := payment.NewPaymentEngine(billingRepo, walletService, cfg.AllowSimulatedPayments())
+	if cfg.LivePaymentsEnabled && !cfg.AllowInMemoryStoreInTest {
+		if !paymentEngine.HasAvailableLiveProvider(cfg.PaymentProvider) {
+			if dbCloser != nil {
+				_ = dbCloser.Close()
+			}
+			return nil, fmt.Errorf("%w (configured provider=%q)", payment.ErrLivePaymentsUnconfigured, cfg.PaymentProvider)
+		}
+	}
+	if err := hydrateFinancialConfig(context.Background(), cfg, billingRepo, walletService, paymentEngine); err != nil {
+		if dbCloser != nil {
+			_ = dbCloser.Close()
+		}
+		return nil, fmt.Errorf("failed to initialize financial configuration: %w", err)
+	}
 
 	// Reconcile any orphaned reservations on startup and start periodic recovery loop
 	reconciler := engine.NewReservationReconciler(billingRepo, walletService, eng.Repository(), 15*time.Minute)
@@ -151,6 +221,7 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 
 	reconcileCtx, reconcileCancel := context.WithCancel(context.Background())
 	go reconciler.RunPeriodic(reconcileCtx, 5*time.Minute)
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 
 	s := &Server{
 		cfg:              cfg,
@@ -162,20 +233,71 @@ func New(cfg config.Config, st *store.Store, prov *provider.Registry, rt *agent.
 		planner:          agent.NewPlanner(st, rt),
 		consensus:        consensusEngine,
 		googleAuth:       googleAuth,
+		nativeAuth:       nativeAuth,
 		engine:           eng,
 		walletService:    walletService,
 		billingRepo:      billingRepo,
 		attemptTracker:   attemptTracker,
 		paymentEngine:    paymentEngine,
 		reconcilerCancel: reconcileCancel,
+		shutdownCtx:      shutdownCtx,
+		shutdownCancel:   shutdownCancel,
 		dbCloser:         dbCloser,
 		webFS:            webFS,
 		sessionToken:     tok,
 		operatorToken:    opTok,
 		mux:              http.NewServeMux(),
 	}
+	s.engine.SetAdapterResolver(func(ctx context.Context, userID, providerID string) (provider.ProviderAdapter, error) {
+		ad, _, err := s.resolveExecutionAdapter(userID, providerID)
+		return ad, err
+	})
 	s.registerRoutes()
 	return s, nil
+}
+
+// hydrateFinancialConfig loads persisted fee rules and enforces explicit FX configuration precedence:
+// 1. Valid environment override (KODA_FX_USD_INR_PAISE), marked IsEnvOverride=true and never represented as a verified DB rate.
+// 2. Latest valid, active, unexpired, non-future persisted FX snapshot from billingRepo.
+// 3. Otherwise fail-closed (no FX rate set) for operations requiring USD->INR conversion.
+// Storage/DB errors during hydration fail startup immediately.
+func hydrateFinancialConfig(ctx context.Context, cfg config.Config, repo billing.Repository, walletSvc *billing.WalletService, paymentEng *payment.PaymentEngine) error {
+	if paymentEng != nil {
+		if err := paymentEng.LoadPersistedFeeRules(ctx); err != nil {
+			return err
+		}
+	}
+	if walletSvc == nil || walletSvc.Pricing() == nil {
+		return nil
+	}
+	if cfg.FXRatePaisePerUSD > 0 {
+		snap, err := billing.NewEnvOverrideFXSnapshot(cfg.FXRatePaisePerUSD, cfg.FXSpreadBps, cfg.FXSource, cfg.FXIsLive)
+		if err != nil {
+			return fmt.Errorf("invalid FX environment override: %w", err)
+		}
+		walletSvc.Pricing().SetFXSnapshot(snap)
+		return nil
+	}
+	if cfg.FXSpreadBps < 0 {
+		return fmt.Errorf("invalid FX spread bps environment override: %d", cfg.FXSpreadBps)
+	}
+	if repo == nil {
+		return nil
+	}
+	snap, err := repo.GetActiveFXSnapshot(ctx, time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, billing.ErrFXSnapshotRequired) ||
+			errors.Is(err, billing.ErrFXSnapshotExpired) ||
+			errors.Is(err, billing.ErrFXSnapshotFutureDated) ||
+			errors.Is(err, billing.ErrFXSnapshotInactive) ||
+			errors.Is(err, billing.ErrInvalidFXSnapshot) {
+			walletSvc.Pricing().SetFXSnapshot(nil)
+			return nil
+		}
+		return fmt.Errorf("load active FX snapshot: %w", err)
+	}
+	walletSvc.Pricing().SetFXSnapshot(snap)
+	return nil
 }
 
 // AttemptTracker returns the billing attempt tracker.
@@ -193,15 +315,30 @@ func (s *Server) BillingRepo() billing.Repository {
 	return s.billingRepo
 }
 
+// PaymentEngine returns the server payment engine.
+func (s *Server) PaymentEngine() *payment.PaymentEngine {
+	return s.paymentEngine
+}
+
 func (s *Server) Engine() *engine.Engine {
 	return s.engine
 }
 
+// SetShuttingDown marks the server as draining so readiness probes return 503 immediately during graceful shutdown.
+func (s *Server) SetShuttingDown() {
+	s.shuttingDown.Store(true)
+}
+
 // Close gracefully terminates background loops and database connections.
 func (s *Server) Close() error {
+	s.shuttingDown.Store(true)
+	if s.shutdownCancel != nil {
+		s.shutdownCancel()
+	}
 	if s.reconcilerCancel != nil {
 		s.reconcilerCancel()
 	}
+	s.bgWG.Wait()
 	if s.dbCloser != nil {
 		return s.dbCloser.Close()
 	}
@@ -211,6 +348,18 @@ func (s *Server) Close() error {
 // SetGoogleAuth allows injecting a mock or configured GoogleOAuthService (for unit/integration testing).
 func (s *Server) SetGoogleAuth(svc *auth.GoogleOAuthService) {
 	s.googleAuth = svc
+}
+
+// NativeAuth returns the Koda-native authentication service.
+func (s *Server) NativeAuth() *auth.NativeAuthService {
+	return s.nativeAuth
+}
+
+// SetEmailSender configures the pluggable email delivery transport for verification and password recovery.
+func (s *Server) SetEmailSender(sender auth.EmailSender) {
+	if s.nativeAuth != nil {
+		s.nativeAuth.SetEmailSender(sender)
+	}
 }
 
 // SessionToken returns the server's ephemeral session token for local workspace operations.
@@ -238,7 +387,7 @@ func (s *Server) isAllowedHost(hostHeader string) bool {
 	h = strings.ToLower(strings.Trim(h, "[]"))
 
 	// Standard local loopback endpoints
-	if h == "127.0.0.1" || h == "localhost" || h == "::1" {
+	if h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "tauri.localhost" {
 		return true
 	}
 
@@ -257,12 +406,34 @@ func (s *Server) isAllowedHost(hostHeader string) bool {
 		if ah == h {
 			return true
 		}
+		if strings.HasPrefix(ah, "*.") && len(h) > len(ah[1:]) && strings.HasSuffix(h, ah[1:]) {
+			return true
+		}
 	}
 
 	return false
 }
 
-// isAllowedOrigin verifies that any browser Origin header matches an allowed host to block cross-origin abuse.
+// isPlatformHealthProbe allows Railway's internal healthchecker Host header strictly on read-only probe endpoints.
+func (s *Server) isPlatformHealthProbe(r *http.Request) bool {
+	if r == nil || r.Header.Get("Origin") != "" {
+		return false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+		return false
+	}
+	h := strings.TrimSpace(r.Host)
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	return h == "healthcheck.railway.app"
+}
+
+// isAllowedOrigin verifies that any browser Origin header has a valid scheme and matches an allowed host to block cross-origin abuse.
 func (s *Server) isAllowedOrigin(originHeader string) bool {
 	raw := strings.TrimSpace(originHeader)
 	if raw == "" {
@@ -271,6 +442,16 @@ func (s *Server) isAllowedOrigin(originHeader string) bool {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "https" && scheme != "http" && scheme != "tauri" {
+		return false
+	}
+	if s.cfg.IsProduction() && scheme != "https" {
+		h := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+		if h != "127.0.0.1" && h != "localhost" && h != "::1" && h != "tauri.localhost" {
+			return false
+		}
 	}
 	return s.isAllowedHost(u.Host)
 }
@@ -283,7 +464,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
 		// 1. Host Header Validation (blocks DNS rebinding)
-		if !s.isAllowedHost(r.Host) {
+		if !s.isAllowedHost(r.Host) && !s.isPlatformHealthProbe(r) {
 			s.store.RecordAudit("security_guard", "security.invalid_host_blocked", r.Host,
 				fmt.Sprintf("Blocked request with unauthorized host %q", r.Host))
 			writeError(w, http.StatusForbidden, "INVALID_HOST", "Request host header rejected by security policy")
@@ -298,6 +479,7 @@ func (s *Server) Handler() http.Handler {
 				writeError(w, http.StatusForbidden, "CROSS_ORIGIN_FORBIDDEN", "Cross-origin request rejected by security policy")
 				return
 			}
+			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
@@ -339,18 +521,42 @@ func (s *Server) isProtectedEndpoint(r *http.Request) bool {
 		return true
 	}
 
-	// 3. All wallet, billing, and payment endpoints require authentication
+	// 3. All wallet, billing, payment, and user-preference endpoints require authentication
 	if strings.HasPrefix(p, "/api/v1/wallet/") || p == "/api/v1/wallet" {
 		return true
 	}
-	if strings.HasPrefix(p, "/api/v1/payments/") || p == "/api/v1/payments" {
+	if strings.HasPrefix(p, "/api/v1/user/") {
 		return true
+	}
+	if strings.HasPrefix(p, "/api/v1/payments/") || p == "/api/v1/payments" {
+		// Payment provider webhooks authenticate server-side via cryptographic signature verification.
+		if strings.HasPrefix(p, "/api/v1/payments/webhooks/") {
+			return false
+		}
+		return true
+	}
+
+	// 3b. In hosted environments (staging or production), require authentication for tenant workspace/account reads
+	if s.cfg.IsHosted() && strings.HasPrefix(p, "/api/v1/") {
+		if p != "/api/v1/health" && p != "/api/v1/bootstrap" && p != "/api/v1/evidence" && !strings.HasPrefix(p, "/api/v1/auth/") {
+			return true
+		}
 	}
 
 	// 4. Mutating workspace API calls require authentication
 	if strings.HasPrefix(p, "/api/v1/") && isMutatingMethod(r.Method) {
-		if strings.HasPrefix(p, "/api/v1/auth/") && !strings.Contains(p, "logout") {
-			return false
+		if strings.HasPrefix(p, "/api/v1/auth/") {
+			switch p {
+			case "/api/v1/auth/register",
+				"/api/v1/auth/login",
+				"/api/v1/auth/logout",
+				"/api/v1/auth/verify-email/confirm",
+				"/api/v1/auth/password-reset/request",
+				"/api/v1/auth/password-reset/confirm":
+				return false
+			default:
+				return true
+			}
 		}
 		return true
 	}
@@ -411,6 +617,73 @@ func extractSessionCandidate(r *http.Request) (string, error) {
 	return "", errors.New("unauthorized: missing session token")
 }
 
+// sessionUserID resolves a canonical stable user identifier from a validated session record.
+func sessionUserID(sess *domain.UserSession) string {
+	if sess == nil {
+		return ""
+	}
+	if uid := strings.TrimSpace(sess.UserID); uid != "" {
+		return uid
+	}
+	if sub := strings.TrimSpace(sess.GoogleSub); sub != "" {
+		return sub
+	}
+	if sess.GoogleUser != nil && strings.TrimSpace(sess.GoogleUser.Subject) != "" {
+		return strings.TrimSpace(sess.GoogleUser.Subject)
+	}
+	if sess.GoogleUser != nil && strings.TrimSpace(sess.GoogleUser.Email) != "" {
+		return strings.TrimSpace(sess.GoogleUser.Email)
+	}
+	return strings.TrimSpace(sess.ID)
+}
+
+func (s *Server) resolveSessionDetails(r *http.Request) (*domain.UserSession, *auth.NativeUser, bool) {
+	candidate, err := extractSessionCandidate(r)
+	if err != nil || strings.TrimSpace(candidate) == "" {
+		return nil, nil, false
+	}
+	if s.nativeAuth != nil {
+		if ns, nu, ok := s.nativeAuth.AuthenticateToken(r.Context(), candidate); ok && ns != nil {
+			ds := &domain.UserSession{
+				ID:         candidate,
+				UserID:     ns.UserID,
+				AuthMethod: ns.AuthMethod,
+				GoogleSub:  ns.GoogleSub,
+				CreatedAt:  ns.CreatedAt,
+				ExpiresAt:  ns.ExpiresAt,
+				LastSeenAt: ns.LastSeenAt,
+			}
+			if ns.GoogleSub != "" || ns.GoogleEmail != "" {
+				ds.GoogleUser = &domain.GoogleUserIdentity{
+					Subject:         ns.GoogleSub,
+					Email:           ns.GoogleEmail,
+					EmailVerified:   true,
+					Name:            ns.GoogleName,
+					Picture:         ns.GooglePicture,
+					AuthenticatedAt: ns.CreatedAt,
+				}
+			}
+			return ds, nu, true
+		}
+	}
+	sess, ok := s.store.GetSession(candidate)
+	if !ok || sess == nil || !sess.ExpiresAt.After(time.Now().UTC()) {
+		return nil, nil, false
+	}
+	var nativeUser *auth.NativeUser
+	if s.nativeAuth != nil && strings.HasPrefix(sessionUserID(sess), "koda_usr_") {
+		if u, uErr := s.nativeAuth.GetUser(r.Context(), sessionUserID(sess)); uErr == nil {
+			nativeUser = u
+		}
+	}
+	return sess, nativeUser, true
+}
+
+func (s *Server) resolveSessionRecord(r *http.Request) (*domain.UserSession, bool) {
+	sess, _, ok := s.resolveSessionDetails(r)
+	return sess, ok
+}
+
 // resolveUserID returns the authenticated user identifier for the request, or an error if unauthenticated.
 func (s *Server) resolveUserID(r *http.Request) (string, error) {
 	// 1. Check dedicated operator token header
@@ -449,20 +722,9 @@ func (s *Server) resolveUserID(r *http.Request) (string, error) {
 		return "user_primary", nil
 	}
 
-	// Check persistent application session in store
-	if sess, ok := s.store.GetSession(candidate); ok && sess != nil {
-		if sess.ExpiresAt.After(time.Now().UTC()) {
-			if sess.GoogleSub != "" {
-				return sess.GoogleSub, nil
-			}
-			if sess.GoogleUser != nil && sess.GoogleUser.Subject != "" {
-				return sess.GoogleUser.Subject, nil
-			}
-			if sess.GoogleUser != nil && sess.GoogleUser.Email != "" {
-				return sess.GoogleUser.Email, nil
-			}
-			return sess.ID, nil
-		}
+	// Check durable native/federated session store, then fallback store session
+	if sess, ok := s.resolveSessionRecord(r); ok && sess != nil {
+		return sessionUserID(sess), nil
 	}
 
 	return "", errors.New("unauthorized: invalid or expired session")
@@ -488,8 +750,8 @@ func (s *Server) validateSessionAuth(r *http.Request) bool {
 	if security.ValidateSessionToken(s.sessionToken, candidate) {
 		return true
 	}
-	if sess, ok := s.store.GetSession(candidate); ok && sess != nil {
-		return sess.ExpiresAt.After(time.Now().UTC())
+	if _, ok := s.resolveSessionRecord(r); ok {
+		return true
 	}
 	return false
 }
@@ -505,6 +767,8 @@ func isMutatingMethod(method string) bool {
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /readyz", s.handleReadiness)
 	s.mux.HandleFunc("GET /api/v1/bootstrap", s.handleBootstrap)
 
 	// Google OpenID Connect Authentication
@@ -515,6 +779,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /logout", s.handleLogout)
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
+
+	// Koda Native Email/Password Identity & Session Management
+	s.mux.HandleFunc("POST /api/v1/auth/register", s.handleNativeRegister)
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleNativeLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/verify-email/request", s.handleRequestEmailVerification)
+	s.mux.HandleFunc("POST /api/v1/auth/verify-email/confirm", s.handleConfirmEmailVerification)
+	s.mux.HandleFunc("POST /api/v1/auth/password-reset/request", s.handleRequestPasswordReset)
+	s.mux.HandleFunc("POST /api/v1/auth/password-reset/confirm", s.handleConfirmPasswordReset)
+	s.mux.HandleFunc("POST /api/v1/auth/sessions/revoke-all", s.handleRevokeAllSessions)
 
 	// Projects & Context
 	s.mux.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
@@ -561,9 +834,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PATCH /api/v1/accounts/{id}/toggle", s.handleToggleAccount)
 	s.mux.HandleFunc("DELETE /api/v1/accounts/{id}", s.handleDeleteAccount)
 
-	// Intelligent Task Routing & Policy Management
+	// Intelligent Task Routing & User-Scoped Model Preferences
 	s.mux.HandleFunc("GET /api/v1/routing/preferences", s.handleGetRoutingPreferences)
 	s.mux.HandleFunc("PUT /api/v1/routing/preferences", s.handleUpdateRoutingPreferences)
+	s.mux.HandleFunc("GET /api/v1/user/preferences", s.handleGetUserModelPreferences)
+	s.mux.HandleFunc("PUT /api/v1/user/preferences", s.handleUpdateUserModelPreferences)
+	s.mux.HandleFunc("GET /api/v1/user/api-keys", s.handleListUserAPIKeys)
+	s.mux.HandleFunc("PUT /api/v1/user/api-keys", s.handleUpsertUserAPIKey)
+	s.mux.HandleFunc("POST /api/v1/user/api-keys", s.handleUpsertUserAPIKey)
+	s.mux.HandleFunc("DELETE /api/v1/user/api-keys/{providerId}", s.handleDeleteUserAPIKey)
+	s.mux.HandleFunc("POST /api/v1/user/api-keys/{providerId}/validate", s.handleValidateUserAPIKey)
 
 	// Debate-Consensus Multi-Agent Routing
 	s.mux.HandleFunc("GET /api/v1/debate/targets", s.handleListDebateTargets)
@@ -607,13 +887,21 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/wallet/summary", s.handleGetWalletSummary)
 	s.mux.HandleFunc("GET /api/v1/wallet/balance", s.handleGetWalletSummary)
 	s.mux.HandleFunc("GET /api/v1/wallet/usage", s.handleGetWalletUsage)
+	s.mux.HandleFunc("GET /api/v1/wallet/quote", s.handleGetWalletQuote)
+	s.mux.HandleFunc("POST /api/v1/wallet/quote", s.handleGetWalletQuote)
 	s.mux.HandleFunc("POST /api/v1/wallet/topup", s.handleTopUpWallet)
 	s.mux.HandleFunc("GET /api/v1/wallet/transactions", s.handleListWalletTransactions)
+	s.mux.HandleFunc("GET /api/v1/wallet/ledger", s.handleListWalletLedger)
+	s.mux.HandleFunc("POST /api/v1/operator/wallet/goodwill", s.handleOperatorGoodwillCredit)
+	s.mux.HandleFunc("POST /api/v1/operator/wallet/reverse", s.handleOperatorReverseCredit)
 
 	// Koda Payment Engine Endpoints
+	s.mux.HandleFunc("POST /api/v1/payments/quotes", s.handleCreateCheckoutQuote)
+	s.mux.HandleFunc("GET /api/v1/payments/quotes/", s.handleGetCheckoutQuote)
 	s.mux.HandleFunc("POST /api/v1/payments/orders", s.handleCreatePaymentOrder)
 	s.mux.HandleFunc("GET /api/v1/payments/orders/", s.handleGetPaymentOrder)
 	s.mux.HandleFunc("POST /api/v1/payments/simulate/complete", s.handleSimulatePaymentComplete)
+	s.mux.HandleFunc("POST /api/v1/payments/webhooks/{provider}", s.handlePaymentWebhook)
 
 	if s.webFS != nil {
 		fileServer := http.FileServer(http.FS(s.webFS))
@@ -643,6 +931,12 @@ func (s *Server) registerRoutes() {
 			// Route alias for /app or /workspace to app.html
 			if relPath == "app" || relPath == "workspace" {
 				relPath = "app.html"
+			}
+			if relPath == "login" || relPath == "signup" {
+				relPath = "login.html"
+			}
+			if relPath == "settings" || strings.HasPrefix(relPath, "settings/") {
+				relPath = "settings.html"
 			}
 
 			// SPA fallback for /dev or frontend routes
@@ -707,8 +1001,8 @@ func (s *Server) registerRoutes() {
 		})
 
 		s.mux.Handle("GET /styles/", assetHandler)
-		s.mux.Handle("GET /app/", assetHandler)
 		s.mux.Handle("GET /icon.svg", assetHandler)
+		s.mux.Handle("GET /icon.png", assetHandler)
 		s.mux.Handle("GET /manifest.json", assetHandler)
 		s.mux.Handle("GET /states.html", assetHandler)
 		s.mux.Handle("GET /", assetHandler)
@@ -738,32 +1032,196 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
+	if s.shuttingDown.Load() {
+		writeError(w, http.StatusServiceUnavailable, "SHUTTING_DOWN", "server is gracefully shutting down")
+		return
+	}
+	dbConnected := false
+	if s.dbCloser != nil {
+		if db, ok := s.dbCloser.(*sql.DB); ok && db != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := db.PingContext(ctx); err != nil {
+				safeErr, _ := security.RedactSecrets(err.Error())
+				writeError(w, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", fmt.Sprintf("database ping failed: %s", safeErr))
+				return
+			}
+			dbConnected = true
+		}
+	}
+	if s.cfg.IsProduction() && !s.cfg.AllowInMemoryStoreInTest && !dbConnected {
+		writeError(w, http.StatusServiceUnavailable, "DATABASE_UNAVAILABLE", "postgresql persistence is required in production")
+		return
+	}
+	storageMode := "memory"
+	if dbConnected {
+		storageMode = "postgresql"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":   "ready",
+		"product":  "Koda Workspace",
+		"version":  "0.1.0-genesis",
+		"database": dbConnected,
+		"storage":  storageMode,
+	})
+}
+
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	prof := s.store.GetProfile()
 	var tools any = []any{}
 	if s.agentRuntime != nil {
 		tools = s.agentRuntime.ListTools()
 	}
+
+	// Preserve per-user isolation for both cookie and header/Bearer user sessions.
+	respSessionToken := s.sessionToken
+	activeUserID := ""
+	googleAuthed := prof.AuthStatus == "google_authenticated"
+	var googleIdentity any = prof.GoogleIdentity
+	nativeAuthed := false
+	var nativeIdentity *auth.NativeUser
+	authMethod := ""
+	emailProvConfigured := s.nativeAuth != nil && s.nativeAuth.IsEmailProviderConfigured()
+
+	if sess, nativeUser, ok := s.resolveSessionDetails(r); ok && sess != nil {
+		respSessionToken = sess.ID
+		activeUserID = sessionUserID(sess)
+		authMethod = sess.AuthMethod
+		if nativeUser != nil {
+			nativeAuthed = true
+			nativeIdentity = nativeUser
+			googleAuthed = false
+			googleIdentity = nil
+			prof.ID = nativeUser.ID
+			prof.Email = nativeUser.Email
+			prof.Name = nativeUser.DisplayName
+			prof.GoogleIdentity = nil
+			prof.AuthStatus = "native_authenticated"
+		} else if sess.GoogleUser != nil {
+			googleAuthed = true
+			googleIdentity = sess.GoogleUser
+			prof.ID = sessionUserID(sess)
+			prof.GoogleIdentity = sess.GoogleUser
+			prof.Email = sess.GoogleUser.Email
+			prof.Name = sess.GoogleUser.Name
+			prof.AuthStatus = "google_authenticated"
+		} else if s.cfg.IsHosted() {
+			googleAuthed = false
+			googleIdentity = nil
+			prof.GoogleIdentity = nil
+			prof.AuthStatus = "local_configured"
+		}
+	} else if s.cfg.IsHosted() {
+		googleAuthed = false
+		googleIdentity = nil
+	}
+
+	convs := s.store.ListConversations("")
+	prefUserID := activeUserID
+	if prefUserID == "" {
+		if uid, err := s.resolveUserID(r); err == nil && uid != "" {
+			prefUserID = uid
+		}
+	}
+	if activeUserID != "" {
+		userConvs := s.store.ListConversationsForUser(activeUserID, "")
+		convs = userConvs
+	}
+
+	if prefUserID == "" {
+		prefUserID = "user_primary"
+	}
+	userPrefs := s.store.GetUserModelPreferences(prefUserID, s.defaultEnabledModelsForUser(prefUserID))
+
+	var walletObj any
+	if s.walletService != nil && (activeUserID != "" || s.validateSessionAuth(r)) {
+		if sum, err := s.walletService.GetWalletSummary(r.Context(), prefUserID); err == nil && sum != nil {
+			walletObj = walletToJSON(sum.Wallet)
+		}
+	}
+
+	isAuthedCaller := activeUserID != "" || s.validateSessionAuth(r)
+	if s.cfg.IsHosted() && !isAuthedCaller {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"runtime": s.cfg.SafeSummary(),
+			"profile": nil,
+			"googleAuth": map[string]any{
+				"configured":    s.googleAuth != nil && s.googleAuth.IsConfigured(),
+				"authenticated": false,
+				"user":          nil,
+			},
+			"nativeAuth": map[string]any{
+				"enabled":                 s.nativeAuth != nil,
+				"authenticated":           false,
+				"user":                    nil,
+				"emailProviderConfigured": emailProvConfigured,
+			},
+			"routingPreferences":     s.store.GetRoutingPreferences(),
+			"userModelPreferences":   domain.UserModelPreferences{RoutingMode: "auto"},
+			"executableModels":       s.getExecutableModels(),
+			"hasConfiguredProviders": s.hasAnyConfiguredCloudProvider(),
+			"targetEcosystems":       s.providers.ListTargetEcosystems(),
+			"providers":              s.providers.ListProviders(),
+			"accounts":               []any{},
+			"debateTargets":          []any{},
+			"projects":               []any{},
+			"conversations":          []any{},
+			"wallet":                 nil,
+			"tools":                  []any{},
+			"toolApprovals":          []any{},
+			"auditLog":               []any{},
+			"evidenceLedger":         s.getEvidenceLedger(),
+			"sessionToken":           "",
+		})
+		return
+	}
+
+	accountsOut := s.federation.ListAccounts("")
+	approvalsOut := s.store.ListToolApprovals("")
+	auditOut := s.store.ListAuditEvents(40)
+	if s.cfg.IsHosted() && !s.isOperatorOrPrimarySession(r) {
+		accountsOut = nil
+		approvalsOut = nil
+		auditOut = nil
+		if activeUserID == "" {
+			respSessionToken = ""
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"runtime": s.cfg.SafeSummary(),
 		"profile": prof,
 		"googleAuth": map[string]any{
 			"configured":    s.googleAuth != nil && s.googleAuth.IsConfigured(),
-			"authenticated": prof.AuthStatus == "google_authenticated",
-			"user":          prof.GoogleIdentity,
+			"authenticated": googleAuthed,
+			"user":          googleIdentity,
 		},
-		"routingPreferences": s.store.GetRoutingPreferences(),
-		"targetEcosystems":   s.providers.ListTargetEcosystems(),
-		"providers":          s.providers.ListProviders(),
-		"accounts":           s.federation.ListAccounts(""),
-		"debateTargets":      s.router.ListActiveRouteTargets(),
-		"projects":           s.store.ListProjects(),
-		"conversations":      s.store.ListConversations(""),
-		"tools":              tools,
-		"toolApprovals":      s.store.ListToolApprovals(""),
-		"auditLog":           s.store.ListAuditEvents(40),
-		"evidenceLedger":     s.getEvidenceLedger(),
-		"sessionToken":       s.sessionToken,
+		"nativeAuth": map[string]any{
+			"enabled":                 s.nativeAuth != nil,
+			"authenticated":           nativeAuthed,
+			"authMethod":              authMethod,
+			"user":                    nativeIdentity,
+			"emailProviderConfigured": emailProvConfigured,
+		},
+		"routingPreferences":     s.store.GetRoutingPreferences(),
+		"userModelPreferences":   userPrefs,
+		"executableModels":       s.getExecutableModelsForUser(prefUserID),
+		"hasConfiguredProviders": s.hasAnyConfiguredCloudProviderForUser(prefUserID),
+		"airouterConfigured":     s.isAiRouterConfiguredForUser(prefUserID),
+		"userApiKeys":            s.store.ListUserAPIKeys(prefUserID),
+		"targetEcosystems":       s.providers.ListTargetEcosystems(),
+		"providers":              s.providers.ListProviders(),
+		"accounts":               accountsOut,
+		"debateTargets":          s.router.ListActiveRouteTargets(),
+		"projects":               s.store.ListProjects(),
+		"conversations":          convs,
+		"wallet":                 walletObj,
+		"tools":                  tools,
+		"toolApprovals":          approvalsOut,
+		"auditLog":               auditOut,
+		"evidenceLedger":         s.getEvidenceLedger(),
+		"sessionToken":           respSessionToken,
 	})
 }
 
@@ -1140,8 +1598,11 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	provID := strings.TrimSpace(body.ProviderID)
-	if provID == "" {
-		provID = "gemini"
+	if provID == "" || provID == "auto" {
+		provID = s.firstConfiguredProvider()
+		if provID == "" {
+			provID = "gemini"
+		}
 	}
 	ad, err := s.providers.GetAdapter(provID)
 	if err != nil {
@@ -1149,7 +1610,7 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	modelID := strings.TrimSpace(body.ModelID)
-	if modelID == "" && len(ad.Info().Models) > 0 {
+	if (modelID == "" || modelID == "auto") && len(ad.Info().Models) > 0 {
 		modelID = ad.Info().Models[0].ID
 	}
 	if _, ok := ad.SupportsModel(modelID); !ok {
@@ -1168,6 +1629,26 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request) {
 	convID := r.PathValue("id")
+	existing, err := s.store.GetConversation(convID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		return
+	}
+	userID, uErr := s.resolveUserID(r)
+	if existing.UserID != "" {
+		if uErr != nil {
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid session authentication is required")
+			return
+		}
+		if userID != existing.UserID {
+			writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "unauthorized access to conversation")
+			return
+		}
+	} else if s.cfg.IsHosted() {
+		writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "ownerless conversation cannot be modified in hosted environment")
+		return
+	}
+
 	var body struct {
 		Title      string `json:"title"`
 		ProviderID string `json:"providerId"`
@@ -1190,7 +1671,7 @@ func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
-	conv, err := s.store.UpdateConversation(convID, strings.TrimSpace(body.Title), strings.TrimSpace(body.ProviderID), strings.TrimSpace(body.ModelID))
+	conv, err := s.store.UpdateConversationWithFlags(convID, strings.TrimSpace(body.Title), strings.TrimSpace(body.ProviderID), strings.TrimSpace(body.ModelID), strings.TrimSpace(body.Title) != "")
 	if err != nil {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 		return
@@ -1200,6 +1681,19 @@ func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleListConversations(w http.ResponseWriter, r *http.Request) {
 	projID := r.URL.Query().Get("projectId")
+	userID, err := s.resolveUserID(r)
+	if err == nil && userID != "" && (userID != "user_primary" || s.cfg.IsHosted()) {
+		convs := s.store.ListConversationsForUser(userID, projID)
+		if convs == nil {
+			convs = []domain.Conversation{}
+		}
+		writeJSON(w, http.StatusOK, convs)
+		return
+	}
+	if s.cfg.IsHosted() {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid session authentication is required")
+		return
+	}
 	convs := s.store.ListConversations(projID)
 	writeJSON(w, http.StatusOK, convs)
 }
@@ -1211,11 +1705,44 @@ func (s *Server) handleGetConversation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 		return
 	}
+	if conv.UserID != "" {
+		userID, uErr := s.resolveUserID(r)
+		if uErr != nil {
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid session authentication is required")
+			return
+		}
+		if userID != conv.UserID {
+			writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "unauthorized access to conversation")
+			return
+		}
+	} else if s.cfg.IsHosted() {
+		writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "ownerless conversation access is forbidden in hosted environment")
+		return
+	}
 	writeJSON(w, http.StatusOK, conv)
 }
 
 func (s *Server) handleDeleteConversation(w http.ResponseWriter, r *http.Request) {
 	convID := r.PathValue("id")
+	existing, err := s.store.GetConversation(convID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		return
+	}
+	if existing.UserID != "" {
+		userID, uErr := s.resolveUserID(r)
+		if uErr != nil {
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid session authentication is required")
+			return
+		}
+		if userID != existing.UserID {
+			writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "unauthorized access to conversation")
+			return
+		}
+	} else if s.cfg.IsHosted() {
+		writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "ownerless conversation cannot be deleted in hosted environment")
+		return
+	}
 	if err := s.store.DeleteConversation(convID); err != nil {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
 		return
@@ -1236,11 +1763,22 @@ func sendSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload 
 }
 
 func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.IsHosted() {
+		writeError(w, http.StatusGone, "ENDPOINT_DEPRECATED", "Legacy unbilled stream endpoint is disabled in hosted environments; use POST /api/chat")
+		return
+	}
 	convID := r.PathValue("id")
 	conv, err := s.store.GetConversation(convID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "CONVERSATION_NOT_FOUND", err.Error())
 		return
+	}
+	if conv.UserID != "" {
+		userID, uErr := s.resolveUserID(r)
+		if uErr != nil || userID != conv.UserID {
+			writeError(w, http.StatusForbidden, "CONVERSATION_ACCESS_DENIED", "unauthorized access to conversation")
+			return
+		}
 	}
 	proj, err := s.store.GetProject(conv.ProjectID)
 	if err != nil {
@@ -1374,26 +1912,6 @@ func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Pre-dispatch affordability validation: ensure user wallet can safely cover reservation
-	if s.walletService != nil && s.walletService.Pricing() != nil {
-		userID, _ := s.resolveUserID(r)
-		if userID != "" {
-			promptTokens := int64(domain.EstimateTokens(cleanContent))
-			for _, m := range conv.Messages {
-				promptTokens += int64(domain.EstimateTokens(m.Content))
-			}
-			maxReservation := s.walletService.Pricing().CalculateMaxReservation(provID, modelID, promptTokens)
-			if maxReservation > 0 {
-				if wObj, wErr := s.walletService.GetWallet(r.Context(), userID); wErr == nil && wObj != nil {
-					if wObj.AvailableBalance() < maxReservation {
-						writeError(w, http.StatusPaymentRequired, "INSUFFICIENT_BALANCE", "You're running low on Koda credits. Your current balance isn't sufficient for this request. Add credits to continue.")
-						return
-					}
-				}
-			}
-		}
-	}
-
 	// Update conversation's active provider/model if changed
 	if provID != conv.ProviderID || modelID != conv.ModelID {
 		conv, _ = s.store.UpdateConversation(conv.ID, "", provID, modelID)
@@ -1439,7 +1957,7 @@ func (s *Server) handleStreamMessage(w http.ResponseWriter, r *http.Request) {
 		"modelId":            modelID,
 		"pinnedContextCount": len(pinned),
 		"contextTokens":      sysTokens,
-		"conversationTitle": convTitle,
+		"conversationTitle":  convTitle,
 		"simulated":          provID == "koda-sandbox",
 		"mode":               map[bool]string{true: "SIMULATED", false: "LIVE"}[provID == "koda-sandbox"],
 	})
@@ -1636,8 +2154,8 @@ func (s *Server) handleVerifySnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportSnapshot(w http.ResponseWriter, r *http.Request) {
-	if !s.validateSessionAuth(r) {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED_SESSION", "Valid session token is required to import workspace snapshot")
+	if !s.isOperatorOrPrimarySession(r) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN_ADMIN_ACTION", "Workspace snapshot import requires operator authorization")
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 10*1024*1024))
@@ -1658,6 +2176,10 @@ func (s *Server) handleImportSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleResetWorkspace(w http.ResponseWriter, r *http.Request) {
+	if !s.isOperatorOrPrimarySession(r) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN_ADMIN_ACTION", "Workspace reset requires operator authorization")
+		return
+	}
 	var body struct {
 		Confirm string `json:"confirm"`
 	}
@@ -1768,8 +2290,40 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleGetProfile returns the active user profile and linked identities.
+// handleGetProfile returns the active user's own profile (never leaking global profile across hosted tenants).
 func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
+	if sess, nativeUser, ok := s.resolveSessionDetails(r); ok && sess != nil {
+		if nativeUser != nil {
+			writeJSON(w, http.StatusOK, domain.UserProfile{
+				ID:         nativeUser.ID,
+				Email:      nativeUser.Email,
+				Name:       nativeUser.DisplayName,
+				AuthStatus: "native_authenticated",
+				CreatedAt:  nativeUser.CreatedAt,
+				UpdatedAt:  nativeUser.UpdatedAt,
+			})
+			return
+		}
+		if sess.GoogleUser != nil {
+			writeJSON(w, http.StatusOK, domain.UserProfile{
+				ID:             sessionUserID(sess),
+				Email:          sess.GoogleUser.Email,
+				Name:           sess.GoogleUser.Name,
+				AvatarURL:      sess.GoogleUser.Picture,
+				AuthStatus:     "google_authenticated",
+				GoogleIdentity: sess.GoogleUser,
+			})
+			return
+		}
+		if s.cfg.IsHosted() {
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Authenticated account identity required")
+			return
+		}
+	}
+	if s.cfg.IsHosted() && !s.isOperatorOrPrimarySession(r) {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Valid session authentication is required")
+		return
+	}
 	writeJSON(w, http.StatusOK, s.store.GetProfile())
 }
 
@@ -2291,6 +2845,13 @@ func isRequestSecure(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
+func (s *Server) oauthSigningKey() []byte {
+	if sec := strings.TrimSpace(s.cfg.SessionSecret); sec != "" {
+		return []byte(sec)
+	}
+	return []byte(s.sessionToken)
+}
+
 func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	returnDest := s.getSafeReturnURL(r.URL.Query().Get("return_to"), r.Host)
 	if s.googleAuth == nil || !s.googleAuth.IsConfigured() {
@@ -2329,7 +2890,7 @@ func (s *Server) handleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Stateless PKCE and return preservation: sign full state payload into cookie so any Cloud Run instance can verify callback
 	if stateJSON, err := json.Marshal(state); err == nil {
-		signedVerifier := security.SignPayload(stateJSON, []byte(s.sessionToken))
+		signedVerifier := security.SignPayload(stateJSON, s.oauthSigningKey())
 		http.SetCookie(w, &http.Cookie{
 			Name:     "koda_oauth_pkce",
 			Value:    signedVerifier,
@@ -2378,20 +2939,24 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Defense-in-depth: check state cookie if present
-	if stateCookie, err := r.Cookie("koda_oauth_state"); err == nil && stateCookie != nil {
-		if stateCookie.Value != stateParam {
-			s.store.RecordAudit("google_oauth", "auth.csrf_state_mismatch", stateParam, "Cookie state does not match callback query state")
-			writeError(w, http.StatusBadRequest, "OAUTH_STATE_MISMATCH", "OAuth state cookie mismatch (login CSRF detected)")
-			return
-		}
+	// Bind OAuth callback strictly to the browser session that initiated /auth/google/login (Login CSRF defense).
+	stateCookie, err := r.Cookie("koda_oauth_state")
+	if err != nil || stateCookie == nil || strings.TrimSpace(stateCookie.Value) == "" {
+		s.store.RecordAudit("google_oauth", "auth.csrf_state_cookie_missing", stateParam, "Missing OAuth state cookie on callback")
+		writeError(w, http.StatusBadRequest, "OAUTH_STATE_MISSING", "Missing OAuth state cookie (login CSRF check failed)")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(stateParam)) != 1 {
+		s.store.RecordAudit("google_oauth", "auth.csrf_state_mismatch", stateParam, "Cookie state does not match callback query state")
+		writeError(w, http.StatusBadRequest, "OAUTH_STATE_MISMATCH", "OAuth state cookie mismatch (login CSRF detected)")
+		return
 	}
 
 	var oauthState *auth.OAuthState
 
-	// Recover state from signed PKCE cookie if present (enables seamless multi-instance Cloud Run scaling)
+	// Recover state from signed PKCE cookie if present (enables seamless multi-instance deployment scaling)
 	if pkceCookie, err := r.Cookie("koda_oauth_pkce"); err == nil && pkceCookie != nil {
-		if rawPayload, verifyErr := security.VerifyPayload(pkceCookie.Value, []byte(s.sessionToken)); verifyErr == nil {
+		if rawPayload, verifyErr := security.VerifyPayload(pkceCookie.Value, s.oauthSigningKey()); verifyErr == nil {
 			var decodedState auth.OAuthState
 			if err := json.Unmarshal(rawPayload, &decodedState); err == nil {
 				if decodedState.State == stateParam && decodedState.ExpiresAt.After(time.Now().UTC()) {
@@ -2408,6 +2973,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		Path:     "/auth/google/callback",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   isRequestSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.SetCookie(w, &http.Cookie{
@@ -2416,6 +2982,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		Path:     "/auth/google/callback",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   isRequestSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 
@@ -2448,33 +3015,56 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 4. Persist verified identity in workspace store
-	if err := s.store.SetGoogleIdentity(*identity); err != nil {
-		writeError(w, http.StatusInternalServerError, "STORE_ERROR", "Failed to persist authenticated Google identity")
-		return
+	// 4. Persist verified identity in local workspace profile only outside multi-tenant hosted mode
+	if !s.cfg.IsHosted() {
+		if err := s.store.SetGoogleIdentity(*identity); err != nil {
+			writeError(w, http.StatusInternalServerError, "STORE_ERROR", "Failed to persist authenticated Google identity")
+			return
+		}
 	}
 
-	// 5. Rotate session token & create persistent application session
-	newTok, err := security.GenerateSessionToken()
-	if err == nil && newTok != "" {
-		s.sessionToken = newTok
-	}
+	// 5. Issue independent per-user application session without mutating shared server token
 	sessID, err := security.GenerateSessionToken()
 	if err != nil {
-		sessID = s.sessionToken
+		writeError(w, http.StatusInternalServerError, "SESSION_GENERATION_FAILED", "Failed to initialize user session")
+		return
 	}
 
 	sessionRecord := domain.UserSession{
 		ID:         sessID,
+		UserID:     identity.Subject,
+		AuthMethod: "google_oidc",
 		GoogleSub:  identity.Subject,
 		GoogleUser: identity,
 		CreatedAt:  time.Now().UTC(),
 		ExpiresAt:  time.Now().UTC().Add(24 * time.Hour),
 		LastSeenAt: time.Now().UTC(),
 	}
+	if s.nativeAuth != nil {
+		if err := s.nativeAuth.PersistExternalSession(r.Context(), sessID, auth.NativeSession{
+			UserID:        identity.Subject,
+			AuthMethod:    auth.AuthMethodGoogleOIDC,
+			GoogleSub:     identity.Subject,
+			GoogleEmail:   identity.Email,
+			GoogleName:    identity.Name,
+			GooglePicture: identity.Picture,
+			ExpiresAt:     sessionRecord.ExpiresAt,
+			CreatedAt:     sessionRecord.CreatedAt,
+			LastSeenAt:    sessionRecord.LastSeenAt,
+		}); err != nil {
+			if s.cfg.IsHosted() {
+				writeError(w, http.StatusServiceUnavailable, "SESSION_PERSIST_UNAVAILABLE", "Unable to persist authenticated session")
+				return
+			}
+		}
+	}
 	_ = s.store.SaveSession(sessionRecord)
 
-	// Set HttpOnly SameSite=Lax session cookie
+	cookieSameSite := http.SameSiteLaxMode
+	if s.cfg.IsHosted() && isRequestSecure(r) {
+		// Allow cross-origin authenticated fetch from hosted frontend (e.g. Vercel -> Railway HTTPS)
+		cookieSameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "koda_session",
 		Value:    sessID,
@@ -2482,7 +3072,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   86400, // 24 hours
 		HttpOnly: true,
 		Secure:   isRequestSecure(r),
-		SameSite: http.SameSiteLaxMode,
+		SameSite: cookieSameSite,
 	})
 
 	sep := "?"
@@ -2493,38 +3083,51 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	// Find session cookie or token
-	var sessionID string
-	if c, err := r.Cookie("koda_session"); err == nil && c != nil {
-		sessionID = strings.TrimSpace(c.Value)
+	// Revoke presented session (cookie or header/Bearer) across both durable DB and workspace store
+	if cand, err := extractSessionCandidate(r); err == nil && strings.TrimSpace(cand) != "" {
+		if s.nativeAuth != nil {
+			_ = s.nativeAuth.RevokeToken(r.Context(), cand)
+		}
+		_ = s.store.DeleteSession(cand)
 	}
-	if sessionID != "" {
-		_ = s.store.DeleteSession(sessionID)
+	if !s.cfg.IsHosted() {
+		_ = s.store.ClearGoogleIdentity()
 	}
-	_ = s.store.ClearGoogleIdentity()
 
-	// Clear session and identity cookies
+	cookieSameSite := http.SameSiteLaxMode
+	if s.cfg.IsHosted() && isRequestSecure(r) {
+		cookieSameSite = http.SameSiteNoneMode
+	}
+
+	// Clear session and identity cookies with attributes matching issuance
 	http.SetCookie(w, &http.Cookie{
 		Name:     "koda_session",
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		Secure:   isRequestSecure(r),
+		SameSite: cookieSameSite,
 	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     "koda_google_user",
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
-		SameSite: http.SameSiteLaxMode,
+		HttpOnly: true,
+		Secure:   isRequestSecure(r),
+		SameSite: cookieSameSite,
 	})
 
 	if strings.Contains(r.Header.Get("Accept"), "application/json") || r.Method == http.MethodPost {
+		var profPayload any
+		if !s.cfg.IsHosted() {
+			profPayload = s.store.GetProfile()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
-			"message": "Signed out from Google. Workspace returned to local configured state.",
-			"profile": s.store.GetProfile(),
+			"message": "Signed out cleanly.",
+			"profile": profPayload,
 		})
 		return
 	}
@@ -2537,9 +3140,75 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	configured := s.googleAuth != nil && s.googleAuth.IsConfigured()
+	emailProvConfigured := s.nativeAuth != nil && s.nativeAuth.IsEmailProviderConfigured()
+
+	// Resolve caller's own session first (cookie or header) so multi-tenant hosted requests never read another user's global profile
+	if sess, nativeUser, ok := s.resolveSessionDetails(r); ok && sess != nil {
+		if nativeUser != nil {
+			prof := domain.UserProfile{
+				ID:         nativeUser.ID,
+				Email:      nativeUser.Email,
+				Name:       nativeUser.DisplayName,
+				AuthStatus: "native_authenticated",
+				CreatedAt:  nativeUser.CreatedAt,
+				UpdatedAt:  nativeUser.UpdatedAt,
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"configured":              configured,
+				"authenticated":           true,
+				"userId":                  nativeUser.ID,
+				"authMethod":              auth.AuthMethodKodaNative,
+				"emailVerified":           nativeUser.EmailVerified,
+				"emailProviderConfigured": emailProvConfigured,
+				"user":                    nativeUser,
+				"profile":                 prof,
+			})
+			return
+		}
+		if sess.GoogleUser != nil {
+			prof := s.store.GetProfile()
+			prof.GoogleIdentity = sess.GoogleUser
+			prof.Email = sess.GoogleUser.Email
+			prof.Name = sess.GoogleUser.Name
+			prof.AuthStatus = "google_authenticated"
+			writeJSON(w, http.StatusOK, map[string]any{
+				"configured":              configured,
+				"authenticated":           true,
+				"userId":                  sessionUserID(sess),
+				"authMethod":              sess.AuthMethod,
+				"emailProviderConfigured": emailProvConfigured,
+				"user":                    sess.GoogleUser,
+				"profile":                 prof,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured":              configured,
+			"authenticated":           false,
+			"userId":                  sessionUserID(sess),
+			"authMethod":              sess.AuthMethod,
+			"emailProviderConfigured": emailProvConfigured,
+			"user":                    nil,
+			"profile":                 nil,
+		})
+		return
+	}
+
+	if s.cfg.IsHosted() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured":              configured,
+			"authenticated":           false,
+			"emailProviderConfigured": emailProvConfigured,
+			"user":                    nil,
+			"profile":                 nil,
+		})
+		return
+	}
+
 	prof := s.store.GetProfile()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"configured":    s.googleAuth != nil && s.googleAuth.IsConfigured(),
+		"configured":    configured,
 		"authenticated": prof.AuthStatus == "google_authenticated",
 		"user":          prof.GoogleIdentity,
 		"profile":       prof,
@@ -2648,6 +3317,42 @@ func (s *Server) getEvidenceLedger() []domain.EvidenceRecord {
 			VerifiedAt:           "2026-10-30T18:50:00Z",
 		},
 	}
+}
+
+func (s *Server) isOperatorOrPrimarySession(r *http.Request) bool {
+	if s.isOperatorAuth(r) {
+		return true
+	}
+	if s.cfg.IsHosted() {
+		return false
+	}
+	candidate, err := extractSessionCandidate(r)
+	if err != nil {
+		return false
+	}
+	return security.ValidateSessionToken(s.sessionToken, candidate)
+}
+
+func (s *Server) checkRateLimit(bucketKey string, maxRequests int, window time.Duration) bool {
+	if maxRequests <= 0 {
+		return true
+	}
+	type rateWindow struct {
+		mu          sync.Mutex
+		windowStart time.Time
+		count       int
+	}
+	now := time.Now().UTC()
+	actual, _ := s.rateBuckets.LoadOrStore(bucketKey, &rateWindow{windowStart: now})
+	rw := actual.(*rateWindow)
+	rw.mu.Lock()
+	defer rw.mu.Unlock()
+	if now.Sub(rw.windowStart) >= window {
+		rw.windowStart = now
+		rw.count = 0
+	}
+	rw.count++
+	return rw.count <= maxRequests
 }
 
 func (s *Server) handleGetEvidence(w http.ResponseWriter, r *http.Request) {

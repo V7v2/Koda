@@ -36,7 +36,7 @@ func DefaultStreamingHTTPClient() *http.Client {
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: 90 * time.Second,
 		},
 	}
 }
@@ -88,6 +88,7 @@ func NewRegistry(cfg config.Config, httpClient *http.Client) *Registry {
 	deepSeekAdapter := NewDeepSeekAdapter(cfg.DeepSeekAPIKey, cfg.DeepSeekBaseURL, httpClient)
 	mistralAdapter := NewMistralAdapter(cfg.MistralAPIKey, cfg.MistralBaseURL, httpClient)
 	metaAdapter := NewMetaAdapter(cfg.MetaAPIKey, cfg.MetaBaseURL, httpClient)
+	aiRouterAdapter := NewAiRouterAdapter(cfg.AiRouterAPIKey, cfg.AiRouterBaseURL, httpClient)
 	sandboxAdapter := NewSandboxAdapter()
 
 	r := &Registry{
@@ -103,10 +104,11 @@ func NewRegistry(cfg config.Config, httpClient *http.Client) *Registry {
 			"mistral":      mistralAdapter,
 			"meta":         metaAdapter,
 			"llama":        metaAdapter, // alias
+			"airouter":     aiRouterAdapter,
 			"koda-sandbox": sandboxAdapter,
 			"sandbox":      sandboxAdapter, // alias
 		},
-		order: []string{"chatgpt", "claude", "perplexity", "gemini", "grok", "deepseek", "mistral", "meta", "koda-sandbox"},
+		order: []string{"chatgpt", "claude", "perplexity", "gemini", "grok", "deepseek", "mistral", "meta", "airouter", "koda-sandbox"},
 	}
 	return r
 }
@@ -122,26 +124,65 @@ func (r *Registry) ListProviders() []domain.ProviderInfo {
 	return out
 }
 
-// GetAdapter retrieves a provider adapter by ID, resolving legacy aliases.
-// Never silently substitutes another provider if the requested provider is missing or unavailable.
 // RegisterAdapter registers or overrides a provider adapter.
 func (r *Registry) RegisterAdapter(id string, ad ProviderAdapter) {
 	norm := strings.ToLower(strings.TrimSpace(id))
 	r.adapters[norm] = ad
 }
 
+// GetAdapter retrieves a provider adapter by ID, resolving legacy aliases.
+// Never silently substitutes another provider if the requested provider is missing or unavailable.
 func (r *Registry) GetAdapter(providerID string) (ProviderAdapter, error) {
 	norm := strings.ToLower(strings.TrimSpace(providerID))
-	if norm == "openai" {
+	switch norm {
+	case "openai":
 		norm = "chatgpt"
-	} else if norm == "anthropic" {
+	case "anthropic":
 		norm = "claude"
+	case "groq", "llama":
+		norm = "meta"
 	}
 	ad, ok := r.adapters[norm]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s (never silently substituted)", ErrProviderNotFound, providerID)
 	}
 	return ad, nil
+}
+
+// reportOpenAICompatUsage emits verified usage if reported by an OpenAI-compatible SSE stream,
+// or falls back to an explicitly marked Reconciled estimation when upstream omits usage.
+func reportOpenAICompatUsage(req CompletionRequest, generatedChars int64, inputTok, outputTok, totalTok, cachedTok int64) {
+	if req.OnUsage == nil {
+		return
+	}
+	if totalTok > 0 || inputTok > 0 || outputTok > 0 {
+		if totalTok <= 0 {
+			totalTok = inputTok + outputTok
+		}
+		req.OnUsage(TokenUsage{
+			InputTokens:  inputTok,
+			OutputTokens: outputTok,
+			TotalTokens:  totalTok,
+			CachedTokens: cachedTok,
+			Reconciled:   false,
+		})
+		return
+	}
+	inputEst := int64(domain.EstimateTokens(req.SystemPrompt))
+	for _, m := range req.Messages {
+		inputEst += int64(domain.EstimateTokens(m.Content))
+	}
+	outputEst := (generatedChars + 3) / 4
+	if outputEst < 1 && generatedChars > 0 {
+		outputEst = 1
+	}
+	req.OnUsage(TokenUsage{
+		InputTokens:  inputEst,
+		OutputTokens: outputEst,
+		TotalTokens:  inputEst + outputEst,
+		CachedTokens: 0,
+		Reconciled:   true,
+	})
 }
 
 // CredentialValidator describes adapters capable of validating credentials without generating text.
@@ -410,9 +451,30 @@ func (r *Registry) ListTargetEcosystems() []domain.ProviderInfo {
 	}
 }
 
+// DefaultKodaSystemInstructions defines the baseline intelligence and formatting standards for all models in Koda.
+const DefaultKodaSystemInstructions = `You are Koda, an advanced AI workspace and governed execution platform.
+
+CRITICAL INSTRUCTIONS FOR RESPONSES:
+1. CODE FORMATTING:
+   - Always output code inside standard markdown triple backtick fences with the correct language identifier (e.g., ` + "```python" + `, ` + "```javascript" + `, ` + "```bash" + `, ` + "```html" + `, ` + "```css" + `, ` + "```json" + `).
+   - Never use triple single-quotes (''') or unclosed code blocks.
+
+2. PHOTO & IMAGE GENERATION:
+   - When the user asks you to generate, create, make, or draw a photo, picture, portrait, wallpaper, artwork, or realistic image:
+     YOU MUST ALWAYS embed a high-resolution visual image using Pollinations AI in Markdown:
+     ` + `![Photo Description](https://image.pollinations.ai/prompt/{URL_ENCODED_DETAILED_PROMPT}?width=1024&height=1024&nologo=true)` + `
+     (Replace {URL_ENCODED_DETAILED_PROMPT} with a detailed, URL-encoded prompt describing the subject, lighting, realism, textures, and camera angle).
+     Do NOT say "I operate in a text environment" or refuse image requests. Embed the image markdown so it renders directly for the user on screen.
+
+3. VECTOR GRAPHICS & SVGs:
+   - When providing SVG vector graphics or diagrams, format them inside ` + "```xml" + ` or ` + "```svg" + ` code blocks. Koda renders them directly as interactive graphics.`
+
 // AssembleProjectContext builds the effective system prompt and extracts pinned context items for a project.
 func AssembleProjectContext(proj domain.Project) (systemPrompt string, pinned []domain.ProjectContextItem, totalTokens int) {
 	var sb strings.Builder
+	sb.WriteString(DefaultKodaSystemInstructions)
+	sb.WriteString("\n\n")
+
 	if strings.TrimSpace(proj.SystemInstructions) != "" {
 		sb.WriteString("## Project System Instructions\n")
 		sb.WriteString(strings.TrimSpace(proj.SystemInstructions))

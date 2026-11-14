@@ -166,7 +166,62 @@ export function initTableFilter() {
   });
 }
 
-// 8. Auto-run when DOM is ready
+// 8. Dynamic Auth CTA Handler
+export async function initAuthCta() {
+  const tryBtns = document.querySelectorAll('a[href="/app"], a[href^="/auth/google/login"]');
+  const signinBtns = document.querySelectorAll('.nav-signin-btn, a[href="/login"]');
+  const signupBtns = document.querySelectorAll('.nav-signup-btn, a[href^="/login?"]');
+  if (!tryBtns.length && !signinBtns.length) return;
+
+  function getCookie(name) {
+    if (typeof document === "undefined") return "";
+    try {
+      const match = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+      return match ? decodeURIComponent(match[1]) : "";
+    } catch {
+      return "";
+    }
+  }
+
+  let isAuthenticated = false;
+  try {
+    const tok = (typeof localStorage !== "undefined" ? localStorage.getItem("koda_session_token") : "") || getCookie("koda_session_token") || "";
+    const url = tok ? `/api/v1/auth/status?st=${encodeURIComponent(tok)}` : "/api/v1/auth/status";
+    const headers = tok ? { "X-Koda-Session-Token": tok, "Authorization": `Bearer ${tok}` } : {};
+    const resp = await fetch(url, { credentials: "include", headers });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data && data.authenticated && data.user && data.user.email) {
+        isAuthenticated = true;
+      }
+    }
+  } catch (_) {}
+
+  if (!isAuthenticated) {
+    tryBtns.forEach(btn => {
+      btn.setAttribute("href", "/auth/google/login?return_to=/app");
+    });
+    signinBtns.forEach(btn => {
+      btn.setAttribute("href", "/auth/google/login?return_to=/app");
+    });
+    signupBtns.forEach(btn => {
+      btn.setAttribute("href", "/auth/google/login?return_to=/app");
+    });
+  } else {
+    tryBtns.forEach(btn => {
+      btn.setAttribute("href", "/app");
+    });
+    signinBtns.forEach(btn => {
+      btn.textContent = "Workspace";
+      btn.setAttribute("href", "/app");
+    });
+    signupBtns.forEach(btn => {
+      btn.style.display = "none";
+    });
+  }
+}
+
+// 9. Auto-run when DOM is ready
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
   initVideoBackground();
@@ -175,6 +230,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initHeroApprovalDemo();
   initHeroScrollEffect();
   initTableFilter();
+  initAuthCta();
 });
 
 

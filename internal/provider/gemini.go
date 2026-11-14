@@ -48,6 +48,23 @@ func NewGeminiAdapter(apiKey, baseURL string, client *http.Client) *GeminiAdapte
 		statusNote:         note,
 		models: []domain.ModelSpec{
 			{
+				ID:          "gemini-3.5-flash",
+				ProviderID:  "gemini",
+				DisplayName: "Gemini 3.5 Flash",
+				Description: "High-speed conversational dialogue, classification & fast reasoning workhorse with 1M context.",
+				Capabilities: domain.Capabilities{
+					Streaming:        true,
+					ToolCalling:      true,
+					VisionInput:      true,
+					AudioInput:       true,
+					AudioOutput:      false,
+					SystemPrompt:     true,
+					ReasoningTier:    "fast",
+					MaxContextTokens: 1048576,
+					MaxOutputTokens:  8192,
+				},
+			},
+			{
 				ID:          "gemini-2.0-flash",
 				ProviderID:  "gemini",
 				DisplayName: "Gemini 2.0 Flash",
@@ -243,24 +260,26 @@ func (a *GeminiAdapter) ValidateKey(ctx context.Context, apiKey string) error {
 
 	// 2. Fallback check for single-model test stubs or custom proxies returning 404 on /models
 	if resp.StatusCode == http.StatusNotFound {
-		targetModel := "gemini-2.0-flash"
+		targetModels := []string{"gemini-3.5-flash", "gemini-2.0-flash"}
 		a.mu.RLock()
 		if len(a.models) > 0 {
-			targetModel = a.models[0].ID
+			targetModels = append([]string{a.models[0].ID}, targetModels...)
 		}
 		a.mu.RUnlock()
 
-		fallbackEndpoint := fmt.Sprintf("%s/models/%s", a.baseURL, targetModel)
-		fallbackReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fallbackEndpoint, nil)
-		if err == nil {
-			fallbackReq.Header.Set("x-goog-api-key", key)
-			fallbackReq.Header.Set("Accept", "application/json")
-			fbResp, err := client.Do(fallbackReq)
+		for _, targetModel := range targetModels {
+			fallbackEndpoint := fmt.Sprintf("%s/models/%s", a.baseURL, targetModel)
+			fallbackReq, err := http.NewRequestWithContext(ctx, http.MethodGet, fallbackEndpoint, nil)
 			if err == nil {
-				defer fbResp.Body.Close()
-				if fbResp.StatusCode == http.StatusOK {
-					a.recordResult(domain.VerificationConnectionVerified, fmt.Sprintf("Connection verified: Google Gemini API validated for model %q.", targetModel))
-					return nil
+				fallbackReq.Header.Set("x-goog-api-key", key)
+				fallbackReq.Header.Set("Accept", "application/json")
+				fbResp, err := client.Do(fallbackReq)
+				if err == nil {
+					defer fbResp.Body.Close()
+					if fbResp.StatusCode == http.StatusOK {
+						a.recordResult(domain.VerificationConnectionVerified, fmt.Sprintf("Connection verified: Google Gemini API validated for model %q.", targetModel))
+						return nil
+					}
 				}
 			}
 		}

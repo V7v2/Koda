@@ -2,6 +2,7 @@ package config
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,36 +12,48 @@ import (
 // Config holds server-only runtime configuration and provider credentials.
 // Credentials must never be serialized to client responses.
 type Config struct {
-	Host                    string   `json:"-"`
-	Port                    int      `json:"-"`
-	DataDir                 string   `json:"-"`
-	OpenAIAPIKey            string   `json:"-"`
-	OpenAIBaseURL           string   `json:"-"`
-	AnthropicAPIKey         string   `json:"-"`
-	AnthropicBaseURL        string   `json:"-"`
-	GeminiAPIKey            string   `json:"-"`
-	GeminiBaseURL           string   `json:"-"`
-	DeepSeekAPIKey          string   `json:"-"`
-	DeepSeekBaseURL         string   `json:"-"`
-	GrokAPIKey              string   `json:"-"`
-	GrokBaseURL             string   `json:"-"`
-	PerplexityAPIKey        string   `json:"-"`
-	PerplexityBaseURL       string   `json:"-"`
-	MistralAPIKey           string   `json:"-"`
-	MistralBaseURL          string   `json:"-"`
-	MetaAPIKey              string   `json:"-"`
-	MetaBaseURL             string   `json:"-"`
-	GoogleClientID          string   `json:"-"`
-	GoogleClientSecret      string   `json:"-"`
-	GoogleRedirectURL       string   `json:"-"`
-	RazorpayKeyID           string   `json:"-"`
-	RazorpayKeySecret       string   `json:"-"`
-	RazorpayWebhookSecret   string   `json:"-"`
-	DatabaseURL             string   `json:"-"`
-	AllowedHosts            []string `json:"-"`
-	OperatorToken           string   `json:"-"`
-	Environment             string   `json:"-"`
-	EnableSimulatedPayments bool     `json:"-"`
+	Host                     string   `json:"-"`
+	Port                     int      `json:"-"`
+	DataDir                  string   `json:"-"`
+	OpenAIAPIKey             string   `json:"-"`
+	OpenAIBaseURL            string   `json:"-"`
+	AnthropicAPIKey          string   `json:"-"`
+	AnthropicBaseURL         string   `json:"-"`
+	GeminiAPIKey             string   `json:"-"`
+	GeminiBaseURL            string   `json:"-"`
+	DeepSeekAPIKey           string   `json:"-"`
+	DeepSeekBaseURL          string   `json:"-"`
+	GrokAPIKey               string   `json:"-"`
+	GrokBaseURL              string   `json:"-"`
+	PerplexityAPIKey         string   `json:"-"`
+	PerplexityBaseURL        string   `json:"-"`
+	MistralAPIKey            string   `json:"-"`
+	MistralBaseURL           string   `json:"-"`
+	MetaAPIKey               string   `json:"-"`
+	MetaBaseURL              string   `json:"-"`
+	AiRouterAPIKey           string   `json:"-"`
+	AiRouterBaseURL          string   `json:"-"`
+	GoogleClientID           string   `json:"-"`
+	GoogleClientSecret       string   `json:"-"`
+	GoogleRedirectURL        string   `json:"-"`
+	LivePaymentsEnabled      bool     `json:"-"`
+	PaymentProvider          string   `json:"-"`
+	PaymentWebhookSecret     string   `json:"-"`
+	DatabaseURL              string   `json:"-"`
+	AllowedHosts             []string `json:"-"`
+	OperatorToken            string   `json:"-"`
+	SessionSecret            string   `json:"-"`
+	ResendAPIKey             string   `json:"-"`
+	AuthEmailFrom            string   `json:"-"`
+	Environment              string   `json:"-"`
+	EnableSimulatedPayments  bool     `json:"-"`
+	AllowInMemoryStoreInTest bool     `json:"-"`
+	RequirePostgres          bool     `json:"-"`
+	AutoMigrate              *bool    `json:"-"`
+	FXRatePaisePerUSD        int64
+	FXSpreadBps              int64
+	FXSource                 string
+	FXIsLive                 bool
 }
 
 // SafeRuntimeSummary is safe to expose to the workspace UI. It contains zero secret material.
@@ -65,6 +78,9 @@ func Load(workDir string) Config {
 	loadDotEnv(".env")
 
 	host := strings.TrimSpace(os.Getenv("KODA_HOST"))
+	if host == "" {
+		host = strings.TrimSpace(os.Getenv("HOST"))
+	}
 	if host == "" {
 		if os.Getenv("PORT") != "" {
 			host = "0.0.0.0"
@@ -109,12 +125,34 @@ func Load(workDir string) Config {
 	}
 
 	var allowedHosts []string
-	if rawAllowed := strings.TrimSpace(os.Getenv("KODA_ALLOWED_HOSTS")); rawAllowed != "" {
+	rawAllowed := strings.TrimSpace(os.Getenv("KODA_ALLOWED_HOSTS"))
+	if rawAllowed == "" {
+		rawAllowed = strings.TrimSpace(os.Getenv("ALLOWED_HOSTS"))
+	}
+	if rawAllowed == "" {
+		rawAllowed = strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	}
+	if rawAllowed != "" {
 		for _, h := range strings.Split(rawAllowed, ",") {
-			if trimmed := strings.TrimSpace(h); trimmed != "" {
-				allowedHosts = append(allowedHosts, trimmed)
+			if normalized := normalizeAllowedHost(h); normalized != "" {
+				allowedHosts = appendUniqueHost(allowedHosts, normalized)
 			}
 		}
+	}
+	// Explicit platform domains when provided by runtime environment
+	rwDomain := normalizeAllowedHost(os.Getenv("RAILWAY_PUBLIC_DOMAIN"))
+	if rwDomain != "" {
+		allowedHosts = appendUniqueHost(allowedHosts, rwDomain)
+	}
+	if rwStatic := normalizeAllowedHost(os.Getenv("RAILWAY_STATIC_URL")); rwStatic != "" {
+		allowedHosts = appendUniqueHost(allowedHosts, rwStatic)
+	}
+	if vercelURL := normalizeAllowedHost(os.Getenv("VERCEL_URL")); vercelURL != "" {
+		allowedHosts = appendUniqueHost(allowedHosts, vercelURL)
+	}
+	// Explicit production domains only (never blanket *.vercel.app wildcard)
+	for _, d := range []string{"koda-workspace.vercel.app", "koda-genesis.vercel.app", "kodadev.in", "*.kodadev.in"} {
+		allowedHosts = appendUniqueHost(allowedHosts, d)
 	}
 
 	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
@@ -130,7 +168,11 @@ func Load(workDir string) Config {
 		googleRedirect = strings.TrimSpace(os.Getenv("KODA_GOOGLE_REDIRECT_URL"))
 	}
 	if googleRedirect == "" {
-		googleRedirect = "http://" + host + ":" + strconv.Itoa(port) + "/auth/google/callback"
+		if rwDomain != "" {
+			googleRedirect = "https://" + rwDomain + "/auth/google/callback"
+		} else {
+			googleRedirect = "http://" + host + ":" + strconv.Itoa(port) + "/auth/google/callback"
+		}
 	}
 
 	metaKey := strings.TrimSpace(os.Getenv("GROQ_API_KEY"))
@@ -158,6 +200,46 @@ func Load(workDir string) Config {
 		rawSim = strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_SIMULATED_PAYMENTS")))
 	}
 	enableSim := rawSim == "true" || rawSim == "1" || rawSim == "yes"
+	if rawSim == "" && env != "production" {
+		enableSim = true
+	}
+
+	var fxRatePaise int64
+	if rawFX := strings.TrimSpace(os.Getenv("KODA_FX_USD_INR_PAISE")); rawFX != "" {
+		if parsed, err := strconv.ParseInt(rawFX, 10, 64); err == nil && parsed > 0 {
+			fxRatePaise = parsed
+		}
+	}
+	var fxSpreadBps int64
+	if rawSpread := strings.TrimSpace(os.Getenv("KODA_FX_SPREAD_BPS")); rawSpread != "" {
+		if parsed, err := strconv.ParseInt(rawSpread, 10, 64); err == nil && parsed >= 0 {
+			fxSpreadBps = parsed
+		}
+	}
+	fxSource := strings.TrimSpace(os.Getenv("KODA_FX_SOURCE"))
+	if fxSource == "" && fxRatePaise > 0 {
+		fxSource = "env_configured_reference_fx"
+	}
+	fxIsLive := strings.EqualFold(strings.TrimSpace(os.Getenv("KODA_FX_IS_LIVE")), "true")
+
+	var autoMigrate *bool
+	if rawMig := strings.ToLower(strings.TrimSpace(os.Getenv("KODA_AUTO_MIGRATE"))); rawMig != "" {
+		v := rawMig == "true" || rawMig == "1" || rawMig == "yes"
+		autoMigrate = &v
+	}
+
+	rawReqPG := strings.ToLower(strings.TrimSpace(os.Getenv("KODA_REQUIRE_POSTGRES")))
+	requirePostgres := rawReqPG == "true" || rawReqPG == "1" || rawReqPG == "yes"
+	if rawReqPG == "" {
+		if strings.TrimSpace(os.Getenv("RAILWAY_ENVIRONMENT")) != "" || strings.TrimSpace(os.Getenv("RAILWAY_SERVICE_ID")) != "" {
+			requirePostgres = true
+		}
+	}
+
+	rawLivePay := strings.ToLower(strings.TrimSpace(os.Getenv("KODA_LIVE_PAYMENTS_ENABLED")))
+	livePaymentsEnabled := rawLivePay == "true" || rawLivePay == "1" || rawLivePay == "yes"
+	paymentProvider := strings.ToLower(strings.TrimSpace(os.Getenv("KODA_PAYMENT_PROVIDER")))
+	paymentWebhookSecret := strings.TrimSpace(os.Getenv("KODA_PAYMENT_WEBHOOK_SECRET"))
 
 	return Config{
 		Host:                    host,
@@ -165,6 +247,12 @@ func Load(workDir string) Config {
 		DataDir:                 dataDir,
 		Environment:             env,
 		EnableSimulatedPayments: enableSim,
+		RequirePostgres:         requirePostgres,
+		AutoMigrate:             autoMigrate,
+		FXRatePaisePerUSD:       fxRatePaise,
+		FXSpreadBps:             fxSpreadBps,
+		FXSource:                fxSource,
+		FXIsLive:                fxIsLive,
 		OpenAIAPIKey:            strings.TrimSpace(os.Getenv("OPENAI_API_KEY")),
 		OpenAIBaseURL:           openAIBase,
 		AnthropicAPIKey:         strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
@@ -181,15 +269,20 @@ func Load(workDir string) Config {
 		MistralBaseURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("MISTRAL_BASE_URL")), "/"),
 		MetaAPIKey:              metaKey,
 		MetaBaseURL:             metaBase,
+		AiRouterAPIKey:          strings.TrimSpace(os.Getenv("AIROUTER_API_KEY")),
+		AiRouterBaseURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("AIROUTER_BASE_URL")), "/"),
 		GoogleClientID:          googleClientID,
 		GoogleClientSecret:      googleClientSecret,
 		GoogleRedirectURL:       googleRedirect,
-		RazorpayKeyID:           strings.TrimSpace(os.Getenv("RAZORPAY_KEY_ID")),
-		RazorpayKeySecret:       strings.TrimSpace(os.Getenv("RAZORPAY_KEY_SECRET")),
-		RazorpayWebhookSecret:   strings.TrimSpace(os.Getenv("RAZORPAY_WEBHOOK_SECRET")),
+		LivePaymentsEnabled:     livePaymentsEnabled,
+		PaymentProvider:         paymentProvider,
+		PaymentWebhookSecret:    paymentWebhookSecret,
 		DatabaseURL:             strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		AllowedHosts:            allowedHosts,
 		OperatorToken:           loadOperatorToken(),
+		SessionSecret:           strings.TrimSpace(os.Getenv("KODA_SESSION_SECRET")),
+		ResendAPIKey:            strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		AuthEmailFrom:           strings.TrimSpace(os.Getenv("AUTH_EMAIL_FROM")),
 	}
 }
 
@@ -199,6 +292,87 @@ func (c Config) IsProduction() bool {
 	return env == "production" || env == "prod"
 }
 
+// IsStaging reports whether the server is configured in a staging environment.
+func (c Config) IsStaging() bool {
+	env := strings.ToLower(strings.TrimSpace(c.Environment))
+	return env == "staging" || env == "stage"
+}
+
+// IsHosted reports whether the server runs in a hosted multi-user environment (staging or production).
+func (c Config) IsHosted() bool {
+	return c.IsProduction() || c.IsStaging()
+}
+
+func normalizeAllowedHost(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	trimmed = strings.TrimPrefix(trimmed, "https://")
+	trimmed = strings.TrimPrefix(trimmed, "http://")
+	if idx := strings.IndexByte(trimmed, '/'); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	return strings.TrimSpace(trimmed)
+}
+
+func appendUniqueHost(hosts []string, candidate string) []string {
+	for _, existing := range hosts {
+		if strings.EqualFold(existing, candidate) {
+			return hosts
+		}
+	}
+	return append(hosts, candidate)
+}
+
+// Validate checks hosted configuration consistency and fails closed on unsafe or partial settings.
+func (c Config) Validate() error {
+	if c.Port < 0 || c.Port > 65535 {
+		return fmt.Errorf("invalid server port %d", c.Port)
+	}
+	if !c.IsHosted() {
+		return nil
+	}
+
+	if !c.AllowInMemoryStoreInTest {
+		if (strings.TrimSpace(c.GoogleClientID) != "") != (strings.TrimSpace(c.GoogleClientSecret) != "") {
+			return fmt.Errorf("incomplete Google OAuth configuration: both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required")
+		}
+	}
+
+	if c.LivePaymentsEnabled && !c.AllowInMemoryStoreInTest {
+		prov := strings.ToLower(strings.TrimSpace(c.PaymentProvider))
+		if prov == "" || prov == "simulated" {
+			return fmt.Errorf("KODA_PAYMENT_PROVIDER must be configured to a non-simulated provider when KODA_LIVE_PAYMENTS_ENABLED=true")
+		}
+		if c.IsProduction() && strings.TrimSpace(c.PaymentWebhookSecret) == "" {
+			return fmt.Errorf("KODA_PAYMENT_WEBHOOK_SECRET is required when KODA_LIVE_PAYMENTS_ENABLED=true in production")
+		}
+	}
+
+	for _, rawHost := range c.AllowedHosts {
+		h := strings.ToLower(strings.TrimSpace(rawHost))
+		switch h {
+		case "*", "*.*", "*.vercel.app", "*.up.railway.app", "*.railway.app", "*.onrender.com":
+			return fmt.Errorf("unsafe wildcard host %q is forbidden in hosted environments", rawHost)
+		}
+	}
+
+	if op := strings.TrimSpace(c.OperatorToken); op != "" && len(op) < 16 {
+		return fmt.Errorf("KODA_OPERATOR_TOKEN must be at least 16 characters in hosted environments")
+	}
+	if sec := strings.TrimSpace(c.SessionSecret); sec != "" && len(sec) < 32 {
+		return fmt.Errorf("KODA_SESSION_SECRET must be at least 32 characters in hosted environments")
+	}
+
+	if c.IsProduction() && !c.AllowInMemoryStoreInTest {
+		if strings.TrimSpace(c.GoogleClientID) != "" && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.GoogleRedirectURL)), "https://") {
+			return fmt.Errorf("GOOGLE_REDIRECT_URL must use https:// when Google OAuth is enabled in production")
+		}
+	}
+	return nil
+}
+
 // AllowSimulatedPayments reports whether simulated payment endpoints and provider are permitted.
 // In production, this always returns false regardless of configuration flags.
 func (c Config) AllowSimulatedPayments() bool {
@@ -206,6 +380,15 @@ func (c Config) AllowSimulatedPayments() bool {
 		return false
 	}
 	return c.EnableSimulatedPayments
+}
+
+// ShouldAutoMigrate reports whether database schema migrations should execute automatically at boot.
+// Explicit KODA_AUTO_MIGRATE takes precedence; otherwise dev/staging auto-migrate and production requires explicit -migrate or opt-in.
+func (c Config) ShouldAutoMigrate() bool {
+	if c.AutoMigrate != nil {
+		return *c.AutoMigrate
+	}
+	return !c.IsProduction()
 }
 
 func loadOperatorToken() string {
@@ -225,7 +408,7 @@ func (c Config) SafeSummary() SafeRuntimeSummary {
 		BindAddress:              c.Host + ":" + strconv.Itoa(c.Port),
 		DataDir:                  c.DataDir,
 		GoogleAuthConfigured:     c.GoogleClientID != "",
-		PaymentGatewayConfigured: c.RazorpayKeyID != "",
+		PaymentGatewayConfigured: c.LivePaymentsEnabled && strings.TrimSpace(c.PaymentProvider) != "" && !strings.EqualFold(strings.TrimSpace(c.PaymentProvider), "simulated"),
 		DatabaseConfigured:       dbConfigured,
 		ProviderCredentials: map[string]bool{
 			"openai":       c.OpenAIAPIKey != "",
@@ -236,6 +419,7 @@ func (c Config) SafeSummary() SafeRuntimeSummary {
 			"perplexity":   c.PerplexityAPIKey != "",
 			"mistral":      c.MistralAPIKey != "",
 			"meta":         c.MetaAPIKey != "",
+			"airouter":     c.AiRouterAPIKey != "",
 			"koda-sandbox": true,
 		},
 		ProviderEnvVars: map[string]string{
@@ -247,6 +431,7 @@ func (c Config) SafeSummary() SafeRuntimeSummary {
 			"perplexity":   "PERPLEXITY_API_KEY",
 			"mistral":      "MISTRAL_API_KEY",
 			"meta":         "GROQ_API_KEY",
+			"airouter":     "AIROUTER_API_KEY",
 			"koda-sandbox": "(none required — local diagnostic sandbox)",
 		},
 	}

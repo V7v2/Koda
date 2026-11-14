@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"kodadev.in/koda/internal/agent"
 	"kodadev.in/koda/internal/security"
 	"kodadev.in/koda/internal/store"
 )
@@ -89,9 +90,17 @@ func (tr *ToolRegistry) registerBuiltinTools() {
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			expr, _ := args["expression"].(string)
 			if expr == "" {
+				expr, _ = args["query"].(string)
+			}
+			if expr == "" {
 				return "Missing expression", nil
 			}
-			return fmt.Sprintf("Evaluated %s = [Verified Deterministic Result]", expr), nil
+			evaluator := agent.NewMathEvaluator()
+			val, steps, err := evaluator.Evaluate(expr)
+			if err != nil {
+				return fmt.Sprintf("Expression evaluation error: %v", err), nil
+			}
+			return fmt.Sprintf("Evaluated %s = %v (%s)", expr, val, steps), nil
 		},
 	})
 

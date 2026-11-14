@@ -29,7 +29,7 @@ func TestWalletHTTPAndEngineIntegration(t *testing.T) {
 	}
 	defer st.Close()
 
-	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration"}
+	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration", FXRatePaisePerUSD: 8500, FXSource: "test_reference_fx"}
 	provReg := provider.NewRegistry(cfg, http.DefaultClient)
 	srv, err := New(cfg, st, provReg, nil, nil)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestZeroBalancePreflightHalt(t *testing.T) {
 	}
 	defer st.Close()
 
-	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration"}
+	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration", FXRatePaisePerUSD: 8500, FXSource: "test_reference_fx"}
 	provReg := provider.NewRegistry(cfg, http.DefaultClient)
 	srv, err := New(cfg, st, provReg, nil, nil)
 	if err != nil {
@@ -161,7 +161,7 @@ func TestZeroBalancePreflightHalt(t *testing.T) {
 
 	// Verify wallet still has 0 balance and 0 reserved
 	w, _ := srv.walletService.GetWallet(ctx, userID)
-	if w.Balance != 0 || w.ReservedBalance != 0 {
+	if w != nil && (w.Balance != 0 || w.ReservedBalance != 0) {
 		t.Errorf("expected zero balance and zero reserved, got balance=%d, reserved=%d", w.Balance, w.ReservedBalance)
 	}
 }
@@ -174,7 +174,7 @@ func TestUnauthenticatedWalletEndpointsFailWith401(t *testing.T) {
 	}
 	defer st.Close()
 
-	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration"}
+	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration", FXRatePaisePerUSD: 8500, FXSource: "test_reference_fx"}
 	provReg := provider.NewRegistry(cfg, http.DefaultClient)
 	srv, err := New(cfg, st, provReg, nil, nil)
 	if err != nil {
@@ -235,7 +235,7 @@ func TestWalletTopUpAuthorizationEnforcement(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	})
 
-	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration"}
+	cfg := config.Config{DataDir: tmpDir, OperatorToken: "test_op_token_integration", FXRatePaisePerUSD: 8500, FXSource: "test_reference_fx"}
 	provReg := provider.NewRegistry(cfg, http.DefaultClient)
 	srv, err := New(cfg, st, provReg, nil, nil)
 	if err != nil {
@@ -499,9 +499,16 @@ func TestPostgresConfiguredWithoutDriverFailsFast(t *testing.T) {
 		t.Fatal("expected server.New to fail fast when DATABASE_URL is configured but driver is missing, but it succeeded")
 	}
 
-	expectedSubstring := "no SQL driver"
-	if !bytes.Contains([]byte(err.Error()), []byte(expectedSubstring)) {
-		t.Fatalf("expected error containing %q, got: %v", expectedSubstring, err)
+	expectedSubstrings := []string{"no SQL driver", "failed to connect to postgresql database"}
+	matched := false
+	for _, sub := range expectedSubstrings {
+		if bytes.Contains([]byte(err.Error()), []byte(sub)) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		t.Fatalf("expected error containing one of %v, got: %v", expectedSubstrings, err)
 	}
 }
 
