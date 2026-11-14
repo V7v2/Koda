@@ -134,16 +134,43 @@ export default async function handler(req, res) {
     const cookies = parseCookies(req);
     const authHeader = req.headers.authorization || "";
     const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const tokenCandidate = cookies[SESSION_COOKIE] || cookies.koda_session || req.headers["x-koda-session-token"] || bearerToken;
-    const session = verifySignedCookie(tokenCandidate);
+    const querySt = req.query?.st || url.searchParams.get("st") || req.query?.session_token || url.searchParams.get("session_token") || "";
+    const headerSt = req.headers["x-koda-session-token"] || "";
+
+    const candidates = [
+      querySt,
+      headerSt,
+      bearerToken,
+      cookies[SESSION_COOKIE],
+      cookies.koda_session,
+    ].filter(Boolean);
+
+    let session = null;
+    let validToken = "";
+    for (const cand of candidates) {
+      const parsed = verifySignedCookie(cand);
+      if (parsed && parsed.email) {
+        session = parsed;
+        validToken = cand;
+        break;
+      }
+    }
+
     if (!session || !session.email) {
       res.status(200).json({ configured, authenticated: false, user: null });
       return;
     }
+
+    const isSecure = getOrigin(req).startsWith("https://");
+    res.setHeader("Set-Cookie", [
+      makeCookie(SESSION_COOKIE, validToken, SESSION_TTL_SECONDS, isSecure),
+      makeCookie("koda_session", validToken, SESSION_TTL_SECONDS, isSecure),
+    ]);
+
     res.status(200).json({
       configured,
       authenticated: true,
-      sessionToken: tokenCandidate,
+      sessionToken: validToken,
       user: {
         id: session.sub || session.email,
         email: session.email,

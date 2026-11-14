@@ -289,6 +289,10 @@ function initDemoState() {
 
 export function getBackendBase() {
   if (typeof window !== "undefined") {
+    const host = window.location.hostname || "";
+    if (host === "koda-genesis.vercel.app" || host === "koda-workspace.vercel.app" || host.endsWith(".vercel.app")) {
+      return "";
+    }
     if (window.__KODA_BACKEND_URL__) {
       return window.__KODA_BACKEND_URL__.replace(/\/+$/, "");
     }
@@ -423,14 +427,18 @@ export const kodaAPI = {
 
       try {
         const headers = {};
-        if (sessionToken) headers["X-Koda-Session-Token"] = sessionToken;
-        const authResp = await fetch(resolveURL("/api/v1/auth/status"), {
+        if (sessionToken) {
+          headers["X-Koda-Session-Token"] = sessionToken;
+          headers["Authorization"] = "Bearer " + sessionToken;
+        }
+        const statusPath = "/api/v1/auth/status" + (sessionToken ? `?st=${encodeURIComponent(sessionToken)}` : "");
+        const authResp = await fetch(resolveURL(statusPath), {
           credentials: "include",
           headers,
         });
         if (authResp.ok) {
           const authData = await authResp.json();
-          if (authData && authData.authenticated && authData.user) {
+          if (authData && authData.authenticated && authData.user && authData.user.email) {
             _standaloneUser = authData.user;
             if (authData.sessionToken) {
               sessionToken = authData.sessionToken;
@@ -496,7 +504,7 @@ export const kodaAPI = {
       demoData.hasConfiguredProviders = summary.hasConfiguredProviders;
       demoData.executableModels = summary.executableModels;
       demoData.userModelPreferences = summary.preferences;
-      sessionToken = demoData.sessionToken;
+      demoData.sessionToken = sessionToken || "";
       return demoData;
     }
   },

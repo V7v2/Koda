@@ -2679,8 +2679,10 @@ export function render() {
 
   const isDesktop = checkIsDesktop();
 
-  // Enforce auth gate: user must be signed in to access Koda Chat or API Keys
-  if (s.bootstrapped && !s.googleAuth?.authenticated) {
+  const isUserAuthenticated = !!(s.googleAuth?.authenticated && s.googleAuth?.user?.email) || !!(s.nativeAuth?.authenticated && s.nativeAuth?.user?.email);
+
+  // Enforce auth gate: user must be signed in with a verified account to access Koda Chat or API Keys
+  if (s.bootstrapped && !isUserAuthenticated) {
     app.dataset.rendered = "";
     app.className = "app-auth-gate";
     if (isDesktop) {

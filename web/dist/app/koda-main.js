@@ -10,7 +10,7 @@ import {
   appendMessageToActive, updateActiveMessage, appendActiveAssistantDelta, updateConversationTitle,
 } from "./koda-store.js?v=20261114_p0_v9";
 import { dispatch } from "./koda-dispatch.js";
-import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_p0_v9";
+import { render, autoScroll, fastPatchStreamingCard } from "./koda-render.js?v=20261114_p0_v10";
 
 function initVideoBackground() {
   if (typeof window === "undefined") return;
@@ -41,8 +41,8 @@ export async function reloadBootstrap(silent = true) {
     !!window.__KODA_DESKTOP__
   );
 
-  const isNativeAuthed = !!(data.nativeAuth && data.nativeAuth.authenticated && data.nativeAuth.user);
-  const isGoogleServerAuthed = !!(data.googleAuth && data.googleAuth.authenticated && data.googleAuth.user);
+  const isNativeAuthed = !!(data.nativeAuth && data.nativeAuth.authenticated && data.nativeAuth.user && data.nativeAuth.user.email);
+  const isGoogleServerAuthed = !!(data.googleAuth && data.googleAuth.authenticated && data.googleAuth.user && data.googleAuth.user.email);
   const isOperatorOptedIn = isDesktop && (typeof localStorage !== "undefined" && localStorage.getItem("koda_desktop_operator") === "true");
 
   let activeProfile = null;
@@ -72,7 +72,7 @@ export async function reloadBootstrap(silent = true) {
     activeProfile = data.profile;
   }
 
-  const isAuthed = !!activeProfile;
+  const isAuthed = !!(activeProfile && activeProfile.email);
 
   if (activeProfile && activeProfile.email && typeof localStorage !== "undefined") {
     try { localStorage.setItem("koda_google_user", JSON.stringify(activeProfile)); } catch (_) {}

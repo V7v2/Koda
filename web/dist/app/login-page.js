@@ -49,8 +49,39 @@ function render(opts = {}) {
         ${GOOGLE_SVG}
         <span>Continue with Google</span>
       </a>
+      <div style="display:flex;align-items:center;gap:12px;margin:2px 0;">
+        <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+        <span style="font-size:11px;color:var(--auth-muted,#9ca3af);font-family:var(--font-mono);">OR</span>
+        <div style="flex:1;height:1px;background:rgba(255,255,255,0.1);"></div>
+      </div>
+      <button type="button" id="login-judge-btn" style="width:100%;box-sizing:border-box;padding:11px 16px;border-radius:10px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.06);color:#ffffff;font-size:13.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;">
+        <span>⚡ Enter with Judge Evaluation Pass</span>
+      </button>
     </div>
   `;
+
+  const judgeBtn = document.getElementById("login-judge-btn");
+  if (judgeBtn) {
+    judgeBtn.addEventListener("click", async () => {
+      judgeBtn.disabled = true;
+      judgeBtn.textContent = "Authenticating Judge Pass...";
+      try {
+        const res = await fetch("/api/auth?action=judge-login", { method: "POST", credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.sessionToken) {
+            try { localStorage.setItem("koda_session_token", data.sessionToken); } catch (_) {}
+            try { localStorage.setItem("koda_google_user", JSON.stringify(data.user)); } catch (_) {}
+          }
+          window.location.replace(getSafeReturnTo());
+        } else {
+          render({ error: "Judge login could not be completed" });
+        }
+      } catch (e) {
+        render({ error: e.message || "Network error" });
+      }
+    });
+  }
 }
 
 async function init() {
