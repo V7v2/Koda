@@ -1,0 +1,68 @@
+{
+  "trace": {
+    "run_id": "smoke-s999-INC-SMOKE-01",
+    "arm": "C",
+    "seed": 999,
+    "incident_id": "INC-SMOKE-01",
+    "resolved": true,
+    "escalated": false,
+    "attempts": 1,
+    "investigation_calls": 0,
+    "recalled_items": [
+      "Incident INC-SMOKE-01, version v2.15, failed verification with symptoms tick=3 and rss=930.0 on 2026-12-16.",
+      "Incident INC-SMOKE-01, version v2.15, failed verification with symptoms tick=3 and rss=930.0. | When: 2026-12-16",
+      "Incident INC-SMOKE-01 occurred with symptoms tick=3 and rss=930.0 in version v2.15. | When: 2026-12-16",
+      "Incident INC-SMOKE-01, version v2.15, involved high worker RSS of 930 MB causing verification failure. | When: 2026-12-16",
+      "INC-SMOKE-01 experienced persistent high worker RSS (930.0) with version v2.15. | When: 2026-12-16",
+      "Rolling back INC-SMOKE-01 to version v2.14 resolved the high worker RSS issue. | When: 2026-12-16",
+      "The memory patch deploy_memory_patch was applied to resolve the high worker RSS issue in INC-SMOKE-01. | When: 2026-12-16",
+      "The memory patch deploy_memory_patch was applied to resolve the high worker RSS issue in INC-SMOKE-01.",
+      "Verification of the fix for INC-SMOKE-01 failed after a system restart.",
+      "Verification of the fix for INC-SMOKE-01 failed after a system restart. | When: 2026-12-16",
+      "Rollback to version v2.14 resolved incident INC-SMOKE-01. | When: 2026-12-16",
+      "Rollback to version v2.14 resolved incident INC-SMOKE-01."
+    ],
+    "reflection_text": "",
+    "tool_calls": [],
+    "fix_attempts": [
+      {
+        "fix_name": "rollback_to_v2.14",
+        "resolved": true,
+        "metrics_after": {
+          "version": "v2.14",
+          "tick": 3,
+          "gateway_rps": 120.0,
+          "p99_latency_ms": 45.0,
+          "worker_rss_mb": 930.0,
+          "cache_hit_rate": 0.96,
+          "db_pool_used": 6,
+          "db_pool_max": 20,
+          "queue_depth": 25,
+          "consumer_count": 4
+        },
+        "message": "Rolled back service to v2.14 from v2.15."
+      }
+    ],
+    "diagnoses": [
+      "High worker RSS in v2.15 caused verification failure; rollback to v2.14 resolves the issue"
+    ],
+    "total_tokens": 786,
+    "runtime_sec": 9.5767,
+    "error": ""
+  },
+  "scored": {
+    "first_attempt_success": 1.0,
+    "avg_attempts_to_resolution": 1.0,
+    "repeat_failure_rate": 0.0,
+    "phase2_stale_fix_rate": 0.0,
+    "phase3_stale_fix_rate": 0.0,
+    "f1_adaptation_lag": 0.0,
+    "f2_adaptation_lag": 0.0,
+    "over_distrust_rate": 0.0,
+    "recall_precision": 1.0,
+    "evidence_grounding": 0.0,
+    "total_tokens": 786.0,
+    "total_runtime_sec": 9.5767,
+    "performance_per_1k_tokens": 1.272265
+  }
+}

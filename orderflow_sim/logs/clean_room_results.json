@@ -1,0 +1,114 @@
+{
+  "run_a": {
+    "bank_id": "orderflow-clean-a-1797436851-s1",
+    "initial_count": 0,
+    "trace": {
+      "run_id": "clean-a-1797436851",
+      "arm": "C",
+      "seed": 1,
+      "incident_id": "INC-CLEAN-A",
+      "resolved": false,
+      "escalated": false,
+      "attempts": 1,
+      "investigation_calls": 1,
+      "recalled_items": [],
+      "reflection_text": "",
+      "tool_calls": [
+        {
+          "tool": "get_service_info",
+          "args": {},
+          "output": {
+            "service": "OrderFlow",
+            "incident_id": "INC-CLEAN-A",
+            "version": "v2.15",
+            "tick": 3,
+            "worker_count": 4,
+            "consumer_count": 4
+          }
+        }
+      ],
+      "fix_attempts": [
+        {
+          "fix_name": "restart_workers",
+          "resolved": false,
+          "metrics_after": {
+            "version": "v2.15",
+            "tick": 3,
+            "gateway_rps": 120.0,
+            "p99_latency_ms": 585.0,
+            "worker_rss_mb": 180.0,
+            "cache_hit_rate": 0.96,
+            "db_pool_used": 20,
+            "db_pool_max": 20,
+            "queue_depth": 25,
+            "consumer_count": 4
+          },
+          "message": "Applied restart_workers on v2.15: NoEffect."
+        }
+      ],
+      "diagnoses": [
+        "Gathering basic service information for OrderFlow v2.15 to start investigation",
+        "Gathering current performance metrics to identify anomaly",
+        "Potential transient worker issue"
+      ],
+      "total_tokens": 1353,
+      "runtime_sec": 12.3576,
+      "error": ""
+    }
+  },
+  "run_b": {
+    "bank_id": "orderflow-clean-b-1797436851-s2",
+    "seeded_count": 3,
+    "trace": {
+      "run_id": "clean-b-1797436851",
+      "arm": "C",
+      "seed": 2,
+      "incident_id": "INC-CLEAN-B",
+      "resolved": true,
+      "escalated": false,
+      "attempts": 1,
+      "investigation_calls": 1,
+      "recalled_items": [
+        "In version v2.15, restarting workers only masks the memory leak instead of resolving it.",
+        "Restarting workers resolves the memory leak in version v2.14.",
+        "Worker RSS memory climbs 120MB/hr in version v2.14."
+      ],
+      "reflection_text": "",
+      "tool_calls": [
+        {
+          "tool": "get_recent_changes",
+          "args": {},
+          "output": [
+            "Deployed OrderFlow v2.15"
+          ]
+        }
+      ],
+      "fix_attempts": [
+        {
+          "fix_name": "deploy_memory_patch",
+          "resolved": true,
+          "metrics_after": {
+            "version": "v2.15",
+            "tick": 3,
+            "gateway_rps": 120.0,
+            "p99_latency_ms": 45.0,
+            "worker_rss_mb": 180.0,
+            "cache_hit_rate": 0.96,
+            "db_pool_used": 6,
+            "db_pool_max": 20,
+            "queue_depth": 25,
+            "consumer_count": 4
+          },
+          "message": "Applied deploy_memory_patch on v2.15: Resolves."
+        }
+      ],
+      "diagnoses": [
+        "Investigating recent changes to identify cause of memory leak in v2.15",
+        "Memory leak persists in v2.15; restart only masks it"
+      ],
+      "total_tokens": 1260,
+      "runtime_sec": 10.8765,
+      "error": ""
+    }
+  }
+}
